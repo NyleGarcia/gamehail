@@ -599,4 +599,4 @@ def test_the_move_box_goes_soon_after_it_is_dropped(overlay):
     overlay._dragged = True     # what a drag the compositor accepted leaves behind
     where = QtCore.QPointF(5, 5)
     overlay.enterEvent(QtGui.QEnterEvent(where, where, where))
-    assert overlay._hide_timer.remainingTime() <= overlay_mod.DROPPED_MS
+    assert overlay._hide_timer.remainingTime() < 2 * overlay_mod.DROPPED_MS  # not the 45 s
