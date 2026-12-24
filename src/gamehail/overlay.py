@@ -40,6 +40,7 @@ STALL_S = 180
 # room idles 20 dB or so above it. A noise gate cuts to nothing too, though, so there has to
 # be time to think before speaking, and one voice proves the microphone for that recording.
 METER_MS = 45
+DROPPED_MS = 2500  # how long the move box stays after it has been dropped
 SILENT_LEVEL = 0.0001
 SILENT_S = 2.5
 VOICE_LEVEL = 0.01  # under this the pipeline asks "wrong input device?"
@@ -386,6 +387,8 @@ class Panel(QtWidgets.QFrame):
 class Overlay(QtWidgets.QWidget):
     """Renders pipeline events. Driven by the UI dispatcher, never by worker threads."""
 
+    dismissed = QtCore.pyqtSignal()  # hidden by the user with a right-click
+
     def __init__(self, cfg: OverlayConfig, key_held: Callable[[], bool] = lambda: False,
                  mic_level: Callable[[], float | None] | None = None):
         """`key_held` says whether a push-to-talk key is down right now, `mic_level` how
@@ -413,7 +416,9 @@ class Overlay(QtWidgets.QWidget):
         # no longer applies, or every streamed chunk would snap it back.
         self._user_moved = False
         self.setCursor(QtCore.Qt.CursorShape.SizeAllCursor)
-        self.setToolTip("Drag to move")
+        self.setToolTip("Drag to move, right-click to hide")
+        self._waved_off = False  # the answer now streaming was right-clicked away
+        self._dragged = False  # a drag was handed to the compositor and not yet dropped
 
         # Show Last Answer: the overlay holds the last answer up with no hide timer
         # until the key is pressed again or a new question takes the overlay over.
@@ -476,7 +481,10 @@ class Overlay(QtWidgets.QWidget):
         self._wait_timer.stop()
         self.panel.set_content(state, title, body, **kwargs)
         self._place()
-        self.show()
+        # Right-clicked away mid-answer: the rest of it must not bring the box back.
+        if not (self._waved_off and state in ("answer", "thinking")):
+            self._waved_off = False
+            self.show()
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         self._meter_timer.stop()
@@ -491,23 +499,44 @@ class Overlay(QtWidgets.QWidget):
         self.panel.update()
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
+        if event.button() == QtCore.Qt.MouseButton.RightButton:
+            event.accept()
+            self._waved_off = self._open
+            self.hide()
+            self.dismissed.emit()
+            return
         if event.button() != QtCore.Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
         handle = self.windowHandle()
         if handle is not None and handle.startSystemMove():
-            self._user_moved = True
+            self._user_moved = self._dragged = True
             event.accept()
             return
         log.warning("the compositor refused to move the overlay")
         super().mousePressEvent(event)
 
+    def enterEvent(self, event: QtGui.QEnterEvent) -> None:
+        # The compositor owns the pointer during a drag and hands it back on the drop,
+        # which arrives as an enter: the box is in place, so the move box can go.
+        if self._dragged:
+            self._dragged = False
+            if self.panel.state == "move":
+                self._hide_timer.start(DROPPED_MS)
+        super().enterEvent(event)
+
     def show_for_moving(self, seconds: int = 45) -> None:
-        """Put the overlay on screen with nothing to say, so there is something to grab."""
-        self.pinned = False
+        """Put the overlay on screen with nothing to say, so there is something to grab.
+
+        Asking again while it is up takes it down.
+        """
+        if self.panel.state == "move" and self.isVisible():
+            self.hide()
+            return
+        self.pinned = self._dragged = False
         self._set_front("")
         self._present("move", "Move overlay",
                       "Drag this box to where answers should appear. "
-                      "It stays there from now on.", strong_title=True)
+                      "Right-click to close it.", strong_title=True)
         self._hide_timer.start(seconds * 1000)
 
     # -- events ------------------------------------------------------------
@@ -555,7 +584,7 @@ class Overlay(QtWidgets.QWidget):
         self._meter_timer.stop()
 
     def show_status(self, text: str) -> None:
-        self.pinned = False
+        self.pinned = self._waved_off = False
         self._hide_timer.stop()
         if text.startswith("»"):
             self._transcribing = False

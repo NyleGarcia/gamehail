@@ -52,8 +52,13 @@ class GameModule:
     vocabulary: list[str] = field(default_factory=list)
     # Written form -> spoken form, for names a voice would mangle ("aUEC").
     pronounce: dict[str, str] = field(default_factory=dict)
+    # [tool, arguments] calls that make the MCP server read its slow data early.
+    prewarm: list[list[Any]] = field(default_factory=list)
+    # MCP tool that lists the current build's names, see names.py.
+    names_tool: str = ""
     mcp: dict[str, Any] = field(default_factory=dict)
     mcp_config: Path | None = None  # an existing mcp.json, instead of inline [mcp.*]
+    mcp_fallback: Path | None = None  # an mcp.json used while mcp_config's server is down
     model: str | None = None
     effort: str | None = None
     # Site whose pages the Open Lab Page key opens (https), for a game `lab.py` knows.
@@ -68,6 +73,7 @@ class GameModule:
     def from_data(cls, data: dict[str, Any], source: Path | None = None) -> "GameModule":
         game = data.get("game", data)
         mcp_config = game.get("mcp_config")
+        fallback = game.get("mcp_fallback")
         # Order preserved, duplicates dropped: a term in both stays where gamedata put
         # it, so a hand-picked entry's position (and any comment above it) is stable
         # across regenerations of the generated half.
@@ -84,8 +90,11 @@ class GameModule:
             allowed_tools=list(game.get("allowed_tools", [])),
             vocabulary=list(seen),
             pronounce=dict(game.get("pronounce", {})),
+            prewarm=[list(c) for c in game.get("prewarm", [])],
+            names_tool=game.get("names_tool", ""),
             mcp=data.get("mcp", {}),
             mcp_config=Path(os.path.expandvars(mcp_config)).expanduser() if mcp_config else None,
+            mcp_fallback=Path(os.path.expandvars(fallback)).expanduser() if fallback else None,
             model=game.get("model"),
             effort=game.get("effort"),
             lab=game.get("lab", ""),

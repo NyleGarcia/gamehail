@@ -101,11 +101,43 @@ mcp_config = "~/.config/gamehail/mcp-starorg-codex.json"
 
 `mcp_config` is passed to the CLI as-is - nothing is copied out of it.
 
+### A fallback for a hosted server
+
+`mcp_fallback` names a second mcp.json, used while the hosted server in `mcp_config`
+cannot be reached. Give the server the same name in both, so the prompt and
+`allowed_tools` fit either:
+
+```json
+{"mcpServers": {"starorg-codex": {"command": "starorg-codex", "args": ["mcp"]}}}
+```
+
+gamehail decides, not the assistant: a failed connection is checked with an MCP
+handshake, a mere hiccup keeps the hosted server, and once on the fallback the hosted one
+is tried again at most once a minute. (Offering the assistant both servers was tried
+first; after one hiccup it kept to the older local one for the rest of the session.)
+
 ### Previously: SCMCP
 
 Star Citizen used SCMCP (a local stdio checkout) until 2026-12-23. The vocabulary
 builder (`scripts/vocab/star-citizen.py`) still calls SCMCP's `sc_get_vocabulary`;
 answering no longer depends on it.
+
+## Slow game data
+
+starorg-codex reads each dataset from the game's archive on first use, 10-30 s each, and
+again after every game patch, even a small one under the same version number. A module's
+`prewarm` list names one cheap call per dataset; gamehail makes them in the background at
+startup and about 30-50 s after the game process appears. Only servers started by command
+are warmed; a hosted one looks after its own cache and is only asked for its names. The log says how long it took.
+
+## Names the server teaches
+
+With `names_tool` set (`voice_guide` for Star Citizen, in starorg-codex versions after
+1.13.0), gamehail asks the server for this build's names after each prewarm and keeps
+them in `~/.cache/gamehail/names-<id>.json`. Only names the module does not mention are
+added: ores to the recogniser and the prompt, plants and pickups to the prompt, spoken
+forms under the module's own `pronounce`. An answer in progress is never cut off for it.
+Without the tool the module file stands alone, so the hand-written names stay in place.
 
 ## Switching
 

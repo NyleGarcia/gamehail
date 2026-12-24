@@ -185,6 +185,9 @@ def run_ui(cfg: Config, engine: EngineClient) -> int:
 
         overlay = Overlay(cfg.overlay, key_held=engine.key_held, mic_level=engine.mic_level)
         overlay.hide()
+        if pipeline is not None:
+            # Or the deck's Show Last Answer would "hide" what is already gone.
+            overlay.dismissed.connect(lambda: setattr(pipeline, "pinned", False))
 
     tray = None
     if cfg.ui.tray:

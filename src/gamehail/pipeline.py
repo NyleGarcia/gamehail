@@ -15,10 +15,11 @@ from .backends.base import ToolCall
 from .capture.audio import Recorder
 from .capture.screen import Screenshotter
 from .config import Config
-from . import gamemodules
+from . import gamemodules, names
 from .hotkeys import HotkeyListener
 from .ipc import ControlServer
 from .lab import Lab, LabError
+from .prewarm import Prewarmer
 from .stt import Transcriber
 from .tts import Speaker
 
@@ -36,6 +37,7 @@ class Pipeline:
         self.shots = Screenshotter(cfg.screen, cfg.work_dir)
         self.hotkeys = HotkeyListener(cfg.hotkeys, self.trigger)
         self.control = ControlServer(self)
+        self.prewarmer = Prewarmer(self)
         self.lab = Lab(cfg.lab)
 
         self._busy = threading.Lock()
@@ -97,6 +99,8 @@ class Pipeline:
         previous = self.module.id if self.module else None
         self.module = module
         self.last_calls = ()  # the other game's records
+        # self.module stays the file as written; what the server taught is laid on top.
+        module = names.extend(module, names.load(module.id))
         backend = self.cfg.backend
         if module.system_prompt:
             backend.system_prompt = module.system_prompt.strip()
@@ -107,15 +111,27 @@ class Pipeline:
         if module.effort:
             backend.effort = module.effort
         backend.mcp_config = module.mcp_config_path(self.cfg.work_dir)
+        backend.mcp_fallback = module.mcp_fallback
         self.cfg.stt.vocabulary = list(module.vocabulary)
         self.cfg.tts.pronounce = dict(module.pronounce)
         self.transcriber.cfg = self.cfg.stt
         if previous is not None:
             # The warm session carries the old game's prompt and tools; start a new one.
-            log.info("game module %s -> %s, restarting the session", previous, module.id)
+            log.info("game module %s, restarting the session", module.id
+                     if previous == module.id else f"{previous} -> {module.id}")
             self.reset_backend()
         else:
             log.info("game module: %s (%s)", module.name, module.id)
+
+    def names_learned(self, module_id: str) -> None:
+        """New names are on disk: use them, but never by cutting off an answer."""
+        idle = self._busy.acquire(timeout=120)
+        try:
+            if self.module and self.module.id == module_id:
+                self.apply_module(self.module)
+        finally:
+            if idle:
+                self._busy.release()
 
     def status(self) -> dict:
         """Everything a control surface needs to label its keys."""
@@ -275,6 +291,10 @@ class Pipeline:
         if text:
             self.last_exchange = (question, text)
         log.info("A (%.1fs, -> %s): %s", time.monotonic() - started, ",".join(route), text)
+        # Which lookups worked, to tell a wrong answer from a missing one afterwards.
+        log.info("   from: %s", "; ".join(
+            f"{c.name.rsplit('__', 1)[-1]} {json.dumps(c.args, ensure_ascii=False)[:100]}"
+            for c in calls) or "no lookup")
         # The streamed text arrived as `append` events, which say nothing about being
         # finished. Without this closing event the state stays on the question: the
         # deck key sits on "thinking…", and the overlay never starts its hide timer.
@@ -356,10 +376,12 @@ class Pipeline:
         # The socket is the primary trigger now, so a daemon that cannot bind it has
         # nothing to listen to - fail loudly instead of sitting there looking alive.
         self.control.start()
+        self.prewarmer.start()
 
     def close(self) -> None:
         for step, shutdown in (
             ("control socket", self.control.close),
+            ("prewarm", self.prewarmer.close),
             ("hotkeys", self.hotkeys.stop if self.cfg.hotkeys.enabled else lambda: None),
             ("speech", self.speaker.close),
             ("claude session", self.backend.close),

@@ -558,3 +558,47 @@ def test_the_screenshot_note_does_not_restart_the_meter(overlay):
     assert box._mic_open and box._heard_at == heard and box._meter_timer.isActive()
     box.handle("status", "listening")       # a new press does start over
     assert not box._mic_open
+
+
+def click(overlay, button):
+    where = QtCore.QPointF(5, 5)
+    overlay.mousePressEvent(QtGui.QMouseEvent(
+        QtCore.QEvent.Type.MouseButtonPress, where, where, button, button,
+        QtCore.Qt.KeyboardModifier.NoModifier))
+
+
+def test_asking_for_the_move_box_again_closes_it(overlay):
+    overlay.handle("move_overlay", "")
+    assert overlay.isVisible()
+    overlay.handle("move_overlay", "")
+    assert not overlay.isVisible()
+    overlay.handle("move_overlay", "")
+    assert overlay.isVisible()
+
+
+def test_right_click_hides_it_and_says_so(overlay):
+    gone = []
+    overlay.dismissed.connect(lambda: gone.append(True))
+    overlay.handle("move_overlay", "")
+    click(overlay, QtCore.Qt.MouseButton.RightButton)
+    assert not overlay.isVisible() and gone == [True]
+
+
+def test_an_answer_right_clicked_away_stays_away_until_the_next_question(overlay):
+    overlay.handle("status", "» where")
+    overlay.handle("answer", "")
+    overlay.handle("append", "The cheapest ")
+    click(overlay, QtCore.Qt.MouseButton.RightButton)
+    overlay.handle("append", "listing is")
+    overlay.handle("answer", "The cheapest listing is")
+    assert not overlay.isVisible()
+    overlay.handle("status", "listening")
+    assert overlay.isVisible()
+
+
+def test_the_move_box_goes_soon_after_it_is_dropped(overlay):
+    overlay.handle("move_overlay", "")
+    overlay._dragged = True     # what a drag the compositor accepted leaves behind
+    where = QtCore.QPointF(5, 5)
+    overlay.enterEvent(QtGui.QEnterEvent(where, where, where))
+    assert overlay._hide_timer.remainingTime() < 2 * overlay_mod.DROPPED_MS  # not the 45 s
