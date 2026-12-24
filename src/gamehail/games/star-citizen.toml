@@ -86,6 +86,25 @@ vocabulary_static = [
   "Hornet", "titanium", "diamond", "gold", "medical supplies",
 ]
 
+# Lookups made in the background at startup and when the game starts, one per slow
+# dataset, so the first real question does not wait for it (see prewarm.py). A tool or
+# item the server does not know costs nothing.
+prewarm = [
+  ["search", { query = "Gladius" }],
+  ["how_to_obtain", { item = "P8-AR Rifle" }],
+  ["where_to_buy", { item = "FS-9 LMG" }],
+  ["where_mined", { ore = "Quantainium", limit = 1 }],
+  ["item", { key = "behr_rifle_ballistic_02_civilian" }],
+  ["item", { key = "AEGS_Gladius" }],
+  ["item", { key = "shld_behr_s03_5ca_scitem" }],
+  ["search", { query = "ADP Arms", limit = 1 }],
+  ["dataset_read", { dataset = "bodies", collection = "planetResources", key = "pouchweed" }],
+  ["mission", { query = "bounty", limit = 1 }],
+  ["dataset_search", { dataset = "armor", query = "ADP", limit = 1 }],
+  ["dataset_search", { dataset = "consumables", query = "medpen", limit = 1 }],
+  ["dataset_search", { dataset = "commodities", query = "laranite", limit = 1 }],
+]
+
 # How to say names the voices get wrong. Case-sensitive, whole words.
 pronounce = { "aUEC" = "Ay U E C", "SCU" = "S C U", "UEX" = "U E X", "P8-AR" = "P 8 Ay R", "P8-SC" = "P 8 S C", "Nyx I" = "Nyx One", "Nyx II" = "Nyx Two", "Nyx III" = "Nyx Three", "Pyro I" = "Pyro One", "Pyro II" = "Pyro Two", "Pyro III" = "Pyro Three", "Pyro IV" = "Pyro Four", "Pyro V" = "Pyro Five", "Pyro VI" = "Pyro Six" }
 

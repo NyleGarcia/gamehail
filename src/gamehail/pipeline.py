@@ -19,6 +19,7 @@ from . import gamemodules
 from .hotkeys import HotkeyListener
 from .ipc import ControlServer
 from .lab import Lab, LabError
+from .prewarm import Prewarmer
 from .stt import Transcriber
 from .tts import Speaker
 
@@ -36,6 +37,7 @@ class Pipeline:
         self.shots = Screenshotter(cfg.screen, cfg.work_dir)
         self.hotkeys = HotkeyListener(cfg.hotkeys, self.trigger)
         self.control = ControlServer(self)
+        self.prewarmer = Prewarmer(self)
         self.lab = Lab(cfg.lab)
 
         self._busy = threading.Lock()
@@ -356,10 +358,12 @@ class Pipeline:
         # The socket is the primary trigger now, so a daemon that cannot bind it has
         # nothing to listen to - fail loudly instead of sitting there looking alive.
         self.control.start()
+        self.prewarmer.start()
 
     def close(self) -> None:
         for step, shutdown in (
             ("control socket", self.control.close),
+            ("prewarm", self.prewarmer.close),
             ("hotkeys", self.hotkeys.stop if self.cfg.hotkeys.enabled else lambda: None),
             ("speech", self.speaker.close),
             ("claude session", self.backend.close),

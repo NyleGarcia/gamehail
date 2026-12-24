@@ -107,6 +107,14 @@ Star Citizen used SCMCP (a local stdio checkout) until 2026-12-23. The vocabular
 builder (`scripts/vocab/star-citizen.py`) still calls SCMCP's `sc_get_vocabulary`;
 answering no longer depends on it.
 
+## Slow game data
+
+starorg-codex reads each dataset from the game's archive on first use, 10-30 s each, and
+again after every game launch, because launching touches the archive. A module's
+`prewarm` list names one cheap call per dataset; gamehail makes them in the background at
+startup and about 30-50 s after the game process appears. Only servers started by command
+are warmed; a hosted one looks after its own cache. The log says how long it took.
+
 ## Switching
 
 `[games] auto_switch` (on by default) picks the module whose `detect` list matches a

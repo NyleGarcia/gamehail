@@ -52,6 +52,8 @@ class GameModule:
     vocabulary: list[str] = field(default_factory=list)
     # Written form -> spoken form, for names a voice would mangle ("aUEC").
     pronounce: dict[str, str] = field(default_factory=dict)
+    # [tool, arguments] calls that make the MCP server read its slow data early.
+    prewarm: list[list[Any]] = field(default_factory=list)
     mcp: dict[str, Any] = field(default_factory=dict)
     mcp_config: Path | None = None  # an existing mcp.json, instead of inline [mcp.*]
     model: str | None = None
@@ -84,6 +86,7 @@ class GameModule:
             allowed_tools=list(game.get("allowed_tools", [])),
             vocabulary=list(seen),
             pronounce=dict(game.get("pronounce", {})),
+            prewarm=[list(c) for c in game.get("prewarm", [])],
             mcp=data.get("mcp", {}),
             mcp_config=Path(os.path.expandvars(mcp_config)).expanduser() if mcp_config else None,
             model=game.get("model"),
