@@ -1,0 +1,26 @@
+[package]
+name = "gamehail-control"
+description = "gamehail control plane: config layering, game modules, the control socket protocol, server and client"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# No audio, no model runtimes, no subprocess of `claude` here: this crate must stay cheap
+# enough to link into a `ctl` client and, later, anything that only needs the protocol.
+
+[dependencies]
+log.workspace = true
+serde.workspace = true
+# Order kept in both: a generated mcp.json lists servers and keys as the module file does,
+# and a reply's `ok` comes first, as in Python.
+serde_json = { workspace = true, features = ["preserve_order"] }
+thiserror.workspace = true
+toml = { workspace = true, features = ["preserve_order"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

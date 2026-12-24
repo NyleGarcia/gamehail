@@ -1,0 +1,773 @@
+//! Driving the `claude` CLI headless (`src/gamehail/backends/claude_cli.py`, `base.py`,
+//! `docs/backend-modes.md`).
+//!
+//! Two modes, one argv builder:
+//!
+//! - [`Oneshot`]: a `claude -p ... --output-format stream-json` process per question
+//! - [`Persistent`]: one long-lived `claude -p --input-format stream-json` child fed over
+//!   stdin; follow-up turns are fast because the prompt prefix stays cached server-side
+//!
+//! Tests replace the binary through `GAMEHAIL_CLAUDE_BIN` with a script that replays
+//! recorded stream-json (`tests/test_backend_recovery.py`,
+//! `tests/fixtures/mcp_invalid_session.jsonl`).
+
+use std::{
+    collections::HashMap,
+    io::{self, BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::{
+        LazyLock, Mutex,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    time::Duration,
+};
+
+use gamehail_control::config::BackendConfig;
+use log::{debug, info, warn};
+use regex::Regex;
+use serde_json::{Value, json};
+
+use crate::{find_on_path, lock, wait_for};
+
+/// How long a child gets to end after SIGTERM before it is killed.
+const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// One piece of a streamed answer. The last chunk of a turn has `last` set and may be
+/// empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chunk {
+    pub text: String,
+    pub last: bool,
+}
+
+/// Why a backend could not be used at all. Failures *during* a turn are not errors: they
+/// arrive as a final chunk (`[backend error] ...`, `[backend timeout]`) so they are shown
+/// and spoken like any answer.
+#[derive(Debug, thiserror::Error)]
+pub enum BackendError {
+    /// `claude` is neither in `GAMEHAIL_CLAUDE_BIN` nor on `PATH`.
+    #[error("`claude` CLI not found on PATH (set GAMEHAIL_CLAUDE_BIN)")]
+    NotFound,
+    /// `backend.mode` is neither `persistent` nor `oneshot`.
+    #[error("unknown backend mode: {0:?} (want 'persistent' or 'oneshot')")]
+    UnknownMode(String),
+    /// Asked after [`Backend::close`]: the daemon is shutting down.
+    #[error("the claude session is closed")]
+    Closed,
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+}
+
+/// A conversation with `claude`. Shared between threads: a reset, or a shutdown, has to get
+/// through while a question is still being answered, and ends it.
+pub trait Backend: Send + Sync {
+    /// Ask one question; `on_chunk` is called for every chunk as it arrives, the last one
+    /// with `last` set. Returns when the turn is over. A second caller waits its turn.
+    ///
+    /// (Python yields from a generator. A callback keeps the child's stdout reader, the
+    /// retry and the locking inside the backend, which is where they have to be.)
+    fn ask(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError>;
+
+    /// Drop conversation state: the next question starts a new session. A question in
+    /// flight ends with what it has said so far.
+    fn reset(&self);
+
+    /// Stop the child: close stdin, SIGTERM, wait 5 s, SIGKILL. No child is started after
+    /// this.
+    fn close(&self);
+
+    /// Replace the settings used for the *next* child (a game module switch changes the
+    /// prompt, tools, model, effort and MCP config; the caller then resets).
+    fn configure(&self, cfg: BackendConfig);
+}
+
+/// The backend for `cfg.mode`. Looks for `claude` only when it is first needed, as Python
+/// does, so a missing CLI costs answers and not the daemon.
+pub fn make_backend(cfg: BackendConfig) -> Result<Box<dyn Backend>, BackendError> {
+    match cfg.mode.as_str() {
+        "persistent" => Ok(Box::new(Persistent::new(cfg))),
+        "oneshot" => Ok(Box::new(Oneshot::new(cfg))),
+        _ => Err(BackendError::UnknownMode(cfg.mode)),
+    }
+}
+
+/// `$GAMEHAIL_CLAUDE_BIN`, else `claude` on `PATH`.
+pub fn claude_bin() -> Result<PathBuf, BackendError> {
+    std::env::var_os("GAMEHAIL_CLAUDE_BIN")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| find_on_path("claude"))
+        .ok_or(BackendError::NotFound)
+}
+
+/// The `claude` command line, in Python's order:
+///
+/// `-p --output-format stream-json --include-partial-messages --verbose --model M
+/// --system-prompt S --permission-mode P --permission-prompts none --setting-sources ""
+/// --disable-slash-commands --no-session-persistence`, then `--input-format stream-json`
+/// when `streaming_stdin`, `--restricted` when set, `--effort E`, `--mcp-config PATH`,
+/// `--allowed-tools T...` (one flag, many values), and `--add-dir D` per directory.
+pub fn build_argv(claude: &Path, cfg: &BackendConfig, streaming_stdin: bool) -> Vec<String> {
+    let mut argv: Vec<String> = vec![claude.to_string_lossy().into_owned()];
+    let mut add = |args: &[&str]| argv.extend(args.iter().map(|a| (*a).to_owned()));
+    add(&["-p", "--output-format", "stream-json"]);
+    add(&["--include-partial-messages", "--verbose"]);
+    add(&["--model", &cfg.model]);
+    add(&["--system-prompt", &cfg.system_prompt]);
+    add(&["--permission-mode", &cfg.permission_mode]);
+    add(&["--permission-prompts", "none"]);
+    add(&["--setting-sources", ""]);
+    add(&["--disable-slash-commands", "--no-session-persistence"]);
+    if streaming_stdin {
+        add(&["--input-format", "stream-json"]);
+    }
+    if cfg.restricted {
+        add(&["--restricted"]);
+    }
+    if let Some(effort) = cfg.effort.as_deref().filter(|e| !e.is_empty()) {
+        add(&["--effort", effort]);
+    }
+    if let Some(path) = &cfg.mcp_config {
+        add(&["--mcp-config", &path.to_string_lossy()]);
+    }
+    if !cfg.allowed_tools.is_empty() {
+        add(&["--allowed-tools"]);
+        for tool in &cfg.allowed_tools {
+            add(&[tool]);
+        }
+    }
+    for dir in &cfg.add_dirs {
+        add(&["--add-dir", &dir.to_string_lossy()]);
+    }
+    argv
+}
+
+/// The prompt with its screenshots: unchanged without images, else followed by
+/// `\n\nScreenshots from the running game (read them with the Read tool):\n- <path>` lines.
+pub fn compose(prompt: &str, images: &[PathBuf]) -> String {
+    if images.is_empty() {
+        return prompt.to_owned();
+    }
+    let paths: Vec<String> = images
+        .iter()
+        .map(|p| format!("- {}", p.display()))
+        .collect();
+    format!(
+        "{prompt}\n\nScreenshots from the running game (read them with the Read tool):\n{}",
+        paths.join("\n")
+    )
+}
+
+/// The stdin line for one question in persistent mode:
+/// `{"type":"user","message":{"role":"user","content":[{"type":"text","text":...}]}}\n`.
+pub fn user_line(prompt: &str, images: &[PathBuf]) -> String {
+    let text = compose(prompt, images);
+    let message = json!({
+        "type": "user",
+        "message": {"role": "user", "content": [{"type": "text", "text": text}]},
+    });
+    format!("{message}\n")
+}
+
+/// What a turn's event stream asks the reader to do next.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Step {
+    /// Nothing to say for this line (not JSON, a tool event, a blank line).
+    Skip,
+    /// Text to pass on.
+    Chunk(Chunk),
+}
+
+/// Translates `claude`'s stream-json lines into chunks (`_events_to_chunks`), one line at
+/// a time.
+///
+/// - `stream_event` / `content_block_delta` / `text_delta` with text: a chunk, and the turn
+///   is now "streamed"
+/// - `result`: the last chunk. `[backend error] <result>` when `is_error`; empty when text
+///   was streamed; else the `result` text (no partials arrived)
+/// - a line that is not JSON is skipped
+///
+/// End of stream without a `result` is the caller's to turn into an empty last chunk.
+#[derive(Debug, Default)]
+pub struct TurnParser {
+    streamed: bool,
+}
+
+impl TurnParser {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether any text has been yielded in this turn. The MCP retry is only allowed
+    /// before this turns true.
+    pub fn streamed(&self) -> bool {
+        self.streamed
+    }
+
+    /// Feed one stdout line. Returns the parsed event too, so the caller can hand it to
+    /// [`McpWatch`] *before* acting on the step, as Python's `on_event` does.
+    pub fn line(&mut self, line: &str) -> (Option<Value>, Step) {
+        let line = line.trim();
+        if line.is_empty() {
+            return (None, Step::Skip);
+        }
+        let Ok(event) = serde_json::from_str::<Value>(line) else {
+            debug!("non-json line from claude: {line:.120}");
+            return (None, Step::Skip);
+        };
+        let step = self.step(&event);
+        (Some(event), step)
+    }
+
+    fn step(&mut self, event: &Value) -> Step {
+        let chunk = |text: String, last| Step::Chunk(Chunk { text, last });
+        match event["type"].as_str() {
+            Some("stream_event") => {
+                let inner = &event["event"];
+                let delta = &inner["delta"];
+                if inner["type"] == "content_block_delta"
+                    && delta["type"] == "text_delta"
+                    && let Some(text) = delta["text"].as_str().filter(|t| !t.is_empty())
+                {
+                    self.streamed = true;
+                    return chunk(text.to_owned(), false);
+                }
+                Step::Skip
+            }
+            Some("result") => {
+                let text = event["result"].as_str().unwrap_or_default();
+                if event["is_error"] == true {
+                    chunk(format!("[backend error] {text}").trim().to_owned(), true)
+                } else if self.streamed {
+                    chunk(String::new(), true)
+                } else {
+                    chunk(text.to_owned(), true)
+                }
+            }
+            _ => Step::Skip,
+        }
+    }
+}
+
+/// Whether a failed tool result's text looks like a dead MCP connection (`_MCP_DEAD`),
+/// case-insensitively:
+///
+/// - `error posting to endpoint`
+/// - `ECONN*`, `EHOSTUNREACH`, `ENETUNREACH`, `ENOTFOUND`, `ETIMEDOUT`, `EPIPE` as words
+/// - `mcp server ... not connected` (up to 80 characters between)
+/// - `invalid|unknown|expired|no valid session`
+/// - `session [id] [was|is|has] not found|invalid|expired|terminated`
+/// - `connection refused|reset|closed`
+/// - `http|status|status code|error` then 1-3 of `[\s:=(/]` then `502|503|504`
+/// - `502|503|504` then `bad gateway|service [temporarily] unavailable|gateway time[-]out`
+///
+/// An ordinary tool error ("unknown commodity") must not match: it has the same shape and
+/// even the same `mcp_error_source`.
+pub fn mcp_dead(text: &str) -> bool {
+    static DEAD: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)error posting to endpoint",
+            r"|\bE(?:CONN\w+|HOSTUNREACH|NETUNREACH|NOTFOUND|TIMEDOUT|PIPE)\b",
+            r"|mcp server .{0,80}not connected",
+            r"|(?:invalid|unknown|expired|no valid) session",
+            r"|session (?:id )?(?:was |is |has )?(?:not found|invalid|expired|terminated)",
+            r"|connection (?:refused|reset|closed)",
+            r"|(?:http|status|status code|error)[\s:=(/]{1,3}50[234]\b",
+            r"|\b50[234] (?:bad gateway|service (?:temporarily )?unavailable|gateway time-?out)",
+        ))
+        .expect("a valid pattern")
+    });
+    DEAD.is_match(text)
+}
+
+/// Spots a dead MCP connection in one turn's events (`_McpWatch`). One per turn.
+#[derive(Debug, Default)]
+pub struct McpWatch {
+    /// tool_use id -> tool name, for `mcp__*` tools only.
+    calls: HashMap<String, String>,
+}
+
+impl McpWatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// A reason, if this event is an MCP tool call failing on its connection.
+    ///
+    /// `assistant` events only record `tool_use` blocks whose name starts with `mcp__`.
+    /// A `user` event's `tool_result` block counts when it `is_error`, belongs to a
+    /// recorded call, and either its id is listed in `tool_result_meta` with
+    /// `mcp_error_source == "downstream_unreachable"` or its text is [`mcp_dead`]. Content
+    /// may be a string or a list of `{text}` blocks. The reason is
+    /// `<tool name>: <text, whitespace collapsed, first 200 chars>`.
+    pub fn tool_failure(&mut self, event: &Value) -> Option<String> {
+        let assistant = match event["type"].as_str() {
+            Some("assistant") => true,
+            Some("user") => false,
+            _ => return None,
+        };
+        let blocks = event["message"]["content"].as_array()?;
+        if assistant {
+            for block in blocks.iter().filter(|b| b["type"] == "tool_use") {
+                if let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str())
+                    && name.starts_with("mcp__")
+                {
+                    self.calls.insert(id.to_owned(), name.to_owned());
+                }
+            }
+            return None;
+        }
+        let unreachable = |id: &str| {
+            event["tool_result_meta"].as_array().is_some_and(|metas| {
+                metas
+                    .iter()
+                    .any(|m| m["id"] == id && m["mcp_error_source"] == "downstream_unreachable")
+            })
+        };
+        blocks
+            .iter()
+            .filter(|b| b["type"] == "tool_result" && b["is_error"] == true)
+            .find_map(|block| {
+                let id = block["tool_use_id"].as_str()?;
+                let name = self.calls.get(id)?;
+                let text = result_text(block);
+                if !unreachable(id) && !mcp_dead(&text) {
+                    return None;
+                }
+                let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                let text: String = text.chars().take(200).collect();
+                Some(format!("{name}: {text}"))
+            })
+    }
+
+    /// A reason, if a `system`/`init` event lists one of *our* servers as failed:
+    /// `source` is `dynamic` (the default when absent; that is `--mcp-config`) and `status`
+    /// is `failed`. The account's claude.ai connectors are listed too and are ignored.
+    /// The reason is `MCP server <name> not connected`.
+    pub fn failed_server(event: &Value) -> Option<String> {
+        if event["type"] != "system" || event["subtype"] != "init" {
+            return None;
+        }
+        let failed = event["mcp_servers"].as_array()?.iter().find(|server| {
+            server.get("source").is_none_or(|s| s == "dynamic") && server["status"] == "failed"
+        })?;
+        let name = failed["name"].as_str().unwrap_or("?");
+        Some(format!("MCP server {name} not connected"))
+    }
+}
+
+/// A tool result's text: a string, or the `text` of each block in a list.
+fn result_text(block: &Value) -> String {
+    match &block["content"] {
+        Value::String(text) => text.clone(),
+        Value::Array(parts) => {
+            let parts: Vec<&str> = parts.iter().filter_map(|p| p["text"].as_str()).collect();
+            parts.join(" ")
+        }
+        _ => String::new(),
+    }
+}
+
+/// A line of a child's stdout; `None` is its end of stream.
+type Line = Option<String>;
+
+/// A running `claude`.
+struct Process {
+    child: Child,
+    stdin: Option<ChildStdin>,
+    /// Ends the turn that is reading this child, whatever else still holds its stdout.
+    lines: Sender<Line>,
+}
+
+impl Process {
+    /// Start `argv` and a thread that pumps its stdout into a channel of its own: a
+    /// replaced child's late output, and above all its end of stream, must not land in the
+    /// next child's turn.
+    fn spawn(argv: &[String], stdin: Stdio) -> io::Result<(Self, Receiver<Line>)> {
+        let mut child = Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdin(stdin)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let stdin = child.stdin.take();
+        let stdout = child.stdout.take().expect("stdout is piped");
+        let (tx, rx) = channel();
+        let mut process = Self {
+            child,
+            stdin,
+            lines: tx.clone(),
+        };
+        let pump = std::thread::Builder::new()
+            .name("claude-stdout".to_owned())
+            .spawn(move || {
+                let mut stdout = BufReader::new(stdout);
+                let mut raw = Vec::new();
+                while stdout.read_until(b'\n', &mut raw).is_ok_and(|n| n > 0) {
+                    // Nobody listens to a replaced child, but it must not block on a full
+                    // pipe before it sees that it was told to stop.
+                    let _ = tx.send(Some(String::from_utf8_lossy(&raw).into_owned()));
+                    raw.clear();
+                }
+                let _ = tx.send(None);
+            });
+        if let Err(error) = pump {
+            process.stop();
+            return Err(error);
+        }
+        Ok((process, rx))
+    }
+
+    fn running(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
+    }
+
+    fn stop(&mut self) {
+        drop(self.stdin.take());
+        if self.running() {
+            if let Some(pid) = i32::try_from(self.child.id())
+                .ok()
+                .and_then(rustix::process::Pid::from_raw)
+            {
+                let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+            }
+            if !wait_for(&mut self.child, STOP_GRACE) {
+                warn!("claude ignored SIGTERM; killing it");
+                let _ = self.child.kill();
+                let _ = self.child.wait();
+            }
+        }
+        let _ = self.lines.send(None);
+    }
+}
+
+/// What both backends share: the settings, and the child of the moment.
+struct Session {
+    cfg: Mutex<BackendConfig>,
+    /// Overrides [`claude_bin`]; tests cannot set the environment variable, which is
+    /// process-wide.
+    claude: Option<PathBuf>,
+    /// Held briefly only, never for a turn, so [`stop`](Self::stop) always gets through.
+    slot: Mutex<Slot>,
+}
+
+#[derive(Default)]
+struct Slot {
+    process: Option<Process>,
+    closed: bool,
+}
+
+impl Session {
+    fn new(cfg: BackendConfig, claude: Option<PathBuf>) -> Self {
+        Self {
+            cfg: Mutex::new(cfg),
+            claude,
+            slot: Mutex::default(),
+        }
+    }
+
+    fn argv(&self, streaming_stdin: bool) -> Result<Vec<String>, BackendError> {
+        let claude = self.claude.clone().map_or_else(claude_bin, Ok)?;
+        Ok(build_argv(&claude, &lock(&self.cfg), streaming_stdin))
+    }
+
+    fn timeout(&self) -> Duration {
+        Duration::try_from_secs_f64(lock(&self.cfg).timeout_s).unwrap_or(Duration::MAX)
+    }
+
+    fn stop(&self) {
+        // Out of the slot first: waiting for it to end must not hold the lock.
+        let process = lock(&self.slot).process.take();
+        if let Some(mut process) = process {
+            process.stop();
+        }
+    }
+
+    fn close(&self) {
+        lock(&self.slot).closed = true;
+        self.stop();
+    }
+}
+
+/// How reading a turn ended.
+enum TurnEnd {
+    /// The last chunk has been passed on.
+    Done,
+    /// No line for `timeout_s`; `[backend timeout]` has been passed on. Late lines may
+    /// still come.
+    TimedOut,
+    /// `on_event` gave this reason to abandon the turn.
+    Abandoned(String),
+}
+
+/// Read one turn. `on_event(event, streamed)` sees every event first, with whether any text
+/// had been passed on before it, and may end the turn by returning a reason.
+fn read_turn(
+    lines: &Receiver<Line>,
+    timeout: Duration,
+    mut on_event: impl FnMut(&Value, bool) -> Option<String>,
+    on_chunk: &mut dyn FnMut(Chunk),
+) -> TurnEnd {
+    let mut parser = TurnParser::new();
+    let finish = |text: &str| Chunk {
+        text: text.to_owned(),
+        last: true,
+    };
+    loop {
+        let line = match lines.recv_timeout(timeout) {
+            Ok(Some(line)) => line,
+            Ok(None) | Err(RecvTimeoutError::Disconnected) => {
+                on_chunk(finish(""));
+                return TurnEnd::Done;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                on_chunk(finish("[backend timeout]"));
+                return TurnEnd::TimedOut;
+            }
+        };
+        let streamed = parser.streamed();
+        let (event, step) = parser.line(&line);
+        if let Some(reason) = event.and_then(|event| on_event(&event, streamed)) {
+            return TurnEnd::Abandoned(reason);
+        }
+        if let Step::Chunk(chunk) = step {
+            let last = chunk.last;
+            on_chunk(chunk);
+            if last {
+                return TurnEnd::Done;
+            }
+        }
+    }
+}
+
+/// One `claude` process per question. Stateless; `--session-id <uuid>` and the composed
+/// prompt are appended to the argv.
+///
+/// Unlike Python's, questions take turns and a silent child is given up on after
+/// `timeout_s`.
+pub struct Oneshot {
+    session: Session,
+    turn: Mutex<()>,
+}
+
+impl Oneshot {
+    pub fn new(cfg: BackendConfig) -> Self {
+        Self {
+            session: Session::new(cfg, None),
+            turn: Mutex::new(()),
+        }
+    }
+
+    /// [`new`](Self::new) with the `claude` program named.
+    pub fn with_claude(cfg: BackendConfig, claude: PathBuf) -> Self {
+        Self {
+            session: Session::new(cfg, Some(claude)),
+            turn: Mutex::new(()),
+        }
+    }
+}
+
+impl Backend for Oneshot {
+    fn ask(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        let _turn = lock(&self.turn);
+        let mut argv = self.session.argv(false)?;
+        argv.extend(["--session-id".to_owned(), uuid::Uuid::new_v4().to_string()]);
+        argv.push(compose(prompt, images));
+        debug!("oneshot argv: {argv:?}");
+        let lines = {
+            let mut slot = lock(&self.session.slot);
+            if slot.closed {
+                return Err(BackendError::Closed);
+            }
+            let (process, lines) = Process::spawn(&argv, Stdio::null())?;
+            slot.process = Some(process);
+            lines
+        };
+        read_turn(&lines, self.session.timeout(), |_, _| None, on_chunk);
+        self.session.stop();
+        Ok(())
+    }
+
+    fn reset(&self) {} // stateless already
+
+    fn close(&self) {
+        self.session.close();
+    }
+
+    fn configure(&self, cfg: BackendConfig) {
+        *lock(&self.session.cfg) = cfg;
+    }
+}
+
+/// One long-lived `claude` child. The rules that make it survivable, each with a test in
+/// `tests/test_backend_recovery.py` to port:
+///
+/// - **Recycling.** Before a question, the child is replaced if it is marked stale (and
+///   the reason logged) or has answered `max_turns` questions.
+/// - **A reader per child, with its own queue.** Each child's stdout is pumped by its own
+///   thread into its own channel. A replaced child's late output, and above all its
+///   end-of-stream, must not land in the next child's turn.
+/// - **Dead MCP session.** The child keeps its MCP session id for life, so a restarted
+///   server leaves it failing every tool call. When [`McpWatch`] reports that on a *warm*
+///   child (one that has answered before) and nothing has been streamed yet, the child is
+///   replaced and the same question asked once more, with no further retry. If text was
+///   already streamed, or this was the retry, the child is only marked stale and replaced
+///   before the next question.
+/// - **Server down from the start.** On a child's first turn a failure only marks it
+///   stale: a second child would fail the same way and the retry would only add delay.
+///   `failed_server` is checked on warm children only.
+/// - **Timeout.** No line for `timeout_s` ends the turn with `[backend timeout]` and marks
+///   the child stale, or the late answer would be read as the next question's.
+/// - **Broken pipe.** A write to a dead child's stdin restarts it and writes once more.
+/// - One question at a time: `ask` holds the backend for the whole turn.
+pub struct Persistent {
+    session: Session,
+    /// Held for the whole of a question.
+    turn: Mutex<Turns>,
+}
+
+/// What the asker knows about the current child. Reset when a new one starts.
+#[derive(Default)]
+struct Turns {
+    lines: Option<Receiver<Line>>,
+    /// Questions sent to this child.
+    count: u32,
+    /// Why this child must not take another question.
+    stale: Option<String>,
+}
+
+impl Persistent {
+    pub fn new(cfg: BackendConfig) -> Self {
+        Self {
+            session: Session::new(cfg, None),
+            turn: Mutex::default(),
+        }
+    }
+
+    /// [`new`](Self::new) with the `claude` program named.
+    pub fn with_claude(cfg: BackendConfig, claude: PathBuf) -> Self {
+        Self {
+            session: Session::new(cfg, Some(claude)),
+            turn: Mutex::default(),
+        }
+    }
+
+    /// Write one question to the child, starting one if there is none.
+    fn send(&self, turns: &mut Turns, line: &str) -> Result<(), BackendError> {
+        let mut slot = lock(&self.session.slot);
+        if slot.closed {
+            return Err(BackendError::Closed);
+        }
+        if !slot.process.as_mut().is_some_and(Process::running) {
+            let argv = self.session.argv(true)?;
+            debug!("persistent argv: {argv:?}");
+            let (process, lines) = Process::spawn(&argv, Stdio::piped())?;
+            slot.process = Some(process);
+            *turns = Turns {
+                lines: Some(lines),
+                ..Turns::default()
+            };
+        }
+        let stdin = slot.process.as_mut().and_then(|p| p.stdin.as_mut());
+        let stdin = stdin
+            .ok_or(io::ErrorKind::BrokenPipe)
+            .map_err(io::Error::from)?;
+        stdin.write_all(line.as_bytes())?;
+        Ok(stdin.flush()?)
+    }
+
+    /// Send one question and stream its answer. A reason comes back, only if `may_retry`
+    /// and before the first chunk, when the MCP connection turns out to be dead.
+    fn turn(
+        &self,
+        turns: &mut Turns,
+        line: &str,
+        may_retry: bool,
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<Option<String>, BackendError> {
+        match self.send(turns, line) {
+            Err(BackendError::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe => {
+                self.session.stop();
+                self.send(turns, line)?;
+            }
+            sent => sent?,
+        }
+        let reused = turns.count > 0;
+        turns.count += 1;
+        let Turns { lines, stale, .. } = turns;
+        let lines = lines.as_ref().ok_or(BackendError::Closed)?; // set by send
+        let mut watch = McpWatch::new();
+        let on_event = |event: &Value, streamed: bool| {
+            // A server that is down from a child's very first turn is simply down, and the
+            // CLI keeps reconnecting on its own: another restart would only add delay.
+            let dropped = if reused {
+                McpWatch::failed_server(event)
+            } else {
+                None
+            };
+            let reason = dropped.or_else(|| watch.tool_failure(event))?;
+            *stale = Some(reason.clone());
+            // Only a warm child can hold a dead session; on a new one the server is simply
+            // down, and a second child would fail the same way.
+            (reused && may_retry && !streamed).then_some(reason)
+        };
+        match read_turn(lines, self.session.timeout(), on_event, on_chunk) {
+            TurnEnd::Done => Ok(None),
+            TurnEnd::Abandoned(reason) => Ok(Some(reason)),
+            TurnEnd::TimedOut => {
+                // Still mid-turn: the late answer would be read as the next question's.
+                turns.stale = Some("turn timed out".to_owned());
+                Ok(None)
+            }
+        }
+    }
+}
+
+impl Backend for Persistent {
+    fn ask(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        let mut turns = lock(&self.turn);
+        let max_turns = lock(&self.session.cfg).max_turns;
+        if let Some(reason) = turns.stale.take() {
+            warn!("restarting claude session before this question: {reason}");
+            self.session.stop();
+        } else if max_turns > 0 && turns.count >= max_turns {
+            info!("persistent session hit max_turns={max_turns}, restarting");
+            self.session.stop();
+        }
+        let line = user_line(prompt, images);
+        if let Some(lost) = self.turn(&mut turns, &line, true, on_chunk)? {
+            warn!("restarting claude session and retrying the question: {lost}");
+            self.session.stop();
+            self.turn(&mut turns, &line, false, on_chunk)?;
+        }
+        Ok(())
+    }
+
+    fn reset(&self) {
+        self.session.stop();
+    }
+
+    fn close(&self) {
+        self.session.close();
+    }
+
+    fn configure(&self, cfg: BackendConfig) {
+        *lock(&self.session.cfg) = cfg;
+    }
+}

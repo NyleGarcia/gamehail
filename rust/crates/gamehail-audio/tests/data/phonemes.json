@@ -1,0 +1,38 @@
+{
+ "kokoro": {
+  "en-us": {
+   "Ready.": "ɹˈɛdi.",
+   "Ouratite spawns on the surfaces of Hurston, Arial and Aberdeen.": "aʊɚɹˈæɾaɪt spˈɔːnz ɔnðə sˈɜːfɪsᵻz ʌv hˈɜːstən, ˈɛɹɪəl ænd ˌæbɚdˈiːn.",
+   "The cheapest FS-9 LMG is 7,029 Ay U E C at Guns Checkmate on Checkmate Station in Pyro.": "ðə tʃˈiːpɪst ˌɛfˈɛs nˈaɪn ˌɛlˌɛmdʒˈiː ɪz sˈɛvən θˈaʊzənd twˈɛnti nˈaɪn ˈaɪ jˈuː ˈiː sˈiː æt ɡˈʌnz tʃˈɛkmeɪt ˌɔn tʃˈɛkmeɪt stˈeɪʃən ɪn pˈaɪɹoʊ.",
+   "Hello, world: 7,029 of \"Cutlass Black\" (new) — ok?": "həlˈoʊ, wˈɜːld: sˈɛvən θˈaʊzənd twˈɛnti nˈaɪn ʌv \"kˈʌtləs blˈæk\" (nˈuː) — ˌoʊkˈeɪ?",
+   "It is 1.5 S C U; that's £30, not $30!": "ɪɾ ɪz wˈʌn pɔɪnt fˈaɪv ˈɛs sˈiː jˈuː; ðæts pˈaʊnd θˈɜːɾi, nˌɑːt dˈɑːlɚ θˈɜːɾi!",
+   "Wait… Quantainium isn't stable -- fly slowly": "wˈeɪt… kwɔntˈeɪniəm ˌɪzənt stˈeɪbəl flˈaɪ slˈoʊli"
+  },
+  "en-gb": {
+   "Ready.": "ɹˈɛdi.",
+   "Ouratite spawns on the surfaces of Hurston, Arial and Aberdeen.": "aʊəɹˈataɪt spˈɔːnz ɒnðə sˈɜːfɪsɪz ɒv hˈɜːstən, ˈeəɹɪəl and ˌabədˈiːn.",
+   "The cheapest FS-9 LMG is 7,029 Ay U E C at Guns Checkmate on Checkmate Station in Pyro.": "ðə tʃˈiːpɪst ˌɛfˈɛs nˈaɪn ˌɛlˌɛmdʒˈiː ɪz sˈɛvən θˈaʊzənd ən twˈɛnti nˈaɪn ˈaɪ jˈuː ˈiː sˈiː at ɡˈʌnz tʃˈɛkmeɪt ˌɒn tʃˈɛkmeɪt stˈeɪʃən ɪn pˈaɪɹəʊ.",
+   "Hello, world: 7,029 of \"Cutlass Black\" (new) — ok?": "həlˈəʊ, wˈɜːld: sˈɛvən θˈaʊzənd ən twˈɛnti nˈaɪn ɒv \"kˈʌtləs blˈak\" (njˈuː) — ˌəʊkˈeɪ?",
+   "It is 1.5 S C U; that's £30, not $30!": "ɪt ɪz wˈɒn pɔɪnt fˈaɪv ˈɛs sˈiː jˈuː; ðats pˈaʊnd θˈɜːti, nˌɒt dˈɒlə θˈɜːti!",
+   "Wait… Quantainium isn't stable -- fly slowly": "wˈeɪt… kwɒntˈeɪniəm ˌɪzənt stˈeɪbəl flˈaɪ slˈəʊli"
+  }
+ },
+ "piper": {
+  "en-us": {
+   "Ready.": "ɹˈɛdi.",
+   "Ouratite spawns on the surfaces of Hurston, Arial and Aberdeen.": "aʊɚɹˈæɾaɪt spˈɔːnz ɔnðə sˈɜːfɪsᵻz ʌv hˈɜːstən, ˈɛɹɪʲəl ænd ˌæbɚdˈiːn.",
+   "The cheapest FS-9 LMG is 7,029 Ay U E C at Guns Checkmate on Checkmate Station in Pyro.": "ðə tʃˈiːpɪst ˌɛfˈɛs  nˈaɪn ˌɛlˌɛmdʒˈiːʲ ɪz sˈɛvən θˈaʊzənd twˈɛnti nˈaɪn ˈaɪ jˈuː ˈiː sˈiːʲ æt ɡˈʌnz tʃˈɛkmeɪt ˌɔn tʃˈɛkmeɪt stˈeɪʃən ɪn pˈaɪɹoʊ.",
+   "Hello, world: 7,029 of \"Cutlass Black\" (new) — ok?": "həlˈoʊ, wˈɜːld: sˈɛvən θˈaʊzənd twˈɛnti nˈaɪn ʌv kˈʌtləs blˈæk nˈuː; ˌoʊkˈeɪ?",
+   "It is 1.5 S C U; that's £30, not $30!": "ɪɾ ɪz wˈʌn pɔɪnt fˈaɪv ˈɛs sˈiː jˈuː; ðæts pˈaʊnd θˈɜːɾi, nˌɑːt dˈɑːlɚ θˈɜːɾi!",
+   "Wait… Quantainium isn't stable -- fly slowly": "wˈeɪtkwɔntˈeɪniəm ˌɪzənt stˈeɪbəl flˈaɪ slˈoʊli"
+  },
+  "en-gb-x-rp": {
+   "Ready.": "ɹˈɛdɪ.",
+   "Ouratite spawns on the surfaces of Hurston, Arial and Aberdeen.": "aʊəɹˈætaɪt spˈɔːnz ɒnðə sˈɜːfɪsɪz ɒv hˈɜːstən, ˈeəɹɪʲəl ænd ˌæbədˈiːn.",
+   "The cheapest FS-9 LMG is 7,029 Ay U E C at Guns Checkmate on Checkmate Station in Pyro.": "ðə tʃˈiːpɪst ˌɛfˈɛs  nˈaɪn ˌɛlˌɛmdʒˈiːʲ ɪz sˈɛvən θˈaʊzənd ən twˈɛntɪ nˈaɪn ˈaɪ jˈuː ˈiː sˈiːʲ æt ɡˈʌnz tʃˈɛkmeɪt ˌɒn tʃˈɛkmeɪt stˈeɪʃən ɪn pˈaɪɹəʊ.",
+   "Hello, world: 7,029 of \"Cutlass Black\" (new) — ok?": "həlˈəʊ, wˈɜːld: sˈɛvən θˈaʊzənd ən twˈɛntɪ nˈaɪn ɒv kˈʌtləs blˈæk njˈuː; ˌəʊkˈeɪ?",
+   "It is 1.5 S C U; that's £30, not $30!": "ɪt ɪz wˈɒn pɔɪnt fˈaɪv ˈɛs sˈiː jˈuː; ðæts pˈaʊnd θˈɜːtɪ, nˌɒt dˈɒlɐ θˈɜːtɪ!",
+   "Wait… Quantainium isn't stable -- fly slowly": "wˈeɪtkwɒntˈeɪniəm ˌɪzənt stˈeɪbəl flˈaɪ slˈəʊlɪ"
+  }
+ }
+}

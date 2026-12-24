@@ -1,0 +1,16 @@
+# Dependency spikes for the Rust port (docs/plans/specs/rust-port.md). NOT part of the
+# gamehail workspace in ../Cargo.toml: these pull in whisper.cpp, CTranslate2 and ONNX
+# Runtime, take minutes to build, and exist only to produce the numbers in the spec.
+# Build one at a time:  nice -n 19 cargo build --release -j 6 -p stt-whisper
+[workspace]
+resolver = "3"
+members = ["common", "stt-whisper", "stt-ct2", "tts-kokoro"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[profile.release]
+debug = false

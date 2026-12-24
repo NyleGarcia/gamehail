@@ -1,0 +1,2 @@
+# The repository ignores *.onnx (downloaded voices); this one is compiled in.
+!assets/silero_vad_v6.onnx

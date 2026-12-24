@@ -1,0 +1,33 @@
+# The Rust daemon as a systemd user service. NOT installed and not enabled: the Python
+# daemon (gamehail.service) stays the default. To try this one:
+#
+#   cd ~/git/gamehail/rust && cargo build --release -p gamehaild
+#   cp gamehaild.service ~/.config/systemd/user/ && systemctl --user daemon-reload
+#   systemctl --user start gamehaild      # stops gamehail.service, see Conflicts=
+#   systemctl --user start gamehail       # and back again
+#
+# It has no overlay, tray, settings window or /dev/input hotkeys (phase 2).
+[Unit]
+Description=gamehail gaming assistant (Rust daemon)
+After=graphical-session.target
+PartOf=graphical-session.target
+# Both serve the same control socket; starting one stops the other.
+Conflicts=gamehail.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/git/gamehail
+ExecStart=%h/git/gamehail/rust/target/release/gamehaild run
+# espeak-ng's data is found in the build directory. For a binary installed elsewhere, put
+# `espeak-ng-data` beside it or name its parent in PIPER_ESPEAKNG_DATA_DIRECTORY.
+#
+# glibc keeps freed model memory per thread. These took the daemon from 1066 to 875 MiB
+# after a few voice questions.
+Environment=MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=1000000 MALLOC_MMAP_THRESHOLD_=1000000
+Restart=on-failure
+RestartSec=3
+# Shutdown takes well under a second; up to 5 s if claude ignores SIGTERM.
+TimeoutStopSec=25
+
+[Install]
+WantedBy=graphical-session.target

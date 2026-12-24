@@ -1,0 +1,61 @@
+# gamehail Rust port, phase 1 (docs/plans/specs/rust-port.md). The Python package in ../src
+# stays the running product and the reference for behaviour until the user switches.
+[workspace]
+resolver = "3"
+members = ["crates/gamehail-control", "crates/gamehail-audio", "crates/gamehaild"]
+# Dependency spikes: whisper.cpp, CTranslate2, ONNX Runtime. Minutes to build, never part of
+# a normal check.
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+gamehail-control = { path = "crates/gamehail-control" }
+gamehail-audio = { path = "crates/gamehail-audio" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "1"
+# Declared here so both crate workers pull the same versions; a crate opts in with
+# `name.workspace = true`. Versions and features are the ones the spikes measured
+# (spikes/*/Cargo.toml).
+log = "0.4"
+regex = "1"
+clap = { version = "4", features = ["derive", "env"] }
+tempfile = "3"
+rustix = { version = "1", features = ["process"] }
+signal-hook = "0.3"
+uuid = { version = "1", features = ["v4"] }
+jiff = "0.2"
+# Speech-to-text: CTranslate2 on the CPU with oneDNN, the same model files faster-whisper uses.
+ct2rs-sys = { version = "0.12", default-features = false, features = ["dnnl", "openmp-runtime-comp"] }
+tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
+# Text-to-speech: ONNX Runtime 1.31 (int8 Kokoro is 6x slower on 1.30 and older).
+ort = "=2.0.0-rc.15"
+zip = { version = "8", default-features = false }
+# Grapheme-to-phoneme. Statically links espeak-ng: GPL-3.0-or-later (spec, "Licence").
+espeak-rs = "0.2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# A panicking command handler is turned into an error reply (control socket), and a
+# panicking query thread must not take the daemon down: keep unwinding.
+[profile.release]
+panic = "unwind"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Whisper, ONNX Runtime glue and resampling are unusable unoptimised.
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

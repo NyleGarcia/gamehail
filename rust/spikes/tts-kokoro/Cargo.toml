@@ -1,0 +1,21 @@
+[package]
+name = "tts-kokoro"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+default = ["espeak"]
+# espeak-ng built from source and linked statically: GPL-3.0-or-later in the binary.
+espeak = ["dep:espeak-rs"]
+# Dictionary G2P in Rust, no espeak-ng.
+misaki = ["dep:misaki-rs"]
+
+[dependencies]
+spike-common = { path = "../common" }
+ort = "=2.0.0-rc.15"
+zip = { version = "8", default-features = false }
+serde_json = "1"
+espeak-rs = { version = "0.2", optional = true }
+misaki-rs = { version = "0.12", default-features = false, optional = true }

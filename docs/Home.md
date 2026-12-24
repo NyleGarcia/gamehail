@@ -12,4 +12,5 @@ updated: 2026-09-05
 - [[audio-channels]] — private vs squad answer routing through OpenWave ([audio-channels](audio-channels.md))
 - [[ui]] — tray icon and settings window ([ui](ui.md))
 - [[deck]] — Stream Deck / OpenDeck plugin and the control socket ([deck](deck.md))
+- [[rust-port]] — Rust engine: scope, measurements, parity checklist, phase 2 ([rust-port](plans/specs/rust-port.md))
 - [[plans/now/todo]] — active work ([todo](plans/now/todo.md))

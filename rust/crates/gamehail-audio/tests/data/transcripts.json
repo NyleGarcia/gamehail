@@ -1,0 +1,45 @@
+{
+ "prompt": "Quantainium, Laranite, Agricium, Bexalite, Hadanite, Taranite, Ouratite, Sadaryx, Aphorite, Aslarite, Beradom, Borase, Carinite, Dolivine, Feynmaline, Glacosite, Hephaestanite, Jaclium, Janalite, Lindinium, Riccite, Saldynium, Savrilium, Stileron, Torite, Pouchweed, aUEC, SCU, Stanton, Pyro, Nyx, Levski, Hurston, Lorville, ArcCorp, microTech, New Babbage, Orison, Grim HEX, Everus Harbor, Baijini Point, Port Tressler, Checkmate, Orbituary, Ruin Station, Wikelo, UEX, P8-AR, P8-SC, FS-9 LMG, Cutlass, Carrack, Polaris, Idris, MOLE, Vulture, Reclaimer, Gladius, Starfarer.",
+ "commands": {
+  "quantainium-af_heart": {
+   "spoken": "Where can I mine Quantainium near microTech?",
+   "python": "Where can I mine Quantainium near microTech?"
+  },
+  "ouratite-af_heart": {
+   "spoken": "What is the sell price of Ouratite?",
+   "python": "What is the sell price of our radite?"
+  },
+  "pouchweed-af_heart": {
+   "spoken": "Where does Pouchweed grow?",
+   "python": "Where does Pouchweed grow?"
+  },
+  "fs9-af_heart": {
+   "spoken": "Where can I buy the FS-9 LMG?",
+   "python": "Where can I buy the FS-9 LMG?"
+  },
+  "sadaryx-af_heart": {
+   "spoken": "Which moons have Sadaryx, and what does it sell for?",
+   "python": "Which moons have Sadaryx, and what does it sell for?"
+  },
+  "quantainium-am_michael": {
+   "spoken": "Where can I mine Quantainium near microTech?",
+   "python": "Where can I mine Quantainium near microTech?"
+  },
+  "ouratite-am_michael": {
+   "spoken": "What is the sell price of Ouratite?",
+   "python": "What is the sale price of Ouratite?"
+  },
+  "pouchweed-am_michael": {
+   "spoken": "Where does Pouchweed grow?",
+   "python": "Where does Pouchweed grow?"
+  },
+  "fs9-am_michael": {
+   "spoken": "Where can I buy the FS-9 LMG?",
+   "python": "Where can I buy the FS-9 LMG?"
+  },
+  "sadaryx-am_michael": {
+   "spoken": "Which moons have Sadaryx, and what does it sell for?",
+   "python": "Which moons have Sadaryx, and what does it sell for?"
+  }
+ }
+}

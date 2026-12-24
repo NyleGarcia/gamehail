@@ -7,4 +7,5 @@
 - [Audio channels](audio-channels.md) — private vs squad answer routing
 - [Tray and settings UI](ui.md) — tray icon, mic picker, channel routing
 - [Stream Deck / OpenDeck plugin](deck.md) — deck keys and the control socket
+- [Rust port](plans/specs/rust-port.md) — Rust engine: scope, measurements, phase 2
 - [Plans](plans/now/todo.md) — active work
