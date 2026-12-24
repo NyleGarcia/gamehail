@@ -183,6 +183,8 @@ notes](deck.md) for the reply format.
 
 Drag it with the left mouse button. To get it on screen without asking a question:
 tray -> **Move overlay…**, the button in the Overlay tab, or `gamehail ctl move-overlay` (shows it for 45s).
+It goes a few seconds after you drop it, or at once when you ask for it again. A
+right-click hides the overlay at any time, an answer included.
 
 A Wayland client cannot place its own window or read where it ended up, so the drag is
 handed to the compositor and the KWin rule from `scripts/install-kwin-rule.sh`
