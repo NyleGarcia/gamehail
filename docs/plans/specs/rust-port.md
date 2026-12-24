@@ -9,9 +9,9 @@ status: active
 
 A headless daemon, `gamehaild`, that can replace the Python daemon's engine without
 anything else changing: same config files, same game module TOMLs, same control socket,
-so the Stream Deck plugin works against it unmodified. Python stays the running product
-and the default until you decide to switch: `scripts/use-engine.sh rust`, and
-`scripts/use-engine.sh python` to go back.
+so the Stream Deck plugin works against it unmodified. It has been the default engine
+since 2026-12-24; the Python engine stays as the fallback (`scripts/use-engine.sh python`)
+and as the reference the parity tests run against.
 
 Code is in `rust/`. Phase 1 (the engine) and phase 2 (the Python UI attached to it) are
 written and run end to end on a private socket. What was checked, what it gains and what is

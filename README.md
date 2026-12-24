@@ -65,48 +65,46 @@ an `mcp_config` pointing at a private mcp.json if the gateway needs a token. Bot
 shapes are documented at the bottom of the module file itself and in
 [docs/games.md](docs/games.md).
 
-Then `make deck-install` and restart OpenDeck. Nothing here needs a group change or a
-relogin — that is only for the optional keyboard hotkeys.
+Build and start the engine, then add the deck keys:
+
+```bash
+sudo pacman -S --needed rustup clang cmake
+make update                        # 10 minutes or more the first time
+systemctl --user enable gamehaild  # start at login
+make deck-install                  # then restart OpenDeck
+```
+
+Nothing here needs a group change or a relogin — that is only for the optional keyboard
+hotkeys.
 
 ## Use
 
 ```bash
-uv run gamehail run                      # start the daemon
-uv run gamehail run --mode oneshot       # override the backend mode
-uv run gamehail ask "best price for laranite right now"   # typed test, no mic
-uv run gamehail keys                     # find evdev names for your keys
-uv run gamehail devices                  # list input devices
+journalctl --user -u gamehaild -u gamehail-ui -f    # what it heard, answered and looked up
+systemctl --user restart gamehaild                  # the overlay and tray follow
+uv run gamehail ctl ask "best price for laranite"   # typed question, spoken answer
+uv run gamehail ctl reset                           # forget the conversation
+make update                                         # rebuild and switch to the new build
 ```
 
-Autostart:
+Two services run: `gamehaild`, the Rust engine (microphone, speech, `claude`, deck keys),
+and `gamehail-ui`, the overlay, tray and settings. `make update` keeps the running engine if
+the new one does not start, hear or speak.
+
+### The Python engine (fallback)
+
+The engine was first written in Python, as one process with the UI (`gamehail run`). It is
+kept as a way back and as the reference the Rust tests compare against, with the same
+config and deck keys:
 
 ```bash
-cp scripts/gamehail.service ~/.config/systemd/user/
-systemctl --user enable --now gamehail
-journalctl --user -u gamehail -f      # what it heard, what it answered
-```
-
-### The Rust engine (optional)
-
-`gamehaild` is the same engine in Rust: same config, game modules, deck keys and answers, with
-the overlay, tray and settings in a small process of their own (`gamehail ui`). It uses about
-240 MiB less memory after a few questions than the Python daemon with the same allocator
-settings; those [settings alone](docs/plans/specs/rust-port.md#memory-like-for-like) save the
-Python daemon about 190 MiB, without switching. It is not faster, runs speech recognition on the
-CPU only, and has not yet been used with a real microphone; the Python daemon stays the
-default. Measurements and open points: [docs/plans/specs/rust-port.md](docs/plans/specs/rust-port.md#phase-2-result).
-
-```bash
-sudo pacman -S --needed rustup clang cmake           # to build it
-(cd rust && cargo build --release -p gamehaild)      # 10 minutes or more the first time
-./scripts/use-engine.sh rust       # install it and switch; goes back by itself if it fails
-./scripts/use-engine.sh python     # back to the Python daemon
+./scripts/use-engine.sh python     # switch to it; `rust` switches back
 ./scripts/use-engine.sh status     # which one is installed, running and answering
-journalctl --user -u gamehaild -u gamehail-ui -f
 ```
 
-Run `use-engine.sh rust` again after each new build. It installs to `~/.local/lib/gamehail/`
-and `~/.config/systemd/user/`, and says what it changes.
+It can run speech recognition on the GPU (`[stt] device`), which the Rust engine cannot,
+and uses more memory. Measurements:
+[docs/plans/specs/rust-port.md](docs/plans/specs/rust-port.md#phase-2-result).
 
 ## Triggering
 
@@ -231,6 +229,6 @@ src/gamehail/
 dev.gamehail.sdPlugin/    OpenDeck / Stream Deck plugin
   hotkeys.py               evdev listener
   pipeline.py              wires it together
-rust/                      gamehaild, the optional Rust engine
-scripts/use-engine.sh      switches between the two engines
+rust/                      gamehaild, the engine
+scripts/use-engine.sh      installs it, or switches to the Python one and back
 ```

@@ -1,12 +1,18 @@
 PLUGIN := dev.gamehail.sdPlugin
 PLUGINS_DIR := $(HOME)/.config/opendeck/plugins
 
-.PHONY: test check icons deck-validate deck-install deck-package clean
+.PHONY: test check update icons deck-validate deck-install deck-package clean
 
 test:
 	uv run pytest -q
 
 check: deck-validate test
+
+# Niced: a build must not stutter a running game. use-engine.sh puts the old engine back
+# if the new one does not start or cannot load its speech models.
+update:
+	cd rust && nice -n 15 cargo build --release -j 16 -p gamehaild
+	./scripts/use-engine.sh rust
 
 icons:
 	uv run python scripts/make_icons.py

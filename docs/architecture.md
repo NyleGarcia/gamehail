@@ -6,7 +6,9 @@ updated: 2026-12-23
 
 # Architecture
 
-By default one process, `gamehail run`: three threads plus Qt.
+The default engine is `gamehaild` (Rust, `rust/`) with `gamehail ui` attached to it; see
+[rust-port](plans/specs/rust-port.md). The Python engine described here does the same work
+in one process, `gamehail run`: three threads plus Qt.
 
 1. **triggers** — the control socket (`ipc.py`) is the default one: a deck key,
    `gamehail ctl`, or any macro system sends `press` / `release`. The evdev listener
