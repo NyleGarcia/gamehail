@@ -21,7 +21,8 @@ import subprocess
 import threading
 import time
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -46,8 +47,12 @@ def may_use(allowed: list[str], server: str, tool: str) -> bool:
     return f"mcp__{server}" in allowed or f"mcp__{server}__{tool}" in allowed
 
 
-def handshake(server: dict[str, Any], timeout: float) -> Callable[[dict[str, Any]], dict]:
-    """Open a session on a streamable-HTTP server; returns a function that posts to it.
+@contextmanager
+def session(server: dict[str, Any], timeout: float
+            ) -> Iterator[Callable[[dict[str, Any]], dict]]:
+    """A session on a streamable-HTTP server, as a function that posts to it.
+
+    Ended on the way out: a gateway may hold a whole server process per open session.
 
     Raises OSError or ValueError when the server cannot be reached or understood.
     """
@@ -69,14 +74,21 @@ def handshake(server: dict[str, Any], timeout: float) -> Callable[[dict[str, Any
         "clientInfo": {"name": "gamehail", "version": "1"}}})
     if "result" not in opened:
         raise ValueError("the server refused the handshake")
-    post({"jsonrpc": "2.0", "method": "notifications/initialized"})
-    return post
+    try:
+        post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        yield post
+    finally:
+        try:
+            urllib.request.urlopen(urllib.request.Request(
+                server["url"], headers=headers, method="DELETE"), timeout=timeout).close()
+        except OSError:
+            pass    # not every server supports it, and the work is done
 
 
 def call_hosted(server: dict[str, Any], tool: str, timeout: float = 60.0) -> dict | None:
-    """One tool call; its `result`, or None for an error reply. Raises as handshake does."""
-    post = handshake(server, timeout)
-    return post({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+    """One tool call; its `result`, or None for an error reply. Raises as session does."""
+    with session(server, timeout) as post:
+        return post({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                  "params": {"name": tool, "arguments": {}}}).get("result")
 
 

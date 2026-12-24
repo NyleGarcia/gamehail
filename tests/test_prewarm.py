@@ -125,6 +125,8 @@ def hosted():
     """A streamable-HTTP MCP server that insists on its session and token."""
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
+    ended = []
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             m = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -137,20 +139,26 @@ def hosted():
                 reply = {"id": m["id"], "result": {"tool": m["params"].get("name")}}
                 self.wfile.write(f"event: message\ndata: {json.dumps(reply)}\n\n".encode())
 
+        def do_DELETE(self):
+            ended.append(self.headers["Mcp-Session-Id"])
+            self.send_response(204)
+            self.end_headers()
+
         def log_message(self, *_):
             pass
 
     server = HTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    yield f"http://127.0.0.1:{server.server_port}/mcp/"
+    yield SimpleNamespace(url=f"http://127.0.0.1:{server.server_port}/mcp/", ended=ended)
     server.shutdown()
 
 
 def test_a_hosted_server_is_asked_over_http(hosted):
-    entry = {"url": hosted, "headers": {"Authorization": "Bearer t"}}
+    entry = {"url": hosted.url, "headers": {"Authorization": "Bearer t"}}
     assert prewarm.call_hosted(entry, "voice_guide") == {"tool": "voice_guide"}
+    assert hosted.ended == ["s1"]       # nothing left open on the gateway
 
 
 def test_a_refused_token_is_an_oserror(hosted):
     with pytest.raises(OSError):
-        prewarm.call_hosted({"url": hosted, "headers": {"Authorization": "Bearer no"}}, "x")
+        prewarm.call_hosted({"url": hosted.url, "headers": {"Authorization": "Bearer no"}}, "x")

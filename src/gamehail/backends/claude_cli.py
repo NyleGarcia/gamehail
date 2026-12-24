@@ -266,13 +266,14 @@ class OneshotBackend:
 
 def reachable(config: Path | None, timeout: float = 4.0) -> bool:
     """Whether every hosted server in an mcp.json completes the MCP handshake."""
-    from ..prewarm import handshake
+    from ..prewarm import session
 
     try:
         servers = json.loads(config.read_text())["mcpServers"].values() if config else []
         for server in servers:
             if server.get("url"):
-                handshake(server, timeout)
+                with session(server, timeout):
+                    pass
     except (OSError, ValueError, KeyError):
         return False
     return True
