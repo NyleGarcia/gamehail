@@ -24,7 +24,7 @@ def test_bundled_modules_load():
     assert "StarCitizen.exe" in sc.detect
     assert "mcp__starorg-codex" in sc.allowed_tools
     assert "Laranite" in sc.vocabulary
-    assert sc.mcp or sc.mcp_config
+    assert not sc.mcp and not sc.mcp_config     # where the server runs is the user's to say
 
 
 def test_user_module_overrides_a_bundled_one(tmp_path, monkeypatch):
@@ -91,6 +91,9 @@ def test_switching_module_reconfigures_the_pipeline(tmp_path, monkeypatch):
     from gamehail.pipeline import Pipeline
 
     monkeypatch.setattr(gamemodules, "running_processes", lambda: [])
+    monkeypatch.setattr(gamemodules, "user_dir", lambda: tmp_path / "games")
+    (tmp_path / "games").mkdir()
+    write(tmp_path / "games", "star-citizen", '[mcp.starorg-codex]\nurl = "https://x.example/"\n')
     cfg = Config(work_dir=tmp_path)
     cfg.games.default = "generic"
     pipe = Pipeline(cfg)
