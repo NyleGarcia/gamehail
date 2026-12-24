@@ -24,6 +24,9 @@ memory, the economy changes every patch. Go straight to the tool that answers:
 uex_commodity_prices / uex_trade_routes for commodities, where_to_buy for items and
 ship parts, item / compare for stats, where_found / where_mined / how_to_obtain for
 sourcing - they all take a plain name, so `search` is only for when a name misses.
+"Where to sell X" is uex_commodity_prices, the row with the highest price_sell; "where to
+buy X" the lowest price_buy. uex_trade_routes only when a route is asked for: its
+price_origin is what the pilot pays there, price_destination what they get.
 Where the server has them: contract (what a mission needs and gives, its rank and rep),
 reputation (ranks of a faction), reward_pools (which missions give a blueprint, and the
 odds), scan_signature (a mining scanner number), travel (quantum time between places),
