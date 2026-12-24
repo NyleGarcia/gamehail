@@ -33,21 +33,16 @@ POLL_S = 20.0
 SETTLE_S = 30.0
 
 
-def _servers(config: Path | None) -> list[dict[str, Any]]:
+def _servers(config: Path | None) -> dict[str, dict[str, Any]]:
     try:
-        return list(json.loads(config.read_text())["mcpServers"].values()) if config else []
+        return dict(json.loads(config.read_text())["mcpServers"]) if config else {}
     except (OSError, ValueError, KeyError) as exc:
         log.warning("prewarm: cannot read %s: %s", config, exc)
-        return []
+        return {}
 
 
-def stdio_server(config: Path | None) -> dict[str, Any] | None:
-    """The first server started by command. A hosted one keeps its own cache warm."""
-    return next((s for s in _servers(config) if s.get("command")), None)
-
-
-def hosted_server(config: Path | None) -> dict[str, Any] | None:
-    return next((s for s in _servers(config) if s.get("url")), None)
+def may_use(allowed: list[str], server: str, tool: str) -> bool:
+    return f"mcp__{server}" in allowed or f"mcp__{server}__{tool}" in allowed
 
 
 def call_hosted(server: dict[str, Any], tool: str, timeout: float = 60.0) -> dict | None:
@@ -191,40 +186,47 @@ class Prewarmer:
         return {d for d in module.detect if any(d.lower() in n for n in names)}
 
     def _warm(self, module) -> None:
-        config = self._pipeline.cfg.backend.mcp_config
-        server = stdio_server(config)
-        if server is None:
-            if module.names_tool and (hosted := hosted_server(config)):
-                try:
-                    self._keep_names(module, call_hosted(hosted, module.names_tool))
-                except (OSError, ValueError) as exc:
-                    # The type only: a URL error can carry the address and its query.
-                    log.warning("could not ask the server for names: %s", type(exc).__name__)
-            return
-        started = time.monotonic()
-        try:
-            done = run(server, module.prewarm, self._stop)
-        except OSError as exc:
-            log.warning("prewarm could not start the server: %s", exc)
-            return
-        log.info("prewarm: %d of %d %s lookups ready in %.0fs", done, len(module.prewarm),
-                 module.name, time.monotonic() - started)
-        if module.names_tool:
-            self._learn_names(server, module)
+        """Warm each local server with the calls the assistant may make to it.
 
-    def _learn_names(self, server: dict[str, Any], module) -> None:
+        A hosted server keeps its own cache warm and is only asked for names - first, as
+        it is the likelier one to be up to date.
+        """
+        allowed = self._pipeline.cfg.backend.allowed_tools
+        servers = _servers(self._pipeline.cfg.backend.mcp_config)
+        for name, server in servers.items():
+            calls = [c for c in module.prewarm if may_use(allowed, name, c[0])]
+            if not server.get("command") or not calls or self._stop.is_set():
+                continue
+            started = time.monotonic()
+            try:
+                done = run(server, calls, self._stop)
+            except OSError as exc:
+                log.warning("prewarm could not start %s: %s", name, exc)
+                continue
+            log.info("prewarm: %d of %d %s lookups ready in %.0fs", done, len(calls),
+                     module.name, time.monotonic() - started)
+        tool = module.names_tool
+        for name, server in sorted(servers.items(), key=lambda s: "url" not in s[1]):
+            if tool and may_use(allowed, name, tool) and self._learn_names(module, server):
+                return
+
+    def _learn_names(self, module, server: dict[str, Any]) -> bool:
+        """Whether this server had names to give."""
         answers: list[dict | None] = []
         try:
-            run(server, [[module.names_tool, {}]], self._stop, answers)
-        except OSError:
-            return
-        self._keep_names(module, answers[0] if answers else None)
-
-    def _keep_names(self, module, answer: dict | None) -> None:
-        learned = names.parse(answer)
+            if server.get("url"):
+                answers.append(call_hosted(server, module.names_tool))
+            else:
+                run(server, [[module.names_tool, {}]], self._stop, answers)
+        except (OSError, ValueError) as exc:
+            # The type only: a URL error can carry the address and its query.
+            log.warning("could not ask the server for names: %s", type(exc).__name__)
+            return False
+        learned = names.parse(answers[0]) if answers else None
         if learned is None:
-            log.debug("the server has no %s; using the module's own names", module.names_tool)
-        elif names.save(module.id, learned):
+            return False
+        if names.save(module.id, learned):
             log.info("learned %d ores and %d plants and pickups of build %s", len(learned["ores"]),
                      len(learned["harvestables"]), learned["build"])
             self._pipeline.names_learned(module.id)
+        return True

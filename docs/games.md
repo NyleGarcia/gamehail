@@ -101,6 +101,14 @@ mcp_config = "~/.config/gamehail/mcp-starorg-codex.json"
 
 `mcp_config` is passed to the CLI as-is - nothing is copied out of it.
 
+### Two codex servers
+
+The Star Citizen prompt knows a second server named `codex-local`: used for item shops
+(a hosted codex has no shop data) and for everything when `starorg-codex` is down. Put
+both in the private mcp.json, the local one as `{"command": "starorg-codex", "args":
+["mcp"]}`, and allow both in the user file's `allowed_tools`. Prewarm calls go only to
+servers started by command, and only for tools they are allowed.
+
 ### Previously: SCMCP
 
 Star Citizen used SCMCP (a local stdio checkout) until 2026-12-23. The vocabulary

@@ -51,12 +51,44 @@ def test_shutdown_does_not_wait_for_a_slow_lookup(server):
     assert prewarm.run(entry, [["hang", {}], ["b", {}]], stop) == 0
 
 
-def test_hosted_servers_are_left_alone(tmp_path):
+def warmer(tmp_path, servers, allowed):
     config = tmp_path / "mcp.json"
-    config.write_text(json.dumps({"mcpServers": {"x": {"type": "http", "url": "https://x"}}}))
-    assert prewarm.stdio_server(config) is None
-    assert prewarm.stdio_server(None) is None
-    assert prewarm.stdio_server(tmp_path / "missing.json") is None
+    config.write_text(json.dumps({"mcpServers": servers}))
+    learned = []
+    pipe = SimpleNamespace(
+        cfg=SimpleNamespace(backend=SimpleNamespace(mcp_config=config, allowed_tools=allowed)),
+        names_learned=learned.append)
+    return prewarm.Prewarmer(pipe), learned
+
+
+NAMES = {"content": [{"type": "text", "text": json.dumps(
+    {"build": "1", "names": {"ores": ["Zorbium"], "harvestables": []}})}]}
+
+
+def test_each_server_gets_only_the_calls_it_is_allowed(server, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    entry, log = server
+    module = SimpleNamespace(id="sc", name="SC", names_tool="guide",
+                             prewarm=[["shops", {}], ["mine", {}]])
+    monkeypatch.setattr(prewarm, "call_hosted", lambda s, tool: NAMES)
+    w, learned = warmer(tmp_path, {"local": entry, "far": {"url": "https://x"}},
+                        ["mcp__far", "mcp__local__shops"])
+    w._warm(module)
+    assert log.read_text().split() == ["shops"]     # not mine, and names came from far
+    assert learned == ["sc"]
+
+
+def test_names_fall_back_to_the_local_server(server, tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    entry, log = server
+
+    def down(*_):
+        raise OSError("down")
+    monkeypatch.setattr(prewarm, "call_hosted", down)
+    w, _ = warmer(tmp_path, {"local": entry, "far": {"url": "https://x"}},
+                  ["mcp__far", "mcp__local"])
+    w._warm(SimpleNamespace(id="sc", name="SC", names_tool="guide", prewarm=[]))
+    assert log.read_text().split() == ["guide"]
 
 
 def test_warms_at_startup_and_when_the_game_starts_but_not_the_launcher_twice(monkeypatch):
