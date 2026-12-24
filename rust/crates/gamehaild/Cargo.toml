@@ -21,14 +21,18 @@ gamehail-audio.workspace = true
 clap.workspace = true
 log.workspace = true
 regex.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 # Local time for log lines and screenshot names; std has none.
 jiff.workspace = true
 # SIGTERM to the claude child (std only has SIGKILL), and receiving our own.
-rustix.workspace = true
+rustix = { workspace = true, features = ["event"] }
 signal-hook.workspace = true
 uuid.workspace = true
+# Open Lab Page: the site's own data, and names compared as its search does.
+ureq.workspace = true
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

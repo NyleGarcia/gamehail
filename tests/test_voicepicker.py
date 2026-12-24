@@ -21,6 +21,8 @@ pytest.importorskip("PyQt6")
 from PyQt6 import QtCore, QtTest, QtWidgets  # noqa: E402
 
 from gamehail import config, gamemodules, tts, voices  # noqa: E402
+from gamehail.capture import audio  # noqa: E402
+from gamehail.engine_client import LocalEngine  # noqa: E402
 from gamehail.ui import settings as settings_mod  # noqa: E402
 from gamehail.ui import voicepicker  # noqa: E402
 from gamehail.ui.settings import SettingsWindow  # noqa: E402
@@ -118,7 +120,7 @@ def window(monkeypatch, tmp_path):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    monkeypatch.setattr(settings_mod, "input_devices", lambda: ["Headset"])
+    monkeypatch.setattr(audio, "input_devices", lambda: ["Headset"])
     monkeypatch.setattr(settings_mod, "pipewire_sinks", lambda: SINKS)
     monkeypatch.setattr(settings_mod, "default_sink", lambda: "speakers")
     monkeypatch.setattr(gamemodules, "detect", lambda *a, **k: None)
@@ -142,8 +144,9 @@ target = "mine"
 volume = 0.14
 """)
     cfg = config.load(path)
-    pipe = SimpleNamespace(events=Queue(), speaker=SimpleNamespace(_kokoro="loaded"))
-    window = SettingsWindow(cfg, pipe)
+    pipe = SimpleNamespace(events=Queue(), speaker=SimpleNamespace(_kokoro="loaded"),
+                           cfg=cfg)
+    window = SettingsWindow(cfg, LocalEngine(pipe))
     yield window
     window.sampler.stop()
     window.deleteLater()
@@ -200,12 +203,11 @@ def test_starting_another_sample_stops_the_first(window, played):
     wait_for(lambda: len(played) == 1)
     assert picker.rows[heart][1].play.playing
     picker.toggle(emma)
-    assert played[0].killed.is_set()
+    wait_for(played[0].killed.is_set)
     assert picker.rows[emma][1].play.playing and not picker.rows[heart][1].play.playing
     wait_for(lambda: len(played) == 2)
     picker.toggle(emma)  # the same button again is stop
     assert played[1].killed.is_set() and window.sampler.key is None
-    assert not window.sampler._timer.isActive()
 
 
 def test_a_sample_stopped_while_it_is_being_made_is_never_heard(window, played, monkeypatch):
@@ -219,11 +221,10 @@ def test_a_sample_stopped_while_it_is_being_made_is_never_heard(window, played, 
     monkeypatch.setattr(tts.Speaker, "_render", slow)
     window._preview_voice()
     assert making.wait(5)
-    thread = window.sampler._sample._thread
     window.sampler.stop()
     go.set()
-    thread.join(5)
-    assert not thread.is_alive() and not played
+    wait_for(lambda: not any(t.name == "engine-job" for t in threading.enumerate()))
+    assert not played
 
 
 def test_closing_the_list_stops_the_sample(window, played):
@@ -243,7 +244,8 @@ def test_a_voice_that_makes_no_sound_is_reported(window, played, monkeypatch):
 
 def test_the_daemons_loaded_model_is_shared(window, played):
     window._preview_voice()
-    assert window.sampler._sample._kokoro == "loaded"
+    wait_for(lambda: played)
+    assert window.engine._samples._current._kokoro == "loaded"
 
 
 def test_choosing_for_a_channel_keeps_the_table_compact(window, monkeypatch):

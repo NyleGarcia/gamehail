@@ -12,7 +12,9 @@ from pathlib import Path
 from queue import Queue
 
 from . import __version__, config
-from .pipeline import Pipeline
+
+# The pipeline brings the models, audio and CUDA libraries with it. It is imported by the
+# commands that run one, so that `gamehail ui` and `gamehail ctl` stay light.
 
 
 def _common(p: argparse.ArgumentParser) -> None:
@@ -38,6 +40,8 @@ def _load(args) -> config.Config:
 
 
 def cmd_run(args) -> int:
+    from .pipeline import Pipeline
+
     cfg = _load(args)
     if getattr(args, "no_tray", False):
         cfg.ui.tray = False
@@ -83,9 +87,10 @@ def cmd_run(args) -> int:
 
     try:
         if cfg.overlay.enabled or cfg.ui.tray:
+            from .engine_client import LocalEngine
             from .ui.app import run_ui
 
-            return run_ui(cfg, events, pipe)
+            return run_ui(cfg, LocalEngine(pipe))
         def shutdown(*_a):
             events.put(("quit", ""))
 
@@ -109,8 +114,26 @@ def cmd_run(args) -> int:
         os._exit(0)
 
 
+def cmd_ui(args) -> int:
+    """Overlay, tray and settings for an engine in another process (`gamehaild`)."""
+    from .engine_client import SocketEngine
+    from .ui.app import run_ui
+
+    cfg = config.load(args.config, args.profile)
+    if args.no_tray:
+        cfg.ui.tray = False
+    if not (cfg.overlay.enabled or cfg.ui.tray):
+        print("nothing to show: both the overlay and the tray icon are switched off",
+              file=sys.stderr)
+        return 0  # as asked; a failure would have systemd try again and again
+    engine = SocketEngine(args.socket, ui="overlay" if cfg.overlay.enabled else "tray")
+    return run_ui(cfg, engine)
+
+
 def cmd_ask(args) -> int:
     """One-shot text question - handy for testing the backend without a mic."""
+    from .pipeline import Pipeline
+
     cfg = _load(args)
     cfg.overlay.enabled = False
     if args.no_tts:
@@ -316,6 +339,15 @@ def main(argv: list[str] | None = None) -> int:
     p_run.add_argument("--hotkeys", action="store_true",
                        help="also read /dev/input for keyboard/HOTAS hotkeys")
     p_run.set_defaults(func=cmd_run)
+
+    p_ui = sub.add_parser("ui", help="overlay, tray and settings for a running gamehaild")
+    p_ui.add_argument("-c", "--config", type=Path, default=None,
+                      help="path to config.toml, until the engine says which one it uses")
+    p_ui.add_argument("-P", "--profile", default=None, help="config profile to use")
+    p_ui.add_argument("--socket", type=Path, default=None, help="control socket path")
+    p_ui.add_argument("--no-tray", action="store_true", help="run without the tray icon")
+    p_ui.add_argument("-v", "--verbose", action="store_true")
+    p_ui.set_defaults(func=cmd_ui)
 
     p_ask = sub.add_parser("ask", help="ask one typed question (no mic)")
     _common(p_ask)

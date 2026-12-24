@@ -347,11 +347,13 @@ fn infer(
     let row = (tokens.len() - 1).clamp(1, MAX_PHONEMES) - 1;
     tokens.push(0);
     let style = styles[row * STYLE_WIDTH..(row + 1) * STYLE_WIDTH].to_vec();
-    let outputs = session.run(ort::inputs![
+    let inputs = ort::inputs![
         "tokens" => Tensor::from_array(([1usize, tokens.len()], tokens))?,
         "style" => Tensor::from_array(([1usize, STYLE_WIDTH], style))?,
         "speed" => Tensor::from_array(([1usize], vec![speed]))?,
-    ])?;
+    ];
+    let options = onnx::run_options()?;
+    let outputs = session.run_with_options(inputs, &options)?;
     let (_, audio) = outputs["audio"].try_extract_tensor::<f32>()?;
     Ok(audio.to_vec())
 }
@@ -597,7 +599,8 @@ impl PiperVoice {
             let speaker = Tensor::from_array(([1usize], vec![i64::from(speaker)]))?;
             inputs.push(("sid".into(), speaker.into()));
         }
-        let outputs = self.session.run(inputs)?;
+        let options = onnx::run_options()?;
+        let outputs = self.session.run_with_options(inputs, &options)?;
         let (_, audio) = outputs["output"].try_extract_tensor::<f32>()?;
         Ok(audio.to_vec())
     }
@@ -737,30 +740,38 @@ impl Renderer {
     /// installed piper voice. With no piper voice at all the result is empty PCM and a
     /// warning, not an error. (`Speaker._render`, `_fallback_voice`.)
     pub fn render(&mut self, text: &str, voice: &Path, cfg: &TtsConfig) -> Result<Pcm, AudioError> {
-        let mut voice = voice.to_owned();
-        if is_kokoro(&voice) {
+        let error = match self.render_exactly(text, voice, cfg) {
+            Err(error) if is_kokoro(voice) => error,
+            rendered => return rendered,
+        };
+        let Some(fallback) = self.fallback_voice(cfg) else {
+            log::warn!("kokoro failed ({error}); not speaking: no piper voice");
+            return Ok(Pcm {
+                samples: Vec::new(),
+                rate: KOKORO_SAMPLE_RATE,
+            });
+        };
+        log::warn!(
+            "kokoro failed ({error}); speaking with {}",
+            fallback.display()
+        );
+        self.render_exactly(text, &fallback, cfg)
+    }
+
+    /// [`render`](Self::render) in this voice or not at all.
+    pub fn render_exactly(
+        &mut self,
+        text: &str,
+        voice: &Path,
+        cfg: &TtsConfig,
+    ) -> Result<Pcm, AudioError> {
+        let engine = if is_kokoro(voice) {
             let key = (cfg.kokoro_model.clone(), cfg.kokoro_threads);
-            let engine = self.kokoro.get(key, cfg);
-            let error = match engine.synth(text, &voice, cfg.length_scale) {
-                Ok(pcm) => return Ok(pcm),
-                Err(error) => error,
-            };
-            let Some(fallback) = self.fallback_voice(cfg) else {
-                log::warn!("kokoro failed ({error}); not speaking: no piper voice");
-                return Ok(Pcm {
-                    samples: Vec::new(),
-                    rate: KOKORO_SAMPLE_RATE,
-                });
-            };
-            log::warn!(
-                "kokoro failed ({error}); speaking with {}",
-                fallback.display()
-            );
-            voice = fallback;
-        }
-        self.piper
-            .get((cfg.speaker, cfg.kokoro_threads), cfg)
-            .synth(text, &voice, cfg.length_scale)
+            self.kokoro.get(key, cfg)
+        } else {
+            self.piper.get((cfg.speaker, cfg.kokoro_threads), cfg)
+        };
+        engine.synth(text, voice, cfg.length_scale)
     }
 }
 

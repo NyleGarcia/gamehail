@@ -581,3 +581,41 @@ print(json.dumps([out, _compose("q", None), _compose("q", [Path("/a.jpg"), Path(
     let images = ["/a.jpg", "/b.png"].map(PathBuf::from);
     assert_eq!(python[2], compose("q", &images));
 }
+
+// -- what a turn looked up (tests/test_lab.py) -------------------------------
+/// The calls handed over on the last chunk of a turn that made this one.
+fn calls_of(name: &str, is_error: bool) -> Vec<gamehaild::backend::ToolCall> {
+    let events = [
+        json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": "t0", "name": name, "input": {"key": "gladius"}}]}}),
+        json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": "t0", "is_error": is_error,
+             "content": [{"type": "text", "text": "{\"a\":"}, {"type": "text", "text": "1}"}]}]}}),
+        text("Yes."),
+        result("Yes."),
+    ];
+    let mut parser = TurnParser::new();
+    let mut last = None;
+    for event in events {
+        if let (_, gamehaild::backend::Step::Chunk(chunk)) = parser.line(&event.to_string()) {
+            assert!(last.is_none(), "nothing after the last chunk");
+            if chunk.last {
+                last = Some(chunk.calls);
+            } else {
+                assert!(chunk.calls.is_empty());
+            }
+        }
+    }
+    last.unwrap()
+}
+
+#[test]
+fn successful_mcp_calls_come_with_the_last_chunk() {
+    let calls = calls_of("mcp__codex__item", false);
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].name, "mcp__codex__item");
+    assert_eq!(calls[0].args, json!({"key": "gladius"}));
+    assert_eq!(calls[0].result, r#"{"a":1}"#, "joined without a gap");
+    assert!(calls_of("mcp__codex__item", true).is_empty());
+    assert!(calls_of("Read", false).is_empty());
+}

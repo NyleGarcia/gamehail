@@ -1,28 +1,27 @@
-# The Rust daemon as a systemd user service. NOT installed and not enabled: the Python
-# daemon (gamehail.service) stays the default. To try this one:
+# The Rust engine as a systemd user service. `scripts/use-engine.sh rust` installs it, with
+# the binary, espeak-ng's data and gamehail-ui.service, and switches to it; `scripts/use-engine.sh
+# python` switches back. The script fills in where this checkout is if not in ~/git/gamehail.
 #
-#   cd ~/git/gamehail/rust && cargo build --release -p gamehaild
-#   cp gamehaild.service ~/.config/systemd/user/ && systemctl --user daemon-reload
-#   systemctl --user start gamehaild      # stops gamehail.service, see Conflicts=
-#   systemctl --user start gamehail       # and back again
-#
-# It has no overlay, tray, settings window or /dev/input hotkeys (phase 2).
+# The overlay, tray and settings window are gamehail-ui.service, a process of its own that
+# may come and go: without it the deck keys, speech and Open Lab Page still work.
 [Unit]
 Description=gamehail gaming assistant (Rust daemon)
-After=graphical-session.target
+# After gamehail.service: whichever of the two is started, the other has stopped by then and
+# let go of the socket. Conflicts= alone says nothing about the order.
+After=graphical-session.target gamehail.service
 PartOf=graphical-session.target
 # Both serve the same control socket; starting one stops the other.
 Conflicts=gamehail.service
+# Not Requires=: a UI that will not start is no reason to be silent.
+Wants=gamehail-ui.service
 
 [Service]
 Type=simple
 WorkingDirectory=%h/git/gamehail
-ExecStart=%h/git/gamehail/rust/target/release/gamehaild run
-# espeak-ng's data is found in the build directory. For a binary installed elsewhere, put
-# `espeak-ng-data` beside it or name its parent in PIPER_ESPEAKNG_DATA_DIRECTORY.
-#
-# glibc keeps freed model memory per thread. These took the daemon from 1066 to 875 MiB
-# after a few voice questions.
+# espeak-ng finds its data, `espeak-ng-data`, beside the binary.
+ExecStart=%h/.local/lib/gamehail/gamehaild run
+# glibc keeps freed model memory per thread. With these the daemon holds 513 MiB after 12
+# voice questions, 716 without.
 Environment=MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=1000000 MALLOC_MMAP_THRESHOLD_=1000000
 Restart=on-failure
 RestartSec=3

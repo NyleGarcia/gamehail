@@ -14,18 +14,47 @@
 //! anything else          -> {"ok": false, "error": "..."}
 //! ```
 //!
-//! New in the Rust daemon, and the only addition:
+//! New in the Rust daemon (phase 1):
 //!
 //! ```text
-//! {"cmd": "subscribe"}   -> {"ok": true, "subscribed": true, ...Status}
+//! {"cmd": "subscribe"}   -> {"ok": true, "subscribed": true, "events": [], ...Status}
 //!                           then one {"kind": "...", "payload": "..."} per line, until the
 //!                           client closes the connection
 //! ```
+//!
+//! Phase 2, what a detached UI needs (the contract, with who does what, is the section
+//! "Phase 2 contract" in `docs/plans/specs/rust-port.md`; its Python twin is
+//! `src/gamehail/engine_client.py`):
+//!
+//! ```text
+//! {"cmd": "subscribe", "ui": "overlay" | "tray", "events": ["key", "level", "changed"]}
+//!                        -> {"ok": true, "subscribed": true, "events": ["key", ...], ...Status}
+//! {"cmd": "cancel", "speech_only": true}      -> {"ok": true}       speech stops, overlay stays
+//! {"cmd": "reload"}      -> {"ok": true, "restart": ["backend.mode"]}
+//! {"cmd": "quit"}        -> {"ok": true}       then {"kind": "quit", "payload": "user"}
+//! {"cmd": "devices"}     -> {"ok": true, "inputs": [{"id": "...", "name": "..."}]}
+//! {"cmd": "mic-test", "device": "", "seconds": 3.0}
+//!                        -> {"ok": true, "peak": 0.42, "seconds": 3.0, "text": "...", "failed": ""}
+//! {"cmd": "say", "sentences": ["..."], "target": "default", "app_name": "gamehail-preview",
+//!  "volume": 1.0, "voice": "/path/or/empty", "length_scale": 1.0, "peak": 0.5}
+//!                        -> {"ok": true, "played": true, "stopped": false}   when it ends
+//! {"cmd": "say", "stop": true}                -> {"ok": true}
+//! ```
+//!
+//! Sent to the Python daemon, each new `cmd` is answered `unknown cmd '...'` and does
+//! nothing; `cancel` with `speech_only` is an ordinary cancel there (the overlay hides too).
 //!
 //! The deck plugin (`dev.gamehail.sdPlugin/ghdeck/client.py`) opens a connection per
 //! command, reads exactly one line and closes. That must keep working unmodified: every
 //! command but `subscribe` gets exactly one reply line, and a connection may also send
 //! several commands in a row.
+
+/// The protocol generation a daemon speaks, in `status.protocol`. The Python daemon sends
+/// none, which a client reads as 1 (no `subscribe`, none of the phase 2 commands).
+pub const PROTOCOL: u32 = 2;
+
+/// The `error` of a command this engine knows by name and cannot do.
+pub const UNSUPPORTED: &str = "not supported yet";
 
 use std::collections::BTreeMap;
 
@@ -67,6 +96,138 @@ impl Action {
     }
 }
 
+/// What a subscriber can put in front of the user. The engine decides with it what
+/// `show-last` can honestly reply: an answer is only pinned if some connected subscriber
+/// has an overlay to pin it on.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
+pub enum Surface {
+    /// An observer (`gamehaild events`, a script): shows nothing.
+    #[default]
+    None,
+    /// A tray icon: `show_last` becomes a notification, which cannot be pinned.
+    Tray,
+    /// An overlay window.
+    Overlay,
+}
+
+impl Surface {
+    /// The wire name: `""`, `tray`, `overlay`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "",
+            Self::Tray => "tray",
+            Self::Overlay => "overlay",
+        }
+    }
+}
+
+/// The fields of `subscribe`. All optional: a bare `{"cmd": "subscribe"}` is the phase 1
+/// stream, the seven kinds the Python queue carries and nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SubscribeOptions {
+    /// `"ui"`: what this client shows. A client that names one must keep its sending side
+    /// open: the engine takes end-of-file on it as the UI having gone.
+    pub ui: Surface,
+    /// `"events"`: the extra kinds wanted, of [`EventKind::EXTRA`]. Names this engine does
+    /// not know are dropped, and the greeting's `events` says which were granted.
+    pub events: Vec<EventKind>,
+}
+
+/// `mic-test`: record from one microphone for a moment and transcribe it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MicTest {
+    /// What `stt.input_device` would hold; `""` is the system default. Need not be the
+    /// configured one: the settings window tests the device on screen before saving.
+    pub device: String,
+    /// How long to record; clamped to 0.5 to 10, default 3.
+    pub seconds: f64,
+}
+
+impl MicTest {
+    pub const DEFAULT_SECONDS: f64 = 3.0;
+}
+
+/// `mic-test`, done. `ok` is false instead only when nothing could be recorded at all.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MicResult {
+    /// Peak of the recording, 0 to 1.
+    pub peak: f64,
+    /// Seconds of audio that arrived; 0 means the microphone delivered nothing.
+    pub seconds: f64,
+    /// What was heard; `""` when no words were recognised.
+    pub text: String,
+    /// Why the transcription failed, `""` when it did not.
+    pub failed: String,
+}
+
+/// `say`: speak test sentences on one output, for the voice preview and the channel test.
+/// A sample is no answer: nothing goes to the overlay, mute does not silence it, and it is
+/// never spoken in a fallback voice.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    pub sentences: Vec<String>,
+    /// PipeWire sink node name, or `default`.
+    pub target: String,
+    /// `application.name` of the stream.
+    pub app_name: String,
+    pub volume: f64,
+    /// Voice file; `""` is the configured default voice.
+    pub voice: String,
+    /// `None`: as configured. The settings window sends what is on screen, unsaved.
+    pub length_scale: Option<f64>,
+    pub peak: Option<f64>,
+}
+
+impl Default for Sample {
+    fn default() -> Self {
+        Self {
+            sentences: Vec::new(),
+            target: "default".to_owned(),
+            app_name: "gamehail-preview".to_owned(),
+            volume: 1.0,
+            voice: String::new(),
+            length_scale: None,
+            peak: None,
+        }
+    }
+}
+
+/// `say`, ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SampleResult {
+    /// Sound reached a player. False without `stopped`: the voice made no sound.
+    pub played: bool,
+    /// Ended early by `say` `stop` or by a newer sample.
+    pub stopped: bool,
+}
+
+/// `reload`: the config files were read again and what can change live has.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Reloaded {
+    /// Config keys (`section.key`) whose saved value differs from what this engine runs
+    /// with and that only a restart of the engine applies.
+    pub restart: Vec<String>,
+}
+
+/// One microphone the engine can record from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InputDevice {
+    /// The value for `stt.input_device`. A PipeWire node name in `gamehaild`, a PortAudio
+    /// name in the Python daemon: ask the engine that will record, do not enumerate.
+    pub id: String,
+    /// What to show; may equal `id`.
+    pub name: String,
+}
+
+/// `devices`.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Devices {
+    pub inputs: Vec<InputDevice>,
+}
+
 /// One parsed command.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -92,7 +253,21 @@ pub enum Command {
     OpenPage,
     Status,
     /// Turn this connection into an event stream.
-    Subscribe,
+    Subscribe(SubscribeOptions),
+    /// `cancel` with `speech_only`: stop speaking and leave the overlay as it is (the
+    /// tray's "Stop speaking").
+    StopSpeaking,
+    /// Read the config files again and apply what can change live.
+    Reload,
+    /// Shut the engine down and tell every UI to go with it (the tray's "Quit gamehail").
+    Quit,
+    /// List the microphones.
+    Devices,
+    MicTest(MicTest),
+    /// Speak a sample; replied to when it ends.
+    Say(Sample),
+    /// `say` with `stop`: end the sample that is playing.
+    StopSample,
 }
 
 impl Command {
@@ -109,6 +284,12 @@ impl Command {
     ///
     /// Python drops the connection on JSON that is not an object, and treats a string of
     /// `channels` as a list of letters; both are error replies here.
+    ///
+    /// Phase 2: `cancel.speech_only` and `say.stop` are read by truthiness. `subscribe.ui`
+    /// other than `tray`, `overlay`, `""` or `null` is `unknown ui 'x'`; names in
+    /// `subscribe.events` that are not extra kinds are dropped. `mic-test.seconds` is
+    /// clamped to 0.5 to 10. `say` without `stop` needs a non-empty `sentences` list, else
+    /// `empty text`.
     pub fn parse(line: &str) -> Result<Self, Reply> {
         let fail = |message: String| Err(Reply::Error(message));
         let msg: Map<String, Value> = match serde_json::from_str(line) {
@@ -159,6 +340,7 @@ impl Command {
                     channels,
                 }
             }
+            Some("cancel") if msg.get("speech_only").is_some_and(truthy) => Self::StopSpeaking,
             Some("cancel") => Self::Cancel,
             Some("reset") => Self::Reset,
             Some("mute") => Self::Mute {
@@ -168,7 +350,82 @@ impl Command {
             Some("show-last") => Self::ShowLast,
             Some("open-page") => Self::OpenPage,
             Some("status") => Self::Status,
-            Some("subscribe") => Self::Subscribe,
+            Some("subscribe") => {
+                let ui = match msg.get("ui") {
+                    None | Some(Value::Null) => Surface::None,
+                    Some(Value::String(name)) if name.is_empty() => Surface::None,
+                    Some(Value::String(name)) if name == "tray" => Surface::Tray,
+                    Some(Value::String(name)) if name == "overlay" => Surface::Overlay,
+                    Some(other) => return fail(format!("unknown ui {}", python_repr(other))),
+                };
+                let mut events = Vec::new();
+                match msg.get("events") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::Array(names)) => {
+                        for kind in names.iter().filter_map(Value::as_str) {
+                            let kind = EventKind::EXTRA.into_iter().find(|k| k.as_str() == kind);
+                            if let Some(kind) = kind.filter(|k| !events.contains(k)) {
+                                events.push(kind);
+                            }
+                        }
+                    }
+                    Some(_) => return fail("events must be a list of names".to_owned()),
+                }
+                Self::Subscribe(SubscribeOptions { ui, events })
+            }
+            Some("reload") => Self::Reload,
+            Some("quit") => Self::Quit,
+            Some("devices") => Self::Devices,
+            Some("mic-test") => {
+                let device = match msg.get("device") {
+                    None | Some(Value::Null) => String::new(),
+                    Some(Value::String(device)) => device.clone(),
+                    Some(_) => return fail("device must be a string".to_owned()),
+                };
+                let seconds = match msg.get("seconds") {
+                    None | Some(Value::Null) => MicTest::DEFAULT_SECONDS,
+                    Some(value) => match value.as_f64() {
+                        Some(seconds) => seconds.clamp(0.5, 10.0),
+                        None => return fail("seconds must be a number".to_owned()),
+                    },
+                };
+                Self::MicTest(MicTest { device, seconds })
+            }
+            Some("say") if msg.get("stop").is_some_and(truthy) => Self::StopSample,
+            Some("say") => {
+                let text = |key: &str, default: &str| match msg.get(key) {
+                    None | Some(Value::Null) => Ok(default.to_owned()),
+                    Some(Value::String(text)) => Ok(text.clone()),
+                    Some(_) => Err(Reply::Error(format!("{key} must be a string"))),
+                };
+                let number = |key: &str| match msg.get(key) {
+                    None | Some(Value::Null) => Ok(None),
+                    Some(value) => value
+                        .as_f64()
+                        .map(Some)
+                        .ok_or_else(|| Reply::Error(format!("{key} must be a number"))),
+                };
+                let sentences = match msg.get("sentences") {
+                    None | Some(Value::Null) => Vec::new(),
+                    Some(value) => match Vec::<String>::deserialize(value) {
+                        Ok(sentences) => sentences,
+                        Err(_) => return fail("sentences must be a list of strings".to_owned()),
+                    },
+                };
+                if sentences.iter().all(|s| s.trim().is_empty()) {
+                    return fail("empty text".to_owned());
+                }
+                let default = Sample::default();
+                Self::Say(Sample {
+                    sentences,
+                    target: text("target", &default.target)?,
+                    app_name: text("app_name", &default.app_name)?,
+                    volume: number("volume")?.unwrap_or(default.volume),
+                    voice: text("voice", "")?,
+                    length_scale: number("length_scale")?,
+                    peak: number("peak")?,
+                })
+            }
             _ => return fail(format!("unknown cmd {}", python_repr(cmd))),
         })
     }
@@ -199,7 +456,41 @@ impl Command {
             Self::ShowLast => json!({"cmd": "show-last"}),
             Self::OpenPage => json!({"cmd": "open-page"}),
             Self::Status => json!({"cmd": "status"}),
-            Self::Subscribe => json!({"cmd": "subscribe"}),
+            Self::Subscribe(options) => {
+                let mut msg = json!({"cmd": "subscribe"});
+                if options.ui != Surface::None {
+                    msg["ui"] = json!(options.ui);
+                }
+                if !options.events.is_empty() {
+                    msg["events"] = json!(options.events);
+                }
+                msg
+            }
+            Self::StopSpeaking => json!({"cmd": "cancel", "speech_only": true}),
+            Self::Reload => json!({"cmd": "reload"}),
+            Self::Quit => json!({"cmd": "quit"}),
+            Self::Devices => json!({"cmd": "devices"}),
+            Self::MicTest(test) => {
+                json!({"cmd": "mic-test", "device": test.device, "seconds": test.seconds})
+            }
+            Self::Say(sample) => {
+                let mut msg = json!({
+                    "cmd": "say",
+                    "sentences": sample.sentences,
+                    "target": sample.target,
+                    "app_name": sample.app_name,
+                    "volume": sample.volume,
+                    "voice": sample.voice,
+                });
+                if let Some(length_scale) = sample.length_scale {
+                    msg["length_scale"] = json!(length_scale);
+                }
+                if let Some(peak) = sample.peak {
+                    msg["peak"] = json!(peak);
+                }
+                msg
+            }
+            Self::StopSample => json!({"cmd": "say", "stop": true}),
         }
     }
 }
@@ -279,6 +570,21 @@ pub struct Status {
     /// Names of the enabled TTS channels.
     pub channels: Vec<String>,
     pub routes: BTreeMap<String, Vec<String>>,
+    // Phase 2. The Python daemon sends none of these, so each reads as its default.
+    /// A push-to-talk key is down right now. Not `recording`, which lags behind the
+    /// `listening` event while the microphone opens.
+    #[serde(default)]
+    pub key_held: bool,
+    /// Which program answers: `gamehaild`. `""` from the Python daemon.
+    #[serde(default)]
+    pub engine: String,
+    /// [`PROTOCOL`]; 0 when absent, which is the Python daemon.
+    #[serde(default)]
+    pub protocol: u32,
+    /// The config file the engine was started with (the `.local.toml` beside it is the
+    /// one a settings window writes). A UI loads the same file and `profile`.
+    #[serde(default)]
+    pub config: String,
 }
 
 /// `show-last`: what toggling the pinned answer did (`Pipeline.toggle_last_answer`).
@@ -286,7 +592,7 @@ pub struct Status {
 pub struct ShowLast {
     pub pinned: bool,
     pub has_answer: bool,
-    /// `pinned`, `hidden`, `no answer yet` or `shown in the tray`.
+    /// `pinned`, `hidden`, `no answer yet`, `shown in the tray` or `no overlay running`.
     pub state: String,
 }
 
@@ -315,8 +621,20 @@ pub enum Reply {
     Page(LabPage),
     /// `{"ok": true, ...Status}`
     Status(Box<Status>),
-    /// `{"ok": true, "subscribed": true, ...Status}`: the first line of an event stream.
-    Subscribed(Box<Status>),
+    /// `{"ok": true, "subscribed": true, "events": [...], ...Status}`: the first line of
+    /// an event stream. `events` are the extra kinds this stream will carry.
+    Subscribed {
+        status: Box<Status>,
+        events: Vec<EventKind>,
+    },
+    /// `{"ok": true, "restart": [...]}`
+    Reloaded(Reloaded),
+    /// `{"ok": true, "inputs": [...]}`
+    Devices(Devices),
+    /// `{"ok": true, "peak": ..., "seconds": ..., "text": ..., "failed": ...}`
+    MicTested(MicResult),
+    /// `{"ok": true, "played": ..., "stopped": ...}`
+    Sampled(SampleResult),
     /// `{"ok": false, "error": ...}`
     Error(String),
 }
@@ -332,8 +650,12 @@ impl Reply {
             Self::ShowLast(result) => (true, json!(result)),
             Self::Page(page) => (true, json!(page)),
             Self::Status(status) => (true, json!(status)),
-            Self::Subscribed(status) => {
-                let mut fields = json!({"subscribed": true});
+            Self::Reloaded(result) => (true, json!(result)),
+            Self::Devices(devices) => (true, json!(devices)),
+            Self::MicTested(result) => (true, json!(result)),
+            Self::Sampled(result) => (true, json!(result)),
+            Self::Subscribed { status, events } => {
+                let mut fields = json!({"subscribed": true, "events": events});
                 if let (Some(all), Value::Object(status)) = (fields.as_object_mut(), json!(status))
                 {
                     all.extend(status);
@@ -370,8 +692,50 @@ pub enum EventKind {
     /// Payload: `{"question": ..., "answer": ...}` as a JSON string, or `""` when there is
     /// no answer yet.
     ShowLast,
-    /// The daemon is shutting down.
+    /// The daemon is shutting down. Payload `user`: someone asked for all of gamehail to
+    /// quit (`quit`), so a UI exits too. Payload `""`, or the stream just ending: the
+    /// engine is going away and may come back, so a UI stays and reconnects.
     Quit,
+    // The extra kinds: only on a stream that asked for them in `subscribe.events`.
+    /// Payload `down`: a push-to-talk key went down and none was held; published before
+    /// the `listening` status. Payload `up`: the last held key went up; published before
+    /// whatever the release leads to, which may be nothing (a question dropped because one
+    /// is already being answered has no other event).
+    Key,
+    /// The microphone level while a key is held, about 22 times a second: payload a
+    /// decimal 0 to 1 (`0.137`), or `""` while the microphone has delivered nothing yet.
+    /// Never published while nothing records. Lossy: a subscriber already
+    /// [`LEVEL_BACKLOG`](crate::events::LEVEL_BACKLOG) events behind is skipped.
+    Level,
+    /// Something `status` reports has changed without an event of its own; the payload
+    /// says what: `config` (a `reload` was applied), `muted`, `game`. Ask `status` again.
+    Changed,
+}
+
+impl EventKind {
+    /// The kinds a subscriber has to ask for.
+    pub const EXTRA: [Self; 3] = [Self::Key, Self::Level, Self::Changed];
+
+    /// The wire name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Status => "status",
+            Self::Answer => "answer",
+            Self::Append => "append",
+            Self::Hide => "hide",
+            Self::MoveOverlay => "move_overlay",
+            Self::ShowLast => "show_last",
+            Self::Quit => "quit",
+            Self::Key => "key",
+            Self::Level => "level",
+            Self::Changed => "changed",
+        }
+    }
+
+    /// Whether only subscribers that asked get this kind.
+    pub fn is_extra(self) -> bool {
+        Self::EXTRA.contains(&self)
+    }
 }
 
 /// One event: the `(kind, payload)` tuple of the Python queue, as
@@ -418,10 +782,150 @@ mod tests {
             Command::ShowLast,
             Command::OpenPage,
             Command::Status,
-            Command::Subscribe,
+            Command::Subscribe(SubscribeOptions::default()),
+            Command::Subscribe(SubscribeOptions {
+                ui: Surface::Overlay,
+                events: EventKind::EXTRA.to_vec(),
+            }),
+            Command::Subscribe(SubscribeOptions {
+                ui: Surface::Tray,
+                events: vec![EventKind::Changed],
+            }),
+            Command::StopSpeaking,
+            Command::Reload,
+            Command::Quit,
+            Command::Devices,
+            Command::MicTest(MicTest {
+                device: "alsa_input.usb-mic".to_owned(),
+                seconds: 2.5,
+            }),
+            Command::Say(Sample {
+                sentences: vec!["This is Heart.".to_owned()],
+                ..Sample::default()
+            }),
+            Command::Say(Sample {
+                sentences: vec!["one".to_owned(), "two".to_owned()],
+                target: "game_sink".to_owned(),
+                app_name: "gamehail".to_owned(),
+                volume: 0.8,
+                voice: "/v/af_heart.kokoro".to_owned(),
+                length_scale: Some(1.1),
+                peak: Some(0.5),
+            }),
+            Command::StopSample,
         ] {
             assert_eq!(Command::parse(&command.to_json().to_string()), Ok(command));
         }
+    }
+
+    #[test]
+    fn the_phase_2_commands_have_these_exact_lines() {
+        let parsed = |line: &str| Command::parse(line);
+        assert_eq!(
+            parsed(r#"{"cmd": "subscribe"}"#),
+            Ok(Command::Subscribe(SubscribeOptions::default()))
+        );
+        assert_eq!(
+            parsed(
+                r#"{"cmd": "subscribe", "ui": "overlay", "events": ["level", "status", "later", "level", "key"]}"#
+            ),
+            Ok(Command::Subscribe(SubscribeOptions {
+                ui: Surface::Overlay,
+                events: vec![EventKind::Level, EventKind::Key],
+            }))
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "subscribe", "ui": "hud"}"#),
+            Err(Reply::Error("unknown ui 'hud'".to_owned()))
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "cancel", "speech_only": true}"#),
+            Ok(Command::StopSpeaking)
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "cancel", "speech_only": 0}"#),
+            Ok(Command::Cancel)
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "mic-test"}"#),
+            Ok(Command::MicTest(MicTest {
+                device: String::new(),
+                seconds: 3.0
+            }))
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "mic-test", "device": "x", "seconds": 600}"#),
+            Ok(Command::MicTest(MicTest {
+                device: "x".to_owned(),
+                seconds: 10.0
+            }))
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "say", "stop": true}"#),
+            Ok(Command::StopSample)
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "say", "sentences": [" "]}"#),
+            Err(Reply::Error("empty text".to_owned()))
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "say", "sentences": ["hi"], "volume": "loud"}"#),
+            Err(Reply::Error("volume must be a number".to_owned()))
+        );
+    }
+
+    #[test]
+    fn the_phase_2_replies_have_these_exact_lines() {
+        for (reply, line) in [
+            (
+                Reply::Reloaded(Reloaded {
+                    restart: vec!["backend.mode".to_owned()],
+                }),
+                r#"{"ok":true,"restart":["backend.mode"]}"#,
+            ),
+            (
+                Reply::Devices(Devices {
+                    inputs: vec![InputDevice {
+                        id: "alsa_input.usb".to_owned(),
+                        name: "Desk mic".to_owned(),
+                    }],
+                }),
+                r#"{"ok":true,"inputs":[{"id":"alsa_input.usb","name":"Desk mic"}]}"#,
+            ),
+            (
+                Reply::MicTested(MicResult {
+                    peak: 0.5,
+                    seconds: 3.0,
+                    text: "hello".to_owned(),
+                    failed: String::new(),
+                }),
+                r#"{"ok":true,"peak":0.5,"seconds":3.0,"text":"hello","failed":""}"#,
+            ),
+            (
+                Reply::Sampled(SampleResult {
+                    played: true,
+                    stopped: false,
+                }),
+                r#"{"ok":true,"played":true,"stopped":false}"#,
+            ),
+            (
+                Reply::Error(UNSUPPORTED.to_owned()),
+                r#"{"ok":false,"error":"not supported yet"}"#,
+            ),
+        ] {
+            assert_eq!(reply.to_line(), line);
+        }
+    }
+
+    #[test]
+    fn a_status_from_the_python_daemon_still_reads() {
+        let line = r#"{"ok": true, "state": "idle", "game": "", "game_name": "", "busy": false,
+            "recording": false, "muted": false, "profile": "default", "backend": "persistent",
+            "model": "sonnet", "question": "", "answer": "", "pinned": false,
+            "channels": ["me"], "routes": {"ask_voice": ["me"]}}"#;
+        let status: Status = serde_json::from_str(line).unwrap();
+        assert_eq!((status.protocol, status.key_held), (0, false));
+        assert_eq!((status.engine.as_str(), status.config.as_str()), ("", ""));
     }
 
     #[test]
@@ -434,7 +938,11 @@ mod tests {
             (EventKind::MoveOverlay, "move_overlay"),
             (EventKind::ShowLast, "show_last"),
             (EventKind::Quit, "quit"),
+            (EventKind::Key, "key"),
+            (EventKind::Level, "level"),
+            (EventKind::Changed, "changed"),
         ] {
+            assert_eq!(kind.as_str(), name);
             assert_eq!(
                 serde_json::to_string(&Event::new(kind, "x")).unwrap(),
                 format!(r#"{{"kind":"{name}","payload":"x"}}"#)

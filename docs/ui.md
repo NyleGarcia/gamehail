@@ -14,6 +14,9 @@ and offers show/hide last answer, stop speaking, mute, a fresh context (restarts
 `claude` session), move overlay, settings, and quit. `gamehail settings` opens the same
 window without the daemon.
 
+`gamehail ui` is the same overlay, tray and settings as a process of its own, for the Rust
+engine. See [Attached to an engine](#attached-to-an-engine).
+
 ## The look
 
 Always dark, whatever the desktop's theme: a spacecraft instrument panel at night.
@@ -110,8 +113,9 @@ overlay, or one showing an answer, has no timer but the one that hides it.
 
 **Audio tab**
 
-- *Microphone* — every capture device PortAudio can see. **Test** records 3 seconds and
-  shows the level and what Whisper actually heard, which separates "wrong device" from
+- *Microphone* — every capture device the engine can record from: PortAudio's names in the
+  Python daemon, PipeWire's in `gamehaild`. One saved under the other engine shows as "not
+  connected" and has to be picked again. **Test** records 3 seconds and shows the level and what Whisper actually heard, which separates "wrong device" from
   "model mis-heard me".
 - *Where answers are spoken* — one row per channel: on/off, output (by its desktop name;
   the PipeWire node name is what is saved, and can be typed), volume, voice, and *Name in
@@ -139,8 +143,11 @@ for the squad. `own_output` picks the channel: not one that plays on the chat mi
 a channel. With none left it takes the desktop's default output, and if that is what voice
 chat hears it plays nothing and says so. What it cannot see is routing done elsewhere, such
 as a mixer that sends your own mix on to the voice app. A channel's **Test** button is the
-exception on purpose: it proves that channel works, so the squad hears that one. While the
-daemon runs, samples use the Kokoro model it has loaded.
+exception on purpose in the Python daemon: it proves that channel works, so the squad hears
+that one. In `gamehail ui` nothing in this window reaches voice chat: testing such a channel
+speaks its voice at its volume on your own output, and the window says so and names the
+command that tests it for real (`gamehail say --channel squad test`). While an engine runs,
+samples use the Kokoro model it has loaded; an attached window has the engine make them.
 
 **Assistant tab** — game, model, effort, session mode, screenshots and hotkeys. A game
 module can set its own `model` and `effort`, and those win: the window names the values and
@@ -164,11 +171,46 @@ profile table. A TOML round-trip through a writer drops every comment in the fil
 the hand-written config is never rewritten — the UI's choices simply layer on top of it.
 Delete `config.local.toml` to fall back to the file you wrote by hand.
 
+After writing, the window has the engine read the files again (`reload`), and the engine's
+answer says what needs a restart. With no engine running the files are still saved, and the
+window says that they apply when it starts.
+
+## Attached to an engine
+
+`gamehail ui` runs on whatever engine owns the control socket (`--socket`, `GAMEHAIL_SOCKET`,
+or the usual path). It loads no speech, audio or model code: 63 MB of memory at rest, 85 MB once
+the settings were opened, and about 0.1% of a core when idle. Opening *Get voices…* adds numpy to that.
+
+The windows are the same classes in both cases. They ask an `EngineClient`
+(`engine_client.py`), which is the pipeline in the same process (`LocalEngine`), a socket
+(`SocketEngine`), or nothing (`NoEngine`, for `gamehail settings` by itself).
+
+| What happens | What you see |
+|---|---|
+| The engine is not running | Tray: "The engine is not running; waiting for it". It keeps trying, at most 5 s apart. Entries that need the engine are greyed out. |
+| It stops or restarts mid-question | The overlay goes away instead of sitting on "Listening". A finished answer stays for its normal time. |
+| It comes back mid-question | The question is shown again, and the answer when it comes. |
+| It is there but does not answer | Tray: "The engine is not answering". While a question is up, a silent engine is asked for a sign of life every 5 s. |
+| A menu entry did not work | A notification with the reason. |
+| The Python daemon owns the socket | It has its own overlay and tray. A notification says so and `gamehail ui` ends, exit code 0. |
+
+Every request runs on a thread beside the window (`ui/jobs.py`), so a slow engine never
+freezes the overlay, the menu or the settings.
+
+*Quit gamehail* in the tray ends the engine too; stopping the process (`systemctl --user stop
+gamehail-ui`) ends only the UI. Keyboard and joystick hotkeys are read by the UI while it is
+attached, and follow the settings without a restart. Turning the overlay itself on or off
+needs a restart of `gamehail ui`.
+
+`scripts/gamehail-ui.service` is the unit; it is started by `rust/gamehaild.service`.
+`scripts/use-engine.sh` installs both and switches between the engines.
+
 ## Threading
 
 Widgets only ever move on the Qt thread. Worker threads put `(kind, payload)` tuples on
 a queue; a single `Dispatcher` polls it every 50ms and feeds both the overlay and the
-tray. See [[architecture]].
+tray. Attached, the thread that puts them there reads the engine's event stream. See
+[[architecture]].
 
 ## Showing the last answer again
 

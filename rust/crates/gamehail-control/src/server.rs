@@ -7,7 +7,7 @@
 use std::{
     any::Any,
     fs,
-    io::{self, BufRead, BufReader, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     net::Shutdown,
     os::{
         fd::OwnedFd,
@@ -31,7 +31,10 @@ use log::{debug, error, info};
 use crate::{
     client::connect_timeout,
     events::EventBus,
-    protocol::{Action, Command, LabPage, Reply, ShowLast, Status},
+    protocol::{
+        Action, Command, Devices, LabPage, MicResult, MicTest, Reloaded, Reply, Sample,
+        SampleResult, ShowLast, Status, SubscribeOptions, Surface, UNSUPPORTED,
+    },
 };
 
 /// How long a daemon already on the socket has to accept a connection.
@@ -39,14 +42,21 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 /// A client that stops reading is cut off after this long, rather than holding a thread
 /// (and, for `subscribe`, hiding that it fell behind).
 const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
-/// How soon a quiet event stream notices that the server is closing.
+/// How soon a quiet event stream notices that the server is closing, or its UI gone.
 const STREAM_POLL: Duration = Duration::from_millis(500);
+/// How long a look at whether a UI has hung up may wait.
+const HANGUP_PROBE: Duration = Duration::from_millis(1);
 
 /// What the socket drives. Implemented by the pipeline in `gamehaild`; a recording fake in
 /// tests (the Python tests use `StubPipeline` the same way).
 ///
 /// Every method is called from a connection thread and must return promptly, except
-/// [`ask`](Engine::ask), which the server calls on its own worker thread.
+/// [`ask`](Engine::ask), which the server calls on its own worker thread, and
+/// [`mic_test`](Engine::mic_test) and [`say`](Engine::say), which hold their own connection
+/// until they are done.
+///
+/// The phase 2 methods have defaults that fail with [`UNSUPPORTED`], so an engine that
+/// has not got to one yet still answers the command by name.
 pub trait Engine: Send + Sync + 'static {
     /// Key down or up (`Pipeline.trigger`). `Action::Cancel` acts on `pressed` only.
     fn trigger(&self, action: Action, pressed: bool);
@@ -56,7 +66,8 @@ pub trait Engine: Send + Sync + 'static {
     fn route_for(&self, route: &str) -> Vec<String>;
 
     /// Answer a typed question, streaming to speech and events. Blocks until the answer is
-    /// complete (`Pipeline.ask`).
+    /// complete (`Pipeline.ask`). A preset key speaks no question, so the first event is the
+    /// status `» <question>`, which shows which one is being answered.
     fn ask(&self, text: &str, channels: &[String]);
 
     /// Drop the warm session and re-warm in the background (`Pipeline.reset_backend`).
@@ -75,14 +86,69 @@ pub trait Engine: Send + Sync + 'static {
 
     /// Open the lab page for what was just asked about (`Pipeline.open_page`). The error
     /// says, in words, why there is nothing to open.
-    ///
-    /// Has a default because the page lookup (`lab.py`) is not ported: until an engine
-    /// implements it, the key gets this answer.
     fn open_page(&self) -> Result<LabPage, String> {
-        Err("this daemon cannot open lab pages yet".to_owned())
+        unsupported()
     }
 
     fn status(&self) -> Status;
+
+    // -- phase 2: what a detached UI needs --------------------------------------------
+
+    /// Stop speaking and leave the overlay and the state alone (`speaker.cancel()`, the
+    /// tray's "Stop speaking"). `cancel` also hides the overlay.
+    fn stop_speaking(&self) -> Result<(), String> {
+        unsupported()
+    }
+
+    /// Read the config files again (same file, same profile, the same command-line
+    /// overrides on top) and apply what can change live: channels, routes, voices, speed
+    /// and peak, `tts.enabled`, the microphone, screenshots, the game override (switching
+    /// module if it now resolves to another), and the model and effort for the next
+    /// session. Then publish `changed` `config`.
+    ///
+    /// A file that does not load is the error, and the engine keeps what it has.
+    fn reload(&self) -> Result<Reloaded, String> {
+        unsupported()
+    }
+
+    /// Publish `quit` `user` and begin the shutdown a SIGTERM begins. Returns at once; the
+    /// reply is written before the socket closes.
+    fn quit(&self) -> Result<(), String> {
+        unsupported()
+    }
+
+    /// The microphones this engine can record from.
+    fn devices(&self) -> Result<Devices, String> {
+        unsupported()
+    }
+
+    /// Record `test.seconds` from `test.device` with a recorder of its own (a key pressed
+    /// meanwhile records as usual), then transcribe with the loaded model. Blocks for the
+    /// recording and the transcription. One at a time: a second is refused with
+    /// `a microphone test is already running`. A device that cannot be opened is the
+    /// error `could not open this microphone: ...`.
+    fn mic_test(&self, test: &MicTest) -> Result<MicResult, String> {
+        let _ = test;
+        unsupported()
+    }
+
+    /// Speak a sample and return when it has ended. A newer sample, or
+    /// [`stop_sample`](Engine::stop_sample), ends it early. Apart from the answer queue: it
+    /// neither waits for an answer being spoken nor cancels one. The error says why
+    /// nothing can be spoken (`no voice is installed`, a voice file that is not there).
+    fn say(&self, sample: &Sample) -> Result<SampleResult, String> {
+        let _ = sample;
+        unsupported()
+    }
+
+    /// End the sample that is playing, if any.
+    fn stop_sample(&self) -> Result<(), String> {
+        unsupported()
+    }
+}
+
+fn unsupported<T>() -> Result<T, String> {
+    Err(UNSUPPORTED.to_owned())
 }
 
 /// Why the socket could not be served.
@@ -259,7 +325,9 @@ fn serve_client(
             continue;
         }
         let reply = match Command::parse(line) {
-            Ok(Command::Subscribe) => return stream_events(stream, engine, bus, stop),
+            Ok(Command::Subscribe(options)) => {
+                return stream_events(stream, engine, bus, stop, &options);
+            }
             Ok(command) => handle(command, engine),
             Err(reply) => reply,
         };
@@ -273,23 +341,53 @@ fn stream_events(
     engine: &Arc<dyn Engine>,
     bus: &EventBus,
     stop: &AtomicBool,
+    options: &SubscribeOptions,
 ) -> io::Result<()> {
     // Before the snapshot: an event in between is seen twice, not lost.
-    let events = bus.subscribe();
-    let reply = guarded(|| Reply::Subscribed(Box::new(engine.status())));
+    let events = bus.subscribe_with(options);
+    let reply = guarded(|| Reply::Subscribed {
+        status: Box::new(engine.status()),
+        events: options.events.clone(),
+    });
     send_line(stream, reply.to_line())?;
     if matches!(reply, Reply::Error(_)) {
         return Ok(());
     }
-    // Nothing is read from here on, so a client may close its sending side and listen.
+    // Nothing is read from an observer from here on, so it may close its sending side and
+    // listen. A UI counts as a surface while it is subscribed, so its hanging up has to be
+    // noticed without waiting for an event to fail on: it must keep its sending side open.
+    let is_ui = options.ui != Surface::None;
+    if is_ui {
+        stream.set_read_timeout(Some(HANGUP_PROBE))?;
+    }
     while let Ok(event) = events.recv_timeout(STREAM_POLL) {
         match event {
             Some(event) => send_line(stream, serde_json::to_string(&event)?)?,
             None if stop.load(Ordering::Relaxed) => break,
+            None if is_ui && hung_up(stream) => break,
             None => {}
         }
     }
     Ok(())
+}
+
+/// Whether the client has closed the connection. Anything it sent after `subscribe` is
+/// read and dropped.
+fn hung_up(mut stream: &UnixStream) -> bool {
+    let mut scratch = [0u8; 256];
+    loop {
+        match stream.read(&mut scratch) {
+            Ok(0) => return true,
+            Ok(_) => {}
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => {
+                return !matches!(
+                    e.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                );
+            }
+        }
+    }
 }
 
 fn send_line(mut stream: &UnixStream, mut line: String) -> io::Result<()> {
@@ -303,6 +401,8 @@ fn send_line(mut stream: &UnixStream, mut line: String) -> io::Result<()> {
 /// command must not kill the daemon. `Command::Ask` is answered immediately and the
 /// question runs on a new `ipc-ask` thread, so the caller's key is not held open for it.
 /// `Command::Subscribe` is handled by the connection loop; here it is an error.
+/// `Command::MicTest` and `Command::Say` are answered when the engine is done, which is
+/// seconds later: the connection thread is theirs for that long.
 pub fn handle(command: Command, engine: &Arc<dyn Engine>) -> Reply {
     guarded(|| match command {
         Command::Press(action) | Command::Release(action) => {
@@ -349,8 +449,23 @@ pub fn handle(command: Command, engine: &Arc<dyn Engine>) -> Reply {
             Err(reason) => Reply::Error(reason),
         },
         Command::Status => Reply::Status(Box::new(engine.status())),
-        Command::Subscribe => Reply::Error("subscribe needs its own connection".to_owned()),
+        Command::Subscribe(_) => Reply::Error("subscribe needs its own connection".to_owned()),
+        Command::StopSpeaking => done(engine.stop_speaking()),
+        Command::Quit => done(engine.quit()),
+        Command::StopSample => done(engine.stop_sample()),
+        Command::Reload => engine.reload().map_or_else(Reply::Error, Reply::Reloaded),
+        Command::Devices => engine.devices().map_or_else(Reply::Error, Reply::Devices),
+        Command::MicTest(test) => engine
+            .mic_test(&test)
+            .map_or_else(Reply::Error, Reply::MicTested),
+        Command::Say(sample) => engine
+            .say(&sample)
+            .map_or_else(Reply::Error, Reply::Sampled),
     })
+}
+
+fn done(result: Result<(), String>) -> Reply {
+    result.map_or_else(Reply::Error, |()| Reply::Ok)
 }
 
 /// Turn a panic in `run` into an error reply.

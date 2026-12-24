@@ -5,12 +5,16 @@ use std::{
     os::unix::fs::PermissionsExt,
     path::PathBuf,
     process::Child,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Condvar, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
 pub mod backend;
+pub mod hotkeys;
+pub mod lab;
+pub mod names;
 pub mod pipeline;
+pub mod prewarm;
 pub mod screen;
 
 /// Lock, and carry on if another thread panicked while holding it: one failed question must
@@ -39,4 +43,50 @@ pub(crate) fn wait_for(child: &mut Child, limit: Duration) -> bool {
         std::thread::sleep(Duration::from_millis(5));
     }
     true
+}
+
+/// End `child`: SIGTERM, and SIGKILL when it is still running after `grace`. `false` when it
+/// had to be killed.
+pub(crate) fn terminate(child: &mut Child, grace: Duration) -> bool {
+    if !matches!(child.try_wait(), Ok(None)) {
+        return true;
+    }
+    if let Some(pid) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
+    }
+    if wait_for(child, grace) {
+        return true;
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
+}
+
+/// Tells a background thread to end, and wakes it if it is waiting (`threading.Event`).
+#[derive(Default)]
+pub struct Stop {
+    set: Mutex<bool>,
+    changed: Condvar,
+}
+
+impl Stop {
+    pub fn set(&self) {
+        *lock(&self.set) = true;
+        self.changed.notify_all();
+    }
+
+    pub fn is_set(&self) -> bool {
+        *lock(&self.set)
+    }
+
+    /// Wait up to `limit`, less when it is set meanwhile. Returns whether it is set.
+    pub fn wait(&self, limit: Duration) -> bool {
+        let waited = self
+            .changed
+            .wait_timeout_while(lock(&self.set), limit, |set| !*set);
+        *waited.unwrap_or_else(PoisonError::into_inner).0
+    }
 }

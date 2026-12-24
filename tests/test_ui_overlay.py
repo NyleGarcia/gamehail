@@ -307,6 +307,7 @@ def test_the_daemon_tells_the_overlay_when_a_key_is_held(monkeypatch):
     from types import SimpleNamespace
 
     from gamehail.config import Config
+    from gamehail.engine_client import LocalEngine
     from gamehail.ui import app as app_mod
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -322,9 +323,10 @@ def test_the_daemon_tells_the_overlay_when_a_key_is_held(monkeypatch):
     monkeypatch.setattr(QtWidgets.QApplication, "exec", lambda *_: 0)
     cfg = Config()
     cfg.ui.tray = False
-    pipe = SimpleNamespace(_press_at={}, recorder=SimpleNamespace(level=0.25))
+    pipe = SimpleNamespace(cfg=cfg, events=Queue(), _press_at={},
+                           recorder=SimpleNamespace(level=0.25))
     monkeypatch.setattr(app_mod.theme, "apply", lambda _app: None)
-    app_mod.run_ui(cfg, Queue(), pipe)
+    app_mod.run_ui(cfg, LocalEngine(pipe))
     assert made[0]._mic_level() == 0.25
     assert not made[0]._key_held()
     pipe._press_at["ask_voice"] = 1.0

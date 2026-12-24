@@ -147,15 +147,17 @@ impl Playing {
 /// the first playback: it exits, and the write that finally arrives dies with a broken
 /// pipe. A player that cannot be started is logged and skipped; a broken pipe is logged;
 /// a player still running after 180 s is killed. Nothing is played on a void ticket.
+///
+/// Returns whether a player got the sound.
 pub fn fan_out(
     pcm: &Pcm,
     channels: &[TtsChannel],
     spawn: &Spawn,
     playing: &Playing,
     ticket: Ticket,
-) -> Result<(), AudioError> {
+) -> Result<bool, AudioError> {
     if pcm.samples.is_empty() || !playing.valid(ticket) {
-        return Ok(());
+        return Ok(false);
     }
     let mut players = Vec::new();
     for channel in channels {
@@ -169,6 +171,7 @@ pub fn fan_out(
             }
         }
     }
+    let mut played = false;
     let mut inputs = Vec::new();
     for (name, child) in &mut players {
         inputs.push((name.clone(), child.stdin.take()));
@@ -177,6 +180,7 @@ pub fn fan_out(
     {
         let mut state = lock(&playing.state);
         let cancelled = state.kills != ticket.0;
+        played |= !cancelled && !players.is_empty();
         for (_, mut child) in players {
             if cancelled {
                 let _ = child.kill();
@@ -219,7 +223,7 @@ pub fn fan_out(
                 .children
                 .retain_mut(|child| matches!(child.try_wait(), Ok(None)));
             if state.children.is_empty() {
-                return Ok(());
+                return Ok(played);
             }
         }
         std::thread::sleep(POLL);

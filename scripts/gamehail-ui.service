@@ -1,0 +1,23 @@
+# The overlay, tray icon and settings window for the Rust engine (gamehaild.service), as a
+# process of its own. gamehaild.service pulls it in with Wants=; `scripts/use-engine.sh rust`
+# installs both. The Python daemon (gamehail.service) has its own UI, so starting that one
+# stops this.
+#
+# Not PartOf=gamehaild.service: the UI stays up while the engine restarts and attaches again
+# by itself, which keeps the overlay where it was dragged.
+[Unit]
+Description=gamehail overlay, tray and settings
+# After gamehail.service: attached to the Python daemon while that is still stopping, this
+# would take it for the engine and stand down for good.
+After=graphical-session.target gamehaild.service gamehail.service
+PartOf=graphical-session.target
+Conflicts=gamehail.service
+
+[Service]
+Type=simple
+WorkingDirectory=%h/git/gamehail
+ExecStart=%h/git/gamehail/.venv/bin/gamehail ui
+# Quit in the tray, and finding the Python daemon on the socket, both exit 0 and stay down.
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=10

@@ -12,7 +12,7 @@ use std::{
 use gamehail_audio::{
     AudioError, Pcm,
     playback::Spawn,
-    speaker::Speaker,
+    speaker::{Sample, Sampled, Speaker},
     synth::{Renderer, Synth},
 };
 use gamehail_control::config::{TtsChannel, TtsConfig};
@@ -315,6 +315,114 @@ fn warm_up_loads_kokoro_and_plays_nothing() {
     setup.speaker().warmup();
     assert_eq!(Setup::said(&setup.kokoro), ["Ready."]);
     assert!(!setup.voice("me.rate").exists(), "no player was started");
+}
+
+fn sample(setup: &Setup, voice: Option<&str>, sentences: &[&str]) -> Sample {
+    Sample {
+        sentences: route(sentences),
+        channel: TtsChannel {
+            name: "sample".into(),
+            voice_model: voice.map(|name| setup.voice(name)),
+            ..TtsChannel::default()
+        },
+        length_scale: Some(1.5),
+        peak: None,
+    }
+}
+
+#[test]
+fn a_sample_is_heard_although_muted_and_beside_an_answer() {
+    let mut setup = Setup::new();
+    setup.player = "sleep 0.5;";
+    let speaker = setup.speaker();
+    speaker.begin(&route(&["me"]));
+    speaker.feed("An answer. ");
+    speaker.set_enabled(false);
+    let heard = speaker.sample(&sample(
+        &setup,
+        Some("af_heart.kokoro"),
+        &["This is Heart."],
+    ));
+    let whole = Sampled {
+        played: true,
+        stopped: false,
+    };
+    assert_eq!(heard.unwrap(), whole);
+    assert!(setup.heard("sample") == bytes(&pcm(24_000, 100)));
+    let asked = setup.kokoro.lock().unwrap()[0].clone();
+    assert_eq!(
+        asked,
+        ("This is Heart.".into(), "af_heart".into(), Some(1.5))
+    );
+    wait(&speaker);
+    assert!(
+        setup.heard("me") == bytes(&setup.piper_pcm),
+        "not cancelled"
+    );
+    // No voice named: the default one.
+    speaker.sample(&sample(&setup, None, &["Hello."])).unwrap();
+    assert_eq!(Setup::said(&setup.piper).last().unwrap(), "Hello.");
+}
+
+#[test]
+fn a_sample_ends_when_stopped_or_replaced() {
+    let mut setup = Setup::new();
+    setup.player = "exec sleep 30;";
+    let speaker = setup.speaker();
+    let stopped = Sampled {
+        played: true,
+        stopped: true,
+    };
+    std::thread::scope(|scope| {
+        let play = || {
+            let _ = std::fs::remove_file(setup.voice("sample.rate"));
+            let playing = scope.spawn(|| {
+                let long = sample(&setup, None, &["One.", "Two."]);
+                speaker.sample(&long).unwrap()
+            });
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !setup.voice("sample.rate").exists() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+            playing
+        };
+        let first = play();
+        let started = Instant::now();
+        let second = play();
+        assert_eq!(first.join().unwrap(), stopped);
+        speaker.cancel(); // an answer's, not the sample's
+        assert!(!second.is_finished());
+        speaker.stop_sample();
+        assert_eq!(second.join().unwrap(), stopped);
+        assert!(started.elapsed() < Duration::from_secs(10));
+    });
+    assert_eq!(Setup::said(&setup.piper), ["One.", "One."]);
+}
+
+#[test]
+fn a_sample_is_never_in_another_voice() {
+    let mut setup = Setup::new();
+    setup.kokoro_result = Err("broken");
+    let speaker = setup.speaker();
+    let silent = Sampled {
+        played: false,
+        stopped: false,
+    };
+    let kokoro = sample(&setup, Some("af_heart.kokoro"), &["Hello."]);
+    assert_eq!(speaker.sample(&kokoro).unwrap(), silent);
+    assert!(Setup::said(&setup.piper).is_empty());
+
+    let gone = speaker.sample(&sample(&setup, Some("gone.onnx"), &["Hello."]));
+    let gone = gone.unwrap_err().to_string();
+    assert!(gone.contains("gone.onnx is not there"), "{gone}");
+    let mut cfg = setup.cfg.clone();
+    cfg.voice_model = None;
+    speaker.set_config(cfg);
+    let none = speaker.sample(&sample(&setup, None, &["Hello."]));
+    assert_eq!(none.unwrap_err().to_string(), "no voice is installed");
+    speaker.close();
+    assert!(speaker.sample(&kokoro).is_err());
 }
 
 #[test]

@@ -35,10 +35,17 @@ pub trait Recorder: Send {
     /// Whether a recording is in progress (`status.recording`).
     fn active(&self) -> bool;
 
-    /// How loud the microphone is right now, 0..1; `None` while not recording.
+    /// Record from this microphone from the next [`start`](Self::start) on;
+    /// `stt.input_device`, `""` for the system default.
+    fn set_device(&mut self, device: &str) {
+        let _ = device;
+    }
+
+    /// How loud the microphone is right now, 0..1; `None` while not recording, and until
+    /// the first audio arrives: opening a microphone takes a moment.
     ///
     /// The peak of the latest audio, falling off quickly, so a reader polling slower than
-    /// the audio arrives does not miss a syllable. Zero when no audio arrives.
+    /// the audio arrives does not miss a syllable. Zero when audio has stopped arriving.
     fn level(&self) -> Option<f32> {
         None
     }
@@ -61,6 +68,8 @@ struct Recording {
 /// A [`Recorder`] that runs an external capture command.
 pub struct CommandRecorder {
     argv: Vec<String>,
+    /// Whether `argv` is [`pipewire_command`]'s and can be pointed at another device.
+    is_pipewire: bool,
     rate: u32,
     max_seconds: f64,
     recording: Option<Recording>,
@@ -74,17 +83,10 @@ impl CommandRecorder {
     /// name here. The empty default means the same thing in both; a non-empty value has to
     /// be re-picked when the user switches daemons (spec, "Known differences").
     pub fn pipewire(cfg: &SttConfig) -> Self {
-        let mut argv: Vec<String> = ["pw-record", "--raw", "--format", "f32", "--rate"]
-            .map(str::to_owned)
-            .into();
-        argv.push(cfg.samplerate.to_string());
-        // The default latency of 100 ms would cost the last syllable before the release.
-        argv.extend(["--channels", "1", "--latency", "20ms"].map(str::to_owned));
-        if !cfg.input_device.is_empty() {
-            argv.extend(["--target".to_owned(), cfg.input_device.clone()]);
-        }
-        argv.push("-".to_owned());
-        Self::with_command(argv, cfg.samplerate, cfg.max_seconds)
+        let argv = pipewire_command(cfg.samplerate, &cfg.input_device);
+        let mut recorder = Self::with_command(argv, cfg.samplerate, cfg.max_seconds);
+        recorder.is_pipewire = true;
+        recorder
     }
 
     /// A recorder that runs `argv` instead, which must write raw mono f32 little-endian at
@@ -92,11 +94,26 @@ impl CommandRecorder {
     pub fn with_command(argv: Vec<String>, rate: u32, max_seconds: f64) -> Self {
         Self {
             argv,
+            is_pipewire: false,
             rate,
             max_seconds,
             recording: None,
         }
     }
+}
+
+fn pipewire_command(rate: u32, device: &str) -> Vec<String> {
+    let mut argv: Vec<String> = ["pw-record", "--raw", "--format", "f32", "--rate"]
+        .map(str::to_owned)
+        .into();
+    argv.push(rate.to_string());
+    // The default latency of 100 ms would cost the last syllable before the release.
+    argv.extend(["--channels", "1", "--latency", "20ms"].map(str::to_owned));
+    if !device.is_empty() {
+        argv.extend(["--target", device].map(str::to_owned));
+    }
+    argv.push("-".to_owned());
+    argv
 }
 
 /// Drain the recorder until it closes its stdout, keeping the first `max` samples.
@@ -218,12 +235,15 @@ impl Recorder for CommandRecorder {
         self.recording.is_some()
     }
 
+    fn set_device(&mut self, device: &str) {
+        if self.is_pipewire {
+            self.argv = pipewire_command(self.rate, device);
+        }
+    }
+
     fn level(&self) -> Option<f32> {
         let captured = lock(&self.recording.as_ref()?.captured);
-        let live = captured
-            .level_at
-            .is_some_and(|at| at.elapsed() <= LEVEL_STALE);
-        Some(if live {
+        Some(if captured.level_at?.elapsed() <= LEVEL_STALE {
             captured.level.min(1.0) as f32
         } else {
             0.0
@@ -237,27 +257,34 @@ impl Drop for CommandRecorder {
     }
 }
 
-/// Names of the capture sources PipeWire offers, for the settings window and
-/// `gamehaild devices`. These are node names, what `--target` takes. Asks `pw-dump`; opens
-/// nothing.
-pub fn input_devices() -> Vec<String> {
-    let dump = match Command::new("pw-dump").stderr(Stdio::null()).output() {
-        Ok(dump) if dump.status.success() => dump.stdout,
-        Ok(dump) => {
-            log::warn!("could not list input devices: pw-dump: {}", dump.status);
-            return Vec::new();
-        }
-        Err(error) => {
-            log::warn!("could not list input devices: pw-dump: {error}");
-            return Vec::new();
-        }
-    };
-    source_names(&dump)
+/// A capture source PipeWire offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// The node name: what `--target`, and `stt.input_device`, take.
+    pub id: String,
+    /// What the desktop calls it.
+    pub name: String,
 }
 
-fn source_names(dump: &[u8]) -> Vec<String> {
-    let objects: Vec<serde_json::Value> = serde_json::from_slice(dump).unwrap_or_default();
-    objects
+/// The microphones, for the settings window. Asks `pw-dump`; opens nothing.
+pub fn input_devices() -> Result<Vec<Source>, AudioError> {
+    let failed = |why: String| {
+        AudioError::Unavailable(format!("could not list the microphones: pw-dump: {why}"))
+    };
+    let dump = Command::new("pw-dump")
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| failed(e.to_string()))?;
+    if !dump.status.success() {
+        return Err(failed(dump.status.to_string()));
+    }
+    sources(&dump.stdout).map_err(|e| failed(e.to_string()))
+}
+
+fn sources(dump: &[u8]) -> serde_json::Result<Vec<Source>> {
+    let objects: Vec<serde_json::Value> = serde_json::from_slice(dump)?;
+    let found = objects
         .iter()
         .map(|object| &object["info"]["props"])
         .filter(|props| {
@@ -265,8 +292,17 @@ fn source_names(dump: &[u8]) -> Vec<String> {
                 .as_str()
                 .is_some_and(|class| class.starts_with("Audio/Source") || class == "Audio/Duplex")
         })
-        .filter_map(|props| props["node.name"].as_str().map(str::to_owned))
-        .collect()
+        .filter_map(|props| {
+            let text = |key: &str| props[key].as_str().filter(|text| !text.is_empty());
+            let id = text("node.name")?;
+            let name = text("node.description").or(text("node.nick")).unwrap_or(id);
+            Some(Source {
+                id: id.to_owned(),
+                name: name.to_owned(),
+            })
+        })
+        .collect();
+    Ok(found)
 }
 
 #[cfg(test)]
@@ -291,7 +327,8 @@ mod tests {
     fn wait_for_level(recorder: &CommandRecorder) -> f32 {
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let level = recorder.level().expect("recording");
+            assert!(recorder.active());
+            let level = recorder.level().unwrap_or(0.0);
             if level > 0.0 || Instant::now() > deadline {
                 return level;
             }
@@ -363,21 +400,28 @@ mod tests {
             input_device: "alsa_input.usb".into(),
             ..cfg
         };
-        let chosen = &CommandRecorder::pipewire(&cfg).argv;
+        let mut recorder = CommandRecorder::pipewire(&cfg);
+        let chosen = &recorder.argv;
         assert_eq!(
             chosen[chosen.len() - 3..],
             ["--target", "alsa_input.usb", "-"]
         );
+        recorder.set_device("");
+        assert_eq!(recorder.argv.join(" "), plain);
     }
 
     #[test]
     fn sources_are_picked_out_of_a_pipewire_dump() {
         let dump = br#"[
             {"id": 1, "info": {"props": {"media.class": "Audio/Sink", "node.name": "out"}}},
-            {"id": 2, "info": {"props": {"media.class": "Audio/Source", "node.name": "mic"}}},
+            {"id": 2, "info": {"props": {"media.class": "Audio/Source", "node.name": "mic",
+                                         "node.description": "Blue Yeti"}}},
             {"id": 3, "info": null},
             {"id": 4, "info": {"props": {"media.class": "Audio/Source/Virtual", "node.name": "fx"}}}
         ]"#;
-        assert_eq!(source_names(dump), ["mic", "fx"]);
+        let found = sources(dump).unwrap();
+        let pairs: Vec<_> = found.iter().map(|s| (&*s.id, &*s.name)).collect();
+        assert_eq!(pairs, [("mic", "Blue Yeti"), ("fx", "fx")]);
+        assert!(sources(b"not json").is_err());
     }
 }

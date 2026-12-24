@@ -544,6 +544,10 @@ class Overlay(QtWidgets.QWidget):
             self.show_last(payload)
         elif kind == "overlay_config":
             self.apply_config(corner_changed=payload == "corner")
+        elif kind == "engine" and payload != "online":
+            # The engine went away: what it was streaming will never be closed, and must
+            # not come back from behind the next "Listening". A finished answer stays.
+            self._open = self._transcribing = False
 
     def _set_front(self, front: str) -> None:
         self._front = front

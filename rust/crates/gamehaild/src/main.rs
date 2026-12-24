@@ -2,18 +2,21 @@
 //!
 //! ```text
 //! gamehaild run [-c CONFIG] [-P PROFILE] [--mode persistent|oneshot] [--model M]
-//!               [-g GAME] [--socket PATH] [--no-warmup] [-v]
+//!               [-g GAME] [--socket PATH] [--hotkeys] [--no-warmup] [-v]
 //! gamehaild ask QUESTION... [--image I]... [--channel C]... [--broadcast] [--no-tts]
 //! gamehaild say TEXT... [--channel C]...    speak a phrase to check the routing
-//! gamehaild ctl <press|release|ask|cancel|reset|mute|status|move-overlay|show-last|open-page>
+//! gamehaild ctl <press|release|ask|cancel|reset|mute|status|move-overlay|show-last|open-page
+//!                |stop-speaking|reload|quit|devices|mic-test|say|stop-sample>
 //!               [ARG...] [--route R] [--channel C]... [--socket PATH] [--json]
-//! gamehaild events [--socket PATH]          print the subscribe stream, one JSON per line
-//! gamehaild games | channels                what `gamehail games` / `channels` print
+//! gamehaild events [--ui overlay|tray] [--events key,level,changed] [--socket PATH]
+//!                                           print the subscribe stream, one JSON per line
+//! gamehaild games | channels | devices      what `gamehail games` / `channels` / `devices` print
 //! ```
 //!
-//! `run` is `gamehail run` without the tray, the overlay window and the `/dev/input`
-//! hotkeys: same config files, same game modules, same socket. It refuses to start while
-//! another daemon holds the socket, so it can never run beside the Python one by accident.
+//! `run` is `gamehail run` without the tray and the overlay window, which `gamehail ui`
+//! shows from a process of its own: same config files, same game modules, same socket. It
+//! refuses to start while another daemon holds the socket, so it can never run beside the
+//! Python one by accident.
 
 use std::{
     collections::BTreeSet,
@@ -27,7 +30,7 @@ use std::{
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use gamehail_audio::{
     Audio, AudioError,
-    capture::CommandRecorder,
+    capture::{self, CommandRecorder},
     speaker::Speaker,
     stt::{self, Transcriber},
 };
@@ -36,21 +39,30 @@ use gamehail_control::{
     config::{self, Config},
     events::EventBus,
     games, paths,
-    protocol::{Action, Command, EventKind},
+    protocol::{
+        Action, Command, EventKind, InputDevice, MicTest, Sample, SubscribeOptions, Surface,
+    },
     server::{ControlServer, Engine, ServerError},
 };
 use gamehaild::{
     backend::make_backend,
-    pipeline::{Parts, Pipeline, resolve_running},
+    hotkeys,
+    lab::Lab,
+    pipeline::{Host, Parts, Pipeline, resolve_running},
     screen::Screenshotter,
 };
-use log::{error, info, warn};
-use signal_hook::{consts::TERM_SIGNALS, iterator::Signals};
+use log::{error, info};
+use signal_hook::{
+    consts::{SIGTERM, TERM_SIGNALS},
+    iterator::Signals,
+};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 /// How long `ctl` waits for a reply, as `gamehail ctl` does.
 const CTL_TIMEOUT: Duration = Duration::from_secs(30);
+/// The same for a sample or a microphone test, which are answered when they are done.
+const SAMPLE_TIMEOUT: Duration = Duration::from_secs(120);
 
 #[derive(Parser)]
 #[command(name = "gamehaild", version, about = "Headless gamehail daemon")]
@@ -68,6 +80,9 @@ enum Sub {
         /// Skip loading the models and warming the claude session
         #[arg(long)]
         no_warmup: bool,
+        /// Also listen on /dev/input (off by default: the socket is the trigger)
+        #[arg(long)]
+        hotkeys: bool,
         /// Control socket path [default: $GAMEHAIL_SOCKET, else the runtime directory]
         #[arg(long)]
         socket: Option<PathBuf>,
@@ -103,7 +118,7 @@ enum Sub {
     /// Drive a running daemon (for decks and scripts)
     Ctl {
         command: CtlCommand,
-        /// Action name, question text, or on/off
+        /// Action name, question or sample text, on/off, or a microphone
         arg: Vec<String>,
         /// Route name for `ask` [default: ask_voice]
         #[arg(long)]
@@ -120,6 +135,12 @@ enum Sub {
     },
     /// Print a running daemon's events, one JSON object per line
     Events {
+        /// Count as a UI that has this
+        #[arg(long)]
+        ui: Option<UiSurface>,
+        /// Extra kinds, comma-separated
+        #[arg(long, value_delimiter = ',')]
+        events: Vec<ExtraEvent>,
         /// Control socket path
         #[arg(long)]
         socket: Option<PathBuf>,
@@ -134,6 +155,21 @@ enum Sub {
         #[command(flatten)]
         common: Common,
     },
+    /// List the keyboards and controllers hotkeys can be read from
+    Devices,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum UiSurface {
+    Overlay,
+    Tray,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ExtraEvent {
+    Key,
+    Level,
+    Changed,
 }
 
 #[derive(Args)]
@@ -169,12 +205,33 @@ enum CtlCommand {
     MoveOverlay,
     ShowLast,
     OpenPage,
+    /// Stop speaking, leaving the overlay up
+    StopSpeaking,
+    /// Read the config files again
+    Reload,
+    /// Shut the daemon and its UIs down
+    Quit,
+    /// List the microphones
+    Devices,
+    /// Record three seconds and transcribe them
+    MicTest,
+    /// Speak a sample on the default output
+    Say,
+    StopSample,
 }
 
-impl Common {
-    fn load(self) -> Result<Config> {
-        start_logging(self.verbose);
-        let mut cfg = config::load(self.config.as_deref(), self.profile.as_deref())?;
+/// What the command line says instead of the config files, also after a `reload`.
+#[derive(Clone, Default)]
+struct Overrides {
+    mode: Option<String>,
+    model: Option<String>,
+    game: Option<String>,
+    hotkeys: bool,
+    no_tts: bool,
+}
+
+impl Overrides {
+    fn apply(self, cfg: &mut Config) {
         if let Some(mode) = self.mode {
             cfg.backend.mode = mode;
         }
@@ -184,7 +241,29 @@ impl Common {
         if let Some(game) = self.game {
             cfg.games.override_id = game;
         }
-        Ok(cfg)
+        cfg.hotkeys.enabled |= self.hotkeys;
+        cfg.tts.enabled &= !self.no_tts;
+    }
+}
+
+impl Common {
+    fn load(self) -> Result<Config> {
+        self.load_with(|_| {}).map(|(cfg, _)| cfg)
+    }
+
+    /// The config, and what was put on top of the files. `more` adds a subcommand's own.
+    fn load_with(self, more: impl FnOnce(&mut Overrides)) -> Result<(Config, Overrides)> {
+        start_logging(self.verbose);
+        let mut cfg = config::load(self.config.as_deref(), self.profile.as_deref())?;
+        let mut overrides = Overrides {
+            mode: self.mode,
+            model: self.model,
+            game: self.game,
+            ..Overrides::default()
+        };
+        more(&mut overrides);
+        overrides.clone().apply(&mut cfg);
+        Ok((cfg, overrides))
     }
 }
 
@@ -248,7 +327,46 @@ impl Transcriber for NoTranscriber {
     }
 }
 
-fn build(cfg: Config, bus: EventBus) -> Result<Arc<Pipeline>> {
+/// The real microphones, config files and process. `cfg` is what the daemon starts with: a
+/// reload reads the same file and the same profile.
+fn host(cfg: &Config, overrides: Overrides) -> Host {
+    let (path, profile, stt) = (cfg.path.clone(), cfg.profile.clone(), cfg.stt.clone());
+    Host {
+        load: Box::new(move || {
+            let loaded = config::load(Some(&path), Some(&profile)).map_err(|e| {
+                // The parser shows the line it stopped at; a reply is one line.
+                let reason = e.to_string();
+                let words = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+                format!("config: {words}")
+            });
+            let mut cfg = loaded?;
+            overrides.clone().apply(&mut cfg);
+            Ok(cfg)
+        }),
+        microphones: Box::new(|| {
+            let sources = capture::input_devices().map_err(|e| e.to_string())?;
+            let device = |s: capture::Source| InputDevice {
+                id: s.id,
+                name: s.name,
+            };
+            Ok(sources.into_iter().map(device).collect())
+        }),
+        open_microphone: Box::new(move |device, max_seconds| {
+            Box::new(CommandRecorder::pipewire(&config::SttConfig {
+                input_device: device.to_owned(),
+                max_seconds,
+                ..stt.clone()
+            }))
+        }),
+        shut_down: Box::new(|| {
+            if let Err(e) = signal_hook::low_level::raise(SIGTERM) {
+                error!("cannot shut down: {e}");
+            }
+        }),
+    }
+}
+
+fn build(cfg: Config, overrides: Overrides, bus: EventBus) -> Result<Arc<Pipeline>> {
     let transcriber = stt::open(&cfg.stt).unwrap_or_else(|e| {
         error!("no speech-to-text: {e}");
         Box::new(NoTranscriber(e.to_string()))
@@ -260,27 +378,37 @@ fn build(cfg: Config, bus: EventBus) -> Result<Arc<Pipeline>> {
         speaker: Speaker::new(cfg.tts.clone()),
         shots: Screenshotter::new(cfg.screen.clone(), &cfg.work_dir),
         resolve: Box::new(resolve_running),
+        lab: Lab::new(cfg.lab.clone()),
+        host: host(&cfg, overrides),
+        cache_dir: paths::cache_dir(),
         bus,
         cfg,
     }))
 }
 
-fn run(cfg: Config, no_warmup: bool, socket: Option<PathBuf>) -> Result<ExitCode> {
-    if cfg.hotkeys.enabled {
-        warn!(
-            "[hotkeys] enabled is ignored: this daemon reads no /dev/input keys; \
-             use the deck or `gamehaild ctl`"
-        );
-    }
+fn run(
+    cfg: Config,
+    overrides: Overrides,
+    no_warmup: bool,
+    socket: Option<PathBuf>,
+) -> Result<ExitCode> {
     // Before anything is started, so that no early SIGTERM can skip the shutdown below.
     let mut signals = Signals::new(TERM_SIGNALS)?;
     let bus = EventBus::new();
     let (mode, model) = (cfg.backend.mode.clone(), cfg.backend.model.clone());
-    let pipeline = build(cfg, bus.clone())?;
+    let mut triggers = String::new();
+    if cfg.hotkeys.enabled {
+        let keys = &cfg.hotkeys;
+        triggers = format!(
+            " | keys {}/{}/{}",
+            keys.ask_voice, keys.ask_screen, keys.ask_broadcast
+        );
+    }
+    let pipeline = build(cfg, overrides, bus.clone())?;
     let path = socket.unwrap_or_else(paths::socket_path);
 
-    // The socket is the only trigger, so a daemon that cannot bind it has nothing to listen
-    // to. First, so that a second daemon is turned away before it starts a claude session.
+    // The socket is the primary trigger, so a daemon that cannot bind it has nothing to
+    // listen to. First, so that a second daemon is turned away before it starts a claude session.
     let engine: Arc<dyn Engine> = pipeline.clone();
     let server = match ControlServer::start(&path, engine, bus.clone()) {
         Ok(server) => server,
@@ -295,12 +423,14 @@ fn run(cfg: Config, no_warmup: bool, socket: Option<PathBuf>) -> Result<ExitCode
             return Ok(ExitCode::FAILURE);
         }
     };
+    pipeline.start_hotkeys();
     if !no_warmup {
         pipeline.warmup();
+        pipeline.start_prewarm();
     }
     let game = pipeline.status().game;
     info!(
-        "gamehail up | game={} backend={mode} model={model} | triggers: socket {}",
+        "gamehail up | game={} backend={mode} model={model} | triggers: socket {}{triggers}",
         if game.is_empty() { "none" } else { &game },
         path.display()
     );
@@ -499,6 +629,19 @@ fn ctl_command(
         CtlCommand::MoveOverlay => Command::MoveOverlay,
         CtlCommand::ShowLast => Command::ShowLast,
         CtlCommand::OpenPage => Command::OpenPage,
+        CtlCommand::StopSpeaking => Command::StopSpeaking,
+        CtlCommand::Reload => Command::Reload,
+        CtlCommand::Quit => Command::Quit,
+        CtlCommand::Devices => Command::Devices,
+        CtlCommand::MicTest => Command::MicTest(MicTest {
+            device: args.first().cloned().unwrap_or_default(),
+            seconds: MicTest::DEFAULT_SECONDS,
+        }),
+        CtlCommand::Say => Command::Say(Sample {
+            sentences: vec![args.join(" ")],
+            ..Sample::default()
+        }),
+        CtlCommand::StopSample => Command::StopSample,
     })
 }
 
@@ -508,9 +651,14 @@ fn no_daemon(error: client::ClientError) -> String {
 
 fn ctl(command: &Command, socket: Option<PathBuf>, json: bool) -> Result<ExitCode> {
     let socket = socket.unwrap_or_else(paths::socket_path);
-    let reply = client::send(command, &socket, CTL_TIMEOUT).map_err(no_daemon)?;
+    let (timeout, has_more_to_say) = match command {
+        Command::MicTest(_) | Command::Say(_) => (SAMPLE_TIMEOUT, true),
+        Command::Reload | Command::Devices => (CTL_TIMEOUT, true),
+        _ => (CTL_TIMEOUT, false),
+    };
+    let reply = client::send(command, &socket, timeout).map_err(no_daemon)?;
     let (summary, code) = client::summarise(&reply);
-    if json {
+    if json || (has_more_to_say && code == 0) {
         println!("{}", serde_json::to_string_pretty(&reply)?);
     } else {
         println!("{summary}");
@@ -522,9 +670,16 @@ fn ctl(command: &Command, socket: Option<PathBuf>, json: bool) -> Result<ExitCod
     })
 }
 
-fn events(socket: Option<PathBuf>) -> Result<ExitCode> {
+fn list_devices() -> ExitCode {
+    for (path, name) in hotkeys::list_input_devices(&hotkeys::Sources::default()) {
+        println!("{}\t{name}", path.display());
+    }
+    ExitCode::SUCCESS
+}
+
+fn events(options: &SubscribeOptions, socket: Option<PathBuf>) -> Result<ExitCode> {
     let socket = socket.unwrap_or_else(paths::socket_path);
-    let mut stream = client::subscribe(&socket, CTL_TIMEOUT).map_err(no_daemon)?;
+    let mut stream = client::subscribe_with(options, &socket, CTL_TIMEOUT).map_err(no_daemon)?;
     let mut out = io::stdout();
     writeln!(out, "{}", serde_json::to_string(&stream.status)?)?;
     while let Some(event) = stream.next_event()? {
@@ -538,8 +693,12 @@ fn dispatch(command: Sub) -> Result<ExitCode> {
         Sub::Run {
             common,
             no_warmup,
+            hotkeys,
             socket,
-        } => run(common.load()?, no_warmup, socket),
+        } => {
+            let (cfg, overrides) = common.load_with(|o| o.hotkeys = hotkeys)?;
+            run(cfg, overrides, no_warmup, socket)
+        }
         Sub::Ask {
             common,
             question,
@@ -548,11 +707,8 @@ fn dispatch(command: Sub) -> Result<ExitCode> {
             broadcast,
             no_tts,
         } => {
-            let mut cfg = common.load()?;
-            if no_tts {
-                cfg.tts.enabled = false;
-            }
-            let pipeline = build(cfg, EventBus::new())?;
+            let (cfg, overrides) = common.load_with(|o| o.no_tts = no_tts)?;
+            let pipeline = build(cfg, overrides, EventBus::new())?;
             let channels = if channel.is_empty() && broadcast {
                 pipeline.route_for(Action::AskBroadcast.as_str())
             } else {
@@ -584,7 +740,29 @@ fn dispatch(command: Sub) -> Result<ExitCode> {
                 Ok(ExitCode::FAILURE)
             }
         },
-        Sub::Events { socket } => events(socket),
+        Sub::Events {
+            ui,
+            events: extra,
+            socket,
+        } => {
+            let options = SubscribeOptions {
+                ui: match ui {
+                    None => Surface::None,
+                    Some(UiSurface::Tray) => Surface::Tray,
+                    Some(UiSurface::Overlay) => Surface::Overlay,
+                },
+                events: extra
+                    .into_iter()
+                    .map(|kind| match kind {
+                        ExtraEvent::Key => EventKind::Key,
+                        ExtraEvent::Level => EventKind::Level,
+                        ExtraEvent::Changed => EventKind::Changed,
+                    })
+                    .collect(),
+            };
+            events(&options, socket)
+        }
+        Sub::Devices => Ok(list_devices()),
         Sub::Games { common } => Ok(list_games(&common.load()?)),
         Sub::Channels { common } => Ok(list_channels(&common.load()?)),
     }

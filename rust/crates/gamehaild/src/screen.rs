@@ -6,20 +6,21 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
+    sync::Mutex,
     time::Duration,
 };
 
 use gamehail_control::config::ScreenConfig;
 use log::{error, warn};
 
-use crate::{find_on_path, wait_for};
+use crate::{find_on_path, lock, wait_for};
 
 const GRAB_TIMEOUT: Duration = Duration::from_secs(15);
 const DOWNSCALE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Takes and prunes screenshots in the work directory.
 pub struct Screenshotter {
-    cfg: ScreenConfig,
+    cfg: Mutex<ScreenConfig>,
     work_dir: PathBuf,
     spectacle: Option<PathBuf>,
     ffmpeg: Option<PathBuf>,
@@ -44,11 +45,16 @@ impl Screenshotter {
         ffmpeg: Option<PathBuf>,
     ) -> Self {
         Self {
-            cfg,
+            cfg: Mutex::new(cfg),
             work_dir: work_dir.to_owned(),
             spectacle,
             ffmpeg,
         }
+    }
+
+    /// Settings for the next screenshot (`reload`).
+    pub fn set_config(&self, cfg: ScreenConfig) {
+        *lock(&self.cfg) = cfg;
     }
 
     /// Grab the active window (`-a`) or the full screen (`-f`) to
@@ -58,7 +64,8 @@ impl Screenshotter {
     /// `None`, with a logged reason, when screenshots are disabled, spectacle is missing,
     /// fails or times out (15 s). A failed downscale (20 s) returns the full-size PNG.
     pub fn capture(&self) -> Option<PathBuf> {
-        if !self.cfg.enabled {
+        let cfg = lock(&self.cfg).clone();
+        if !cfg.enabled {
             return None;
         }
         let Some(spectacle) = &self.spectacle else {
@@ -67,11 +74,7 @@ impl Screenshotter {
         };
         let stamp = jiff::Zoned::now().strftime("%Y%m%d-%H%M%S");
         let raw = self.work_dir.join(format!("shot-{stamp}.png"));
-        let flag = if self.cfg.mode == "active" {
-            "-a"
-        } else {
-            "-f"
-        };
+        let flag = if cfg.mode == "active" { "-a" } else { "-f" };
         let grab = [
             "-b".as_ref(),
             "-n".as_ref(),
@@ -92,8 +95,8 @@ impl Screenshotter {
             return Some(raw);
         };
         let out = raw.with_extension("jpg");
-        let scale = format!("scale='min({},iw)':-2", self.cfg.max_width);
-        let quality = self.cfg.quality.to_string();
+        let scale = format!("scale='min({},iw)':-2", cfg.max_width);
+        let quality = cfg.quality.to_string();
         let downscale = [
             "-y".as_ref(),
             "-loglevel".as_ref(),

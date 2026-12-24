@@ -16,6 +16,7 @@ from PyQt6 import QtWidgets  # noqa: E402
 
 from gamehail import pipeline as pipeline_mod  # noqa: E402
 from gamehail.config import Config, OverlayConfig  # noqa: E402
+from gamehail.engine_client import LocalEngine  # noqa: E402
 from gamehail.overlay import Overlay  # noqa: E402
 from gamehail.pipeline import Pipeline  # noqa: E402
 from gamehail.ui.app import Dispatcher  # noqa: E402
@@ -46,7 +47,7 @@ def rig(monkeypatch):
     monkeypatch.setattr(Pipeline, "refresh_module", lambda self, force=False: None)
     pipe = Pipeline(Config(), Queue())
     overlay = Overlay(OverlayConfig())
-    ui = Dispatcher(pipe.events, overlay, None, parent=app, pipeline=pipe)
+    ui = Dispatcher(pipe.events, overlay, None, parent=app, engine=LocalEngine(pipe))
     ui._timer.stop()  # drained by hand
     yield pipe, overlay, ui, backend
     overlay.hide()
@@ -160,7 +161,7 @@ def test_without_an_overlay_the_answer_goes_to_the_tray(rig):
     notes = []
     tray = SimpleNamespace(set_status=lambda text: None,
                            notify=lambda title, body: notes.append((title, body)))
-    ui = Dispatcher(pipe.events, None, tray, pipeline=pipe)
+    ui = Dispatcher(pipe.events, None, tray, engine=LocalEngine(pipe))
     pipe.ask("first")
     ui.drain()
     notes.clear()

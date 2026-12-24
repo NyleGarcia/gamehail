@@ -20,12 +20,17 @@ use gamehail_control::{
     config::{BackendConfig, Config},
     events::{EventBus, Subscription},
     games::{self, GameModule},
-    protocol::{Action, EventKind, ShowLast},
+    protocol::{
+        Action, Event, EventKind, InputDevice, MicTest, Reloaded, Sample, ShowLast,
+        SubscribeOptions, Surface,
+    },
     server::Engine,
 };
 use gamehaild::{
-    backend::{Backend, BackendError, Chunk},
-    pipeline::{Parts, Pipeline, WARMUP_PROMPT},
+    backend::{Backend, BackendError, Chunk, ToolCall},
+    lab::{FetchError, Lab, Limits, Machine},
+    names::Names,
+    pipeline::{Host, Parts, Pipeline, WARMUP_PROMPT},
     screen::Screenshotter,
 };
 use serde_json::{Value, json};
@@ -48,6 +53,17 @@ struct World {
     vocabulary: Mutex<Vec<String>>,
     /// Which game is running.
     game: Mutex<String>,
+    /// What the turn looks up.
+    calls: Mutex<Vec<ToolCall>>,
+    /// The microphone's level while it records.
+    level: Mutex<Option<f32>>,
+    /// The device the push-to-talk recorder was pointed at.
+    device: Mutex<String>,
+    /// The microphone test's device and longest recording.
+    tested: Mutex<Vec<(String, f64)>>,
+    /// The config files; an error text when they do not load.
+    files: Mutex<Option<Result<Config, String>>>,
+    shut_down: AtomicUsize,
 }
 
 struct FakeBackend(Arc<World>);
@@ -69,14 +85,18 @@ impl Backend for FakeBackend {
         }
         let chunks = world.chunks.lock().unwrap().clone();
         for text in chunks {
-            on_chunk(Chunk { text, last: false });
+            on_chunk(Chunk {
+                text,
+                ..Chunk::default()
+            });
             if let Some(during) = &mut *world.during.lock().unwrap() {
                 during();
             }
         }
         on_chunk(Chunk {
-            text: String::new(),
             last: true,
+            calls: world.calls.lock().unwrap().clone(),
+            ..Chunk::default()
         });
         Ok(())
     }
@@ -108,6 +128,12 @@ impl Recorder for FakeMic {
     fn active(&self) -> bool {
         self.1
     }
+    fn set_device(&mut self, device: &str) {
+        *self.0.device.lock().unwrap() = device.to_owned();
+    }
+    fn level(&self) -> Option<f32> {
+        self.0.level.lock().unwrap().filter(|_| self.1)
+    }
 }
 
 struct FakeEars(Arc<World>);
@@ -131,7 +157,16 @@ struct Rig {
     dir: tempfile::TempDir,
     world: Arc<World>,
     pipe: Arc<Pipeline>,
+    bus: EventBus,
+    /// A UI with an overlay that asked for no extra kinds.
     events: Subscription,
+}
+
+fn ui(ui: Surface, events: &[EventKind]) -> SubscribeOptions {
+    SubscribeOptions {
+        ui,
+        events: events.to_vec(),
+    }
 }
 
 fn module(id: &str) -> Option<GameModule> {
@@ -170,22 +205,65 @@ fn rig_with(spectacle: &str, adjust: impl FnOnce(&mut Config)) -> Rig {
     );
     script(&program, &grab);
     let bus = EventBus::new();
-    let events = bus.subscribe();
+    let events = bus.subscribe_with(&ui(Surface::Overlay, &[]));
     let running = Arc::clone(&world);
+    let (mic, files, down) = (Arc::clone(&world), Arc::clone(&world), Arc::clone(&world));
+    let host = Host {
+        load: Box::new(move || {
+            let files = files.files.lock().unwrap();
+            files.clone().expect("the test to have written the files")
+        }),
+        microphones: Box::new(|| {
+            let yeti = InputDevice {
+                id: "yeti".to_owned(),
+                name: "Blue Yeti".to_owned(),
+            };
+            Ok(vec![yeti])
+        }),
+        open_microphone: Box::new(move |device, seconds| {
+            mic.tested
+                .lock()
+                .unwrap()
+                .push((device.to_owned(), seconds));
+            Box::new(FakeMic(Arc::clone(&mic), false))
+        }),
+        shut_down: Box::new(move || {
+            down.shut_down.fetch_add(1, SeqCst);
+        }),
+    };
+    // A site that is down, and nothing installed that could open a window.
+    let nowhere = Machine {
+        which: Box::new(|_| None),
+        in_user_service: false,
+        profile: PathBuf::new(),
+    };
+    let lab = Lab::with(
+        cfg.lab.clone(),
+        nowhere,
+        Arc::new(|_| Err(FetchError::Unreachable("no route".to_owned()))),
+        Limits::default(),
+    );
     let pipe = Pipeline::new(Parts {
         backend: Box::new(FakeBackend(Arc::clone(&world))),
         recorder: Box::new(FakeMic(Arc::clone(&world), false)),
         transcriber: Box::new(FakeEars(Arc::clone(&world))),
         speaker: Speaker::new(cfg.tts.clone()),
         shots: Screenshotter::with_commands(cfg.screen.clone(), dir.path(), Some(program), None),
-        resolve: Box::new(move |_| module(&running.game.lock().unwrap())),
-        bus,
+        resolve: Box::new(move |games| {
+            let pinned = Some(&games.override_id).filter(|id| !id.is_empty());
+            module(pinned.unwrap_or(&running.game.lock().unwrap()))
+        }),
+        lab,
+        host,
+        cache_dir: dir.path().join("cache"),
+        bus: bus.clone(),
         cfg,
     });
     Rig {
         dir,
         world,
         pipe,
+        bus,
         events,
     }
 }
@@ -415,16 +493,401 @@ fn hiding_does_not_claim_idle_while_a_question_runs() {
 
 #[test]
 fn without_an_overlay_every_press_shows_the_answer_in_the_tray() {
-    let rig = rig_with("exit 1", |cfg| cfg.overlay.enabled = false);
+    let mut rig = rig();
     rig.ask("first");
-    for _ in 0..2 {
-        rig.drain();
-        assert_eq!(
-            rig.pipe.toggle_last_answer(),
-            reply(false, true, "shown in the tray")
-        );
-        assert_eq!(last_shown(&rig.drain()), shown("first", "Port Olisar"));
+    for (surface, state) in [
+        (Surface::Tray, "shown in the tray"),
+        (Surface::None, "no overlay running"),
+    ] {
+        rig.events = rig.bus.subscribe_with(&ui(surface, &[]));
+        for _ in 0..2 {
+            assert_eq!(rig.pipe.toggle_last_answer(), reply(false, true, state));
+            assert_eq!(last_shown(&rig.drain()), shown("first", "Port Olisar"));
+            assert!(!rig.pipe.status().pinned);
+        }
     }
+}
+
+/// Not even when another one has connected since: it is not showing the answer.
+#[test]
+fn a_pin_goes_with_the_overlay_that_held_it() {
+    let mut rig = rig();
+    rig.ask("first");
+    assert!(rig.pipe.toggle_last_answer().pinned);
+    let second = rig.bus.subscribe_with(&ui(Surface::Overlay, &[]));
+    rig.events = rig.bus.subscribe();
+    assert!(!rig.pipe.status().pinned, "the second one never showed it");
+    assert_eq!(rig.pipe.toggle_last_answer(), reply(true, true, "pinned"));
+    drop(second);
+    assert!(!rig.pipe.status().pinned);
+    assert_eq!(
+        rig.pipe.toggle_last_answer(),
+        reply(false, true, "no overlay running")
+    );
+}
+
+/// The deck's preset keys speak no question, so it is shown which one is being answered.
+#[test]
+fn a_typed_question_is_shown_before_its_answer() {
+    let rig = rig();
+    let pipe = Arc::clone(&rig.pipe);
+    let state = Arc::new(Mutex::new(String::new()));
+    let seen = Arc::clone(&state);
+    *rig.world.during.lock().unwrap() = Some(Box::new(move || {
+        *seen.lock().unwrap() = pipe.status().state;
+    }));
+    rig.pipe.ask("where is the shop", &["me".to_owned()]);
+    *rig.world.during.lock().unwrap() = None;
+    assert_eq!(
+        rig.drain()[..2],
+        [
+            event(EventKind::Status, "» where is the shop"),
+            event(EventKind::Answer, ""),
+        ]
+    );
+    assert_eq!(*state.lock().unwrap(), "» where is the shop");
+    assert_eq!(rig.state(), "idle");
+}
+
+// -- what a detached UI needs ------------------------------------------------
+#[test]
+fn key_events_frame_the_hold() {
+    let rig = rig();
+    let watching = rig
+        .bus
+        .subscribe_with(&ui(Surface::None, &[EventKind::Key]));
+    let drain = || -> Vec<Event> {
+        std::iter::from_fn(|| watching.recv_timeout(Duration::ZERO).unwrap()).collect()
+    };
+    rig.pipe.trigger(Action::AskVoice, true);
+    assert!(rig.pipe.status().key_held);
+    assert_eq!(
+        drain(),
+        [
+            Event::new(EventKind::Key, "down"),
+            Event::new(EventKind::Status, "listening"),
+        ]
+    );
+    rig.pipe.trigger(Action::AskBroadcast, true); // a second key, one already held
+    rig.pipe.trigger(Action::AskVoice, false);
+    rig.pipe.trigger(Action::AskVoice, false); // released twice
+    assert!(rig.pipe.status().key_held);
+    assert!(drain().iter().all(|e| e.kind != EventKind::Key));
+    *rig.world.hears.lock().unwrap() = Some(String::new());
+    eventually("the first to end", || !rig.pipe.status().busy);
+    drain();
+    rig.pipe.trigger(Action::AskBroadcast, false);
+    assert_eq!(drain()[0], Event::new(EventKind::Key, "up"));
+    assert!(!rig.pipe.status().key_held);
+    rig.pipe.trigger(Action::Cancel, true);
+    assert!(drain().iter().all(|e| e.kind != EventKind::Key));
+}
+
+#[test]
+fn the_level_is_published_while_a_key_is_held_and_someone_watches() {
+    let rig = rig();
+    let extra = [EventKind::Key, EventKind::Level];
+    let watching = rig.bus.subscribe_with(&ui(Surface::Overlay, &extra));
+    let next = || {
+        let event = watching.recv_timeout(Duration::from_secs(10)).unwrap();
+        event.expect("an event within 10 s")
+    };
+    rig.pipe.trigger(Action::AskVoice, true);
+    assert_eq!(
+        (next().kind, next().kind),
+        (EventKind::Key, EventKind::Status)
+    );
+    assert_eq!(next(), Event::new(EventKind::Level, "")); // nothing has arrived yet
+    *rig.world.level.lock().unwrap() = Some(0.1375);
+    eventually("a level", || {
+        next() == Event::new(EventKind::Level, "0.1375")
+    });
+    *rig.world.level.lock().unwrap() = Some(0.0002);
+    eventually("a quiet room", || next().payload == "0.0002");
+    rig.pipe.trigger(Action::AskVoice, false);
+    eventually("the key to be up", || {
+        next() == Event::new(EventKind::Key, "up")
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    while let Some(event) = watching.recv_timeout(Duration::ZERO).unwrap() {
+        assert_ne!(event.kind, EventKind::Level, "after the key went up");
+    }
+}
+
+#[test]
+fn stop_speaking_leaves_the_overlay_and_the_state_alone() {
+    let rig = rig();
+    rig.pipe.trigger(Action::AskVoice, true);
+    rig.drain();
+    rig.pipe.stop_speaking().unwrap();
+    assert!(rig.drain().is_empty());
+    assert_eq!(rig.state(), "listening");
+}
+
+#[test]
+fn mute_and_a_game_switch_are_announced_and_do_not_end_a_pin() {
+    let rig = rig();
+    let watching = rig
+        .bus
+        .subscribe_with(&ui(Surface::None, &[EventKind::Changed]));
+    let next = || watching.recv_timeout(Duration::ZERO).unwrap().unwrap();
+    rig.ask("first");
+    rig.pipe.toggle_last_answer();
+    while watching.recv_timeout(Duration::ZERO).unwrap().is_some() {}
+    rig.pipe.set_muted(true);
+    assert_eq!(next(), Event::new(EventKind::Changed, "muted"));
+    rig.pipe.apply_module(module("minecraft").unwrap());
+    assert_eq!(next(), Event::new(EventKind::Changed, "game"));
+    assert!(rig.pipe.status().pinned);
+}
+
+#[test]
+fn quit_takes_the_uis_along_and_shuts_down_once() {
+    let rig = rig();
+    rig.pipe.quit().unwrap();
+    rig.pipe.quit().unwrap();
+    assert_eq!(rig.drain(), [event(EventKind::Quit, "user")]);
+    assert_eq!(rig.world.shut_down.load(SeqCst), 0, "the reply goes first");
+    eventually("the shutdown", || rig.world.shut_down.load(SeqCst) == 1);
+    rig.pipe.close();
+    assert!(rig.drain().is_empty(), "no second, different goodbye");
+
+    let restarted = rig_with("exit 1", |_| {});
+    restarted.pipe.close();
+    assert_eq!(restarted.drain(), [event(EventKind::Quit, "")]);
+}
+
+#[test]
+fn a_reload_applies_what_it_can_and_names_the_rest() {
+    let mut started = None;
+    let rig = rig_with("exit 1", |cfg| {
+        cfg.tts.channels.truncate(1);
+        started = Some(cfg.clone());
+    });
+    let watching = rig
+        .bus
+        .subscribe_with(&ui(Surface::None, &[EventKind::Changed]));
+    let mut files: Config = started.unwrap();
+    let write = |files: &Config| *rig.world.files.lock().unwrap() = Some(Ok(files.clone()));
+
+    write(&files);
+    assert_eq!(rig.pipe.reload(), Ok(Reloaded::default()));
+    let config = Event::new(EventKind::Changed, "config");
+    assert_eq!(watching.recv_timeout(Duration::ZERO).unwrap(), Some(config));
+
+    files.tts.enabled = true;
+    files.tts.channels[0].name = "ears".to_owned();
+    files.tts.routes = BTreeMap::from([("ask_voice".to_owned(), vec!["ears".to_owned()])]);
+    files.stt.input_device = "yeti".to_owned();
+    files.backend.model = "opus".to_owned();
+    files.backend.effort = Some("high".to_owned());
+    files.backend.mode = "oneshot".to_owned();
+    files.stt.model = "base.en".to_owned();
+    files.hotkeys.min_hold_ms = 60_000;
+    write(&files);
+    let restart = vec!["backend.mode".to_owned(), "stt.model".to_owned()];
+    assert_eq!(rig.pipe.reload(), Ok(Reloaded { restart }));
+    let status = rig.pipe.status();
+    assert!(!status.muted);
+    assert_eq!(status.channels, ["ears"]);
+    assert_eq!(rig.pipe.route_for("ask_voice"), ["ears"]);
+    assert_eq!(*rig.world.device.lock().unwrap(), "yeti");
+    assert_eq!(status.backend, "persistent", "needs the restart");
+    let backend = rig.world.configured.lock().unwrap().clone().unwrap();
+    assert_eq!(
+        (backend.mode.as_str(), backend.model.as_str()),
+        ("persistent", "opus")
+    );
+    assert_eq!(backend.effort.as_deref(), Some("high"));
+    assert_eq!(rig.world.resets.load(SeqCst), 0, "the session goes on");
+    rig.drain();
+    rig.pipe.trigger(Action::AskVoice, true);
+    rig.pipe.trigger(Action::AskVoice, false);
+    assert_eq!(rig.drain()[1], event(EventKind::Hide, ""), "min_hold_ms");
+
+    // The same keys are still waiting for a restart; a file that does not load changes
+    // nothing.
+    *rig.world.files.lock().unwrap() = Some(Err("config: [overlay] nope".to_owned()));
+    assert_eq!(rig.pipe.reload(), Err("config: [overlay] nope".to_owned()));
+    assert_eq!(rig.pipe.status().model, "opus");
+}
+
+#[test]
+fn a_reload_switches_game_and_keeps_the_modules_own_settings_on_top() {
+    let mut started = None;
+    let rig = rig_with("exit 1", |cfg| started = Some(cfg.clone()));
+    let mut files: Config = started.unwrap();
+    files.games.override_id = "star-citizen".to_owned();
+    files.backend.system_prompt = "mine".to_owned();
+    for resets in [1, 1] {
+        *rig.world.files.lock().unwrap() = Some(Ok(files.clone()));
+        rig.pipe.reload().unwrap();
+        assert_eq!(rig.pipe.status().game, "star-citizen");
+        assert_eq!(rig.world.resets.load(SeqCst), resets);
+        let backend = rig.world.configured.lock().unwrap().clone().unwrap();
+        assert!(backend.system_prompt.contains("Star Citizen"));
+        assert!(backend.add_dirs.contains(&rig.dir.path().to_owned()));
+    }
+}
+
+#[test]
+fn the_microphone_test_records_with_a_recorder_of_its_own() {
+    let rig = rig();
+    let test = |device: &str| MicTest {
+        device: device.to_owned(),
+        seconds: 0.5,
+    };
+    *rig.world.audio.lock().unwrap() = vec![0.5; 8000];
+    rig.pipe.trigger(Action::AskVoice, true);
+    let result = rig.pipe.mic_test(&test("yeti")).unwrap();
+    assert_eq!((result.peak, result.seconds), (0.5, 0.5));
+    assert_eq!(
+        (result.text.as_str(), result.failed.as_str()),
+        ("what is this", "")
+    );
+    assert_eq!(
+        *rig.world.tested.lock().unwrap(),
+        [("yeti".to_owned(), 2.5)]
+    );
+    assert!(rig.pipe.status().recording, "the held key records on");
+    assert_eq!(rig.drain(), [event(EventKind::Status, "listening")]);
+
+    *rig.world.hears.lock().unwrap() = None;
+    let result = rig.pipe.mic_test(&test("")).unwrap();
+    assert_eq!(
+        (result.text.as_str(), result.failed.as_str()),
+        ("", "no model")
+    );
+    *rig.world.audio.lock().unwrap() = Vec::new();
+    let result = rig.pipe.mic_test(&test("")).unwrap();
+    assert_eq!(
+        (result.peak, result.seconds, result.failed.as_str()),
+        (0.0, 0.0, "")
+    );
+
+    let gone = rig.pipe.mic_test(&test("unplugged")).unwrap_err();
+    assert!(
+        gone.starts_with("could not open this microphone: "),
+        "{gone}"
+    );
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| rig.pipe.mic_test(&test("")));
+        eventually("the first test", || {
+            rig.world.tested.lock().unwrap().len() == 4
+        });
+        assert_eq!(
+            rig.pipe.mic_test(&test("")).unwrap_err(),
+            "a microphone test is already running"
+        );
+        first.join().unwrap().unwrap();
+    });
+}
+
+#[test]
+fn samples_and_microphones_say_what_is_missing() {
+    let rig = rig();
+    let sample = Sample {
+        sentences: vec!["Hello.".to_owned()],
+        ..Sample::default()
+    };
+    assert_eq!(rig.pipe.say(&sample).unwrap_err(), "no voice is installed");
+    rig.pipe.stop_sample().unwrap();
+    assert_eq!(rig.pipe.devices().unwrap().inputs[0].name, "Blue Yeti");
+}
+
+#[test]
+fn names_the_server_taught_are_used_without_cutting_off_an_answer() {
+    let rig = rig();
+    let module = module("star-citizen").unwrap();
+    rig.pipe.apply_module(module.clone());
+    let names = Names {
+        build: "9.9".to_owned(),
+        ores: vec!["Zorbium".to_owned()],
+        spoken: BTreeMap::from([("Nyx IV".to_owned(), "Nyx Four".to_owned())]),
+        ..Names::default()
+    };
+    let resets = || rig.world.resets.load(SeqCst);
+    assert_eq!(resets(), 1);
+    let (pipe, taught) = (Arc::clone(&rig.pipe), names.clone());
+    let (learner, during) = (Arc::new(Mutex::new(None)), Arc::new(AtomicUsize::new(0)));
+    let (started, world) = (Arc::clone(&learner), Arc::clone(&rig.world));
+    let seen = Arc::clone(&during);
+    *rig.world.during.lock().unwrap() = Some(Box::new(move || {
+        let mut started = started.lock().unwrap();
+        if started.is_none() {
+            let (pipe, module, taught) = (Arc::clone(&pipe), module.clone(), taught.clone());
+            let learn = move || pipe.learn_names(&module, &taught);
+            *started = Some(std::thread::spawn(learn));
+            std::thread::sleep(Duration::from_millis(400));
+            seen.store(world.resets.load(SeqCst), SeqCst);
+        }
+    }));
+    rig.pipe.ask("where is laranite", &[]); // typed: `busy` stays false
+    *rig.world.during.lock().unwrap() = None;
+    let learner = learner.lock().unwrap().take().unwrap();
+    learner.join().unwrap();
+    assert_eq!((during.load(SeqCst), resets()), (1, 2), "after the answer");
+    let prompt = || {
+        let backend = rig.world.configured.lock().unwrap().clone().unwrap();
+        backend.system_prompt
+    };
+    assert!(prompt().ends_with("not listed above: Zorbium."));
+    assert_eq!(rig.world.vocabulary.lock().unwrap()[0], "Zorbium");
+
+    // Known by now: nothing to do. A reload keeps them.
+    let module = self::module("star-citizen").unwrap();
+    rig.pipe.learn_names(&module, &names);
+    assert_eq!(resets(), 2);
+    let mut files = gamehail_control::config::from_layers(
+        PathBuf::new(),
+        &toml::Table::new(),
+        &toml::Table::new(),
+        None,
+    )
+    .unwrap();
+    files.games.override_id = "star-citizen".to_owned();
+    *rig.world.files.lock().unwrap() = Some(Ok(files));
+    rig.pipe.reload().unwrap();
+    assert!(prompt().contains("Zorbium"));
+}
+
+// -- open lab page -----------------------------------------------------------
+#[test]
+fn the_page_is_about_the_last_question_only() {
+    let rig = rig();
+    let page = || rig.pipe.open_page().unwrap_err();
+    assert_eq!(page(), "no lab pages for No game detected");
+    rig.pipe.apply_module(module("star-citizen").unwrap());
+    let nothing = "the last answer did not look up anything the lab has a page for";
+    assert_eq!(page(), nothing);
+
+    let call = ToolCall {
+        name: "mcp__starorg-codex__item".to_owned(),
+        args: json!({"key": "gladius"}),
+        result: json!({"item": {"key": "AEGS_Gladius", "kind": "ship"}}).to_string(),
+    };
+    *rig.world.calls.lock().unwrap() = vec![call];
+    let (pipe, during) = (Arc::clone(&rig.pipe), Arc::new(Mutex::new(String::new())));
+    let seen = Arc::clone(&during);
+    *rig.world.during.lock().unwrap() = Some(Box::new(move || {
+        *seen.lock().unwrap() = pipe.open_page().unwrap_err();
+    }));
+    rig.ask("how fast is a gladius");
+    *rig.world.during.lock().unwrap() = None;
+    assert_eq!(*during.lock().unwrap(), "still answering the last question");
+    // It got as far as asking the site, which is down here.
+    assert!(page().starts_with("could not check the lab's loadout data: "));
+
+    rig.world.calls.lock().unwrap().clear();
+    rig.ask("thanks");
+    assert_eq!(page(), nothing, "not the one before it");
+
+    // A turn that fails does not leave the key waiting, and another game has other records.
+    rig.world.fails.store(true, SeqCst);
+    rig.ask("again");
+    assert_eq!(page(), nothing);
+    rig.pipe.apply_module(module("minecraft").unwrap());
+    assert_eq!(page(), "no lab pages for Minecraft");
 }
 
 // -- keys --------------------------------------------------------------------

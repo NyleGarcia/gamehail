@@ -663,11 +663,14 @@ dependencies = [
  "log",
  "regex",
  "rustix 1.1.7",
+ "serde",
  "serde_json",
  "signal-hook",
  "tempfile",
  "thiserror",
  "toml",
+ "unicode-normalization",
+ "ureq",
  "uuid",
 ]
 
@@ -1846,6 +1849,7 @@ checksum = "d14ef2a0a9a4a8ae4425f87bf7e33a29dcbb7ccfa382d5becaae62dca7e588a4"
 dependencies = [
  "base64 0.23.1",
  "der",
+ "flate2",
  "log",
  "native-tls",
  "percent-encoding",

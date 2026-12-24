@@ -19,7 +19,7 @@ use common::{Stub, eventually};
 use gamehail_control::{
     client::{self, ClientError},
     events::{EventBus, QUEUE_LIMIT},
-    protocol::{Action, Command, Event, EventKind, ShowLast, Status},
+    protocol::{Action, Command, Event, EventKind, ShowLast, Status, SubscribeOptions, Surface},
     server::{ControlServer, Engine, ServerError},
 };
 use serde_json::{Value, json};
@@ -237,6 +237,52 @@ fn a_subscriber_that_hangs_up_is_forgotten() {
         run.bus.publish(Event::new(EventKind::Hide, ""));
         run.bus.subscribers() == 0
     });
+}
+
+#[test]
+fn a_ui_asks_for_the_extra_kinds_and_an_observer_never_sees_them() {
+    let run = running(Stub::new());
+    let mut observer = client::subscribe(run.server.path(), TIMEOUT).unwrap();
+    let options = SubscribeOptions {
+        ui: Surface::Overlay,
+        events: vec![EventKind::Key, EventKind::Level],
+    };
+    let mut ui = client::subscribe_with(&options, run.server.path(), TIMEOUT).unwrap();
+    assert_eq!(ui.events, options.events);
+    assert!(observer.events.is_empty());
+    assert_eq!(ui.status.protocol, gamehail_control::protocol::PROTOCOL);
+    assert_eq!(run.bus.surface(), Surface::Overlay);
+
+    let events = [
+        Event::new(EventKind::Key, "down"),
+        Event::new(EventKind::Status, "listening"),
+        Event::new(EventKind::Level, "0.137"),
+        Event::new(EventKind::Changed, "muted"),
+        Event::new(EventKind::Key, "up"),
+        Event::new(EventKind::Hide, ""),
+    ];
+    for event in &events {
+        run.bus.publish(event.clone());
+    }
+    for n in [0, 1, 2, 4, 5] {
+        assert_eq!(ui.next_event().unwrap().as_ref(), Some(&events[n]));
+    }
+    for n in [1, 5] {
+        assert_eq!(observer.next_event().unwrap().as_ref(), Some(&events[n]));
+    }
+}
+
+#[test]
+fn a_ui_that_hangs_up_stops_counting_without_an_event_to_fail_on() {
+    let run = running(Stub::new());
+    let options = SubscribeOptions {
+        ui: Surface::Tray,
+        events: Vec::new(),
+    };
+    let ui = client::subscribe_with(&options, run.server.path(), TIMEOUT).unwrap();
+    assert_eq!(run.bus.surface(), Surface::Tray);
+    drop(ui);
+    eventually("the tray to go", || run.bus.surface() == Surface::None);
 }
 
 #[test]

@@ -29,6 +29,10 @@ regex = "1"
 clap = { version = "4", features = ["derive", "env"] }
 tempfile = "3"
 rustix = { version = "1", features = ["process"] }
+unicode-normalization = "0.1"
+# The lab's JSON over HTTPS. OpenSSL, which is on every desktop, instead of a second TLS stack
+# to compile.
+ureq = { version = "3", default-features = false, features = ["native-tls-no-default", "gzip"] }
 signal-hook = "0.3"
 uuid = { version = "1", features = ["v4"] }
 jiff = "0.2"

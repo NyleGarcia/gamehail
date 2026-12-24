@@ -11,7 +11,7 @@ use std::{
 
 use serde_json::Value;
 
-use crate::protocol::{Command, Event, Status, truthy};
+use crate::protocol::{Command, Event, EventKind, Status, SubscribeOptions, truthy};
 
 /// Why a command got no usable reply.
 #[derive(Debug, thiserror::Error)]
@@ -61,6 +61,8 @@ pub fn summarise(reply: &Value) -> (String, i32) {
 pub struct EventStream {
     /// The daemon's state at the moment of subscribing.
     pub status: Status,
+    /// The extra kinds the daemon granted, of those asked for.
+    pub events: Vec<EventKind>,
     reader: BufReader<UnixStream>,
 }
 
@@ -76,15 +78,31 @@ impl EventStream {
     }
 }
 
-/// Connect and subscribe. Blocks only for the first line.
+/// Connect and subscribe to the seven kinds of the Python queue. Blocks only for the first
+/// line.
 pub fn subscribe(path: &Path, timeout: Duration) -> Result<EventStream, ClientError> {
-    let (reply, reader) = request(&Command::Subscribe, path, timeout)?;
+    subscribe_with(&SubscribeOptions::default(), path, timeout)
+}
+
+/// Connect and subscribe as a UI, or for extra kinds. A daemon that predates an extra kind
+/// leaves it out of [`EventStream::events`].
+pub fn subscribe_with(
+    options: &SubscribeOptions,
+    path: &Path,
+    timeout: Duration,
+) -> Result<EventStream, ClientError> {
+    let (reply, reader) = request(&Command::Subscribe(options.clone()), path, timeout)?;
     if !reply.get("ok").is_some_and(truthy) {
         return Err(ClientError::Refused(summarise(&reply).0));
     }
     reader.get_ref().set_read_timeout(None)?;
+    let events = match reply.get("events") {
+        Some(granted) => serde_json::from_value(granted.clone())?,
+        None => Vec::new(),
+    };
     Ok(EventStream {
         status: serde_json::from_value(reply)?,
+        events,
         reader,
     })
 }

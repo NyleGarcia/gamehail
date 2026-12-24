@@ -16,7 +16,7 @@ use std::{
 use gamehail_control::config::{TtsChannel, TtsConfig};
 
 use crate::{
-    lock,
+    AudioError, lock,
     playback::{Playing, Spawn, Ticket, fan_out, limit_peak, system_spawn},
     synth::Renderer,
     text::{SentenceSplitter, respell},
@@ -28,6 +28,26 @@ use crate::{
 pub struct Speaker {
     inner: Arc<Inner>,
     worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+/// A phrase to try a voice or an output with ([`Speaker::sample`]).
+#[derive(Debug, Clone)]
+pub struct Sample {
+    pub sentences: Vec<String>,
+    /// Where to play it; its `voice_model` is the voice, the default one when unset.
+    pub channel: TtsChannel,
+    /// Instead of the configured ones.
+    pub length_scale: Option<f64>,
+    pub peak: Option<f64>,
+}
+
+/// How a [`Sample`] went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sampled {
+    /// Whether any sound reached a player.
+    pub played: bool,
+    /// Whether it was ended early.
+    pub stopped: bool,
 }
 
 struct Sentence {
@@ -53,6 +73,8 @@ struct Inner {
     queue: Mutex<Queue>,
     changed: Condvar,
     playing: Playing,
+    /// The players of the latest sample.
+    sampling: Mutex<Playing>,
 }
 
 impl Speaker {
@@ -82,6 +104,7 @@ impl Speaker {
                 queue: Mutex::default(),
                 changed: Condvar::new(),
                 playing: Playing::default(),
+                sampling: Mutex::default(),
             }),
             worker: Mutex::new(None),
         }
@@ -157,10 +180,69 @@ impl Speaker {
         self.inner.playing.kill();
     }
 
+    /// Speak a sample and return when it has ended. A newer sample, or
+    /// [`stop_sample`](Self::stop_sample), ends it early.
+    ///
+    /// Apart from the answers: it neither waits for one being spoken nor cancels it, and it
+    /// is heard while speech is switched off. It is never spoken in a fallback voice: that
+    /// would be a lie about the voice. An error is a reason nothing can be said at all; a
+    /// voice that fails on the text is logged and has not `played`.
+    pub fn sample(&self, sample: &Sample) -> Result<Sampled, AudioError> {
+        let mut cfg = TtsConfig::clone(&self.inner.config());
+        cfg.length_scale = sample.length_scale.or(cfg.length_scale);
+        cfg.peak = sample.peak.unwrap_or(cfg.peak);
+        let voice = voice_for(&cfg, &sample.channel)
+            .ok_or_else(|| AudioError::Unavailable("no voice is installed".to_owned()))?;
+        if !voice.exists() {
+            let message = format!("the voice {} is not there", voice.display());
+            return Err(AudioError::Unavailable(message));
+        }
+
+        let playing = Playing::default();
+        let ticket = playing.ticket();
+        std::mem::replace(&mut *lock(&self.inner.sampling), playing.clone()).kill();
+        // After taking its place, so that a close() from here on stops this one.
+        if lock(&self.inner.queue).closed {
+            return Err(AudioError::Unavailable("speech is shut down".to_owned()));
+        }
+
+        let spawn = self.inner.spawn(&cfg);
+        let mut played = false;
+        for sentence in &sample.sentences {
+            if !playing.valid(ticket) {
+                break;
+            }
+            let text = respell(sentence, &cfg.pronounce);
+            let rendered = lock(&self.inner.renderer).render_exactly(&text, voice, &cfg);
+            let result = rendered.and_then(|pcm| {
+                let pcm = limit_peak(pcm, cfg.peak);
+                let channel = std::slice::from_ref(&sample.channel);
+                fan_out(&pcm, channel, &spawn, &playing, ticket)
+            });
+            match result {
+                Ok(heard) => played |= heard,
+                Err(error) => {
+                    log::error!("voice sample failed: {error}");
+                    break;
+                }
+            }
+        }
+        Ok(Sampled {
+            played,
+            stopped: !playing.valid(ticket),
+        })
+    }
+
+    /// End the sample that is playing, if any.
+    pub fn stop_sample(&self) {
+        lock(&self.inner.sampling).kill();
+    }
+
     /// Cancel, stop the worker and wait for it (daemon shutdown).
     pub fn close(&self) {
         self.cancel();
         lock(&self.inner.queue).closed = true;
+        self.stop_sample();
         self.inner.changed.notify_all();
         let worker = lock(&self.worker).take();
         if let Some(worker) = worker {
@@ -203,7 +285,8 @@ impl Speaker {
         Arc::make_mut(&mut lock(&self.inner.cfg)).pronounce = table;
     }
 
-    /// Replace the whole TTS config (a reload in phase 2).
+    /// Replace the whole TTS config (`reload`). Speech already queued goes on; the next
+    /// sentence follows the new settings.
     pub fn set_config(&self, cfg: TtsConfig) {
         *lock(&self.inner.cfg) = Arc::new(cfg);
     }
@@ -247,6 +330,10 @@ fn voice_for<'a>(cfg: &'a TtsConfig, channel: &'a TtsChannel) -> Option<&'a Path
 }
 
 impl Inner {
+    fn spawn(&self, cfg: &TtsConfig) -> Spawn {
+        self.spawn.clone().unwrap_or_else(|| system_spawn(cfg))
+    }
+
     fn config(&self) -> Arc<TtsConfig> {
         Arc::clone(&lock(&self.cfg))
     }
@@ -304,7 +391,7 @@ impl Inner {
             }
         }
 
-        let spawn = self.spawn.clone().unwrap_or_else(|| system_spawn(&cfg));
+        let spawn = self.spawn(&cfg);
         for (voice, channels) in by_voice {
             if !self.playing.valid(sentence.ticket) {
                 return;

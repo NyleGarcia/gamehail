@@ -4,7 +4,7 @@ use std::{path::Path, sync::Mutex};
 
 use ort::{
     environment::Environment,
-    session::{Session, builder::SessionBuilder},
+    session::{RunOptions, Session, builder::SessionBuilder},
 };
 
 use crate::lock;
@@ -32,4 +32,13 @@ pub(crate) fn from_file(path: &Path, threads: u32) -> ort::Result<Session> {
 
 pub(crate) fn from_memory(model: &[u8], threads: u32) -> ort::Result<Session> {
     builder(threads)?.commit_from_memory(model)
+}
+
+/// Options for one run that give its working memory back afterwards. By default a session
+/// keeps the most it ever needed, which for Kokoro is hundreds of megabytes after one long
+/// sentence. Within the run nothing changes; it takes no longer.
+pub(crate) fn run_options() -> ort::Result<RunOptions> {
+    let mut options = RunOptions::new()?;
+    options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
+    Ok(options)
 }

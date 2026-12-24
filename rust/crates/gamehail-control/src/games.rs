@@ -71,6 +71,10 @@ pub struct GameModule {
     pub vocabulary: Vec<String>,
     /// Written form -> spoken form.
     pub pronounce: BTreeMap<String, String>,
+    /// `[tool, arguments]` calls that make the MCP server read its slow data early.
+    pub prewarm: Vec<(String, Json)>,
+    /// MCP tool that lists the current build's names, `""` for none.
+    pub names_tool: String,
     /// The top-level `[mcp.<server>]` tables, as written.
     pub mcp: Table,
     /// `[game] mcp_config`: an existing mcp.json used instead of the inline tables. `$VAR`
@@ -148,6 +152,30 @@ fn texts(game: &Table, key: &str) -> Vec<String> {
         .collect()
 }
 
+/// `prewarm = [["search", { query = "Gladius" }], ...]`. An entry of another shape is logged
+/// and skipped: it costs a slow first question, nothing else.
+fn prewarm_calls(game: &Table) -> Vec<(String, Json)> {
+    let entries = game.get("prewarm").and_then(Value::as_array);
+    entries
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| {
+            let call = entry.as_array().and_then(|call| match &call[..] {
+                [Value::String(tool), arguments @ Value::Table(_)] => {
+                    Some((tool.clone(), to_json(arguments).ok()?))
+                }
+                _ => None,
+            });
+            if call.is_none() {
+                warn!(
+                    "game module: `prewarm` has an entry that is not [tool, {{arguments}}]: {entry}"
+                );
+            }
+            call
+        })
+        .collect()
+}
+
 impl GameModule {
     /// Build a module from a parsed document. `[game]` may be absent, in which case the
     /// top level is read as the game table (`data.get("game", data)`).
@@ -179,6 +207,8 @@ impl GameModule {
             allowed_tools: texts(game, "allowed_tools"),
             vocabulary,
             pronounce,
+            prewarm: prewarm_calls(game),
+            names_tool: text(game, "names_tool").unwrap_or_default(),
             mcp: table_at(data, "mcp"),
             mcp_config: text(game, "mcp_config")
                 .filter(|p| !p.is_empty())
@@ -253,7 +283,7 @@ fn to_json(value: &Value) -> io::Result<Json> {
         Value::Boolean(v) => Json::from(*v),
         Value::Float(v) if v.is_finite() => Json::from(*v),
         Value::Float(_) | Value::Datetime(_) => {
-            return Err(invalid(format!("[mcp] {value} cannot be written as JSON")));
+            return Err(invalid(format!("{value} cannot be written as JSON")));
         }
         Value::Array(items) => Json::Array(items.iter().map(to_json).collect::<Result<_, _>>()?),
         Value::Table(table) => Json::Object(

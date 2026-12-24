@@ -86,6 +86,28 @@ systemctl --user enable --now gamehail
 journalctl --user -u gamehail -f      # what it heard, what it answered
 ```
 
+### The Rust engine (optional)
+
+`gamehaild` is the same engine in Rust: same config, game modules, deck keys and answers, with
+the overlay, tray and settings in a small process of their own (`gamehail ui`). It uses about
+240 MiB less memory after a few questions than the Python daemon with the same allocator
+settings; those [settings alone](docs/plans/specs/rust-port.md#memory-like-for-like) save the
+Python daemon about 190 MiB, without switching. It is not faster, runs speech recognition on the
+CPU only, and has not yet been used with a real microphone; the Python daemon stays the
+default. Measurements and open points: [docs/plans/specs/rust-port.md](docs/plans/specs/rust-port.md#phase-2-result).
+
+```bash
+sudo pacman -S --needed rustup clang cmake           # to build it
+(cd rust && cargo build --release -p gamehaild)      # 10 minutes or more the first time
+./scripts/use-engine.sh rust       # install it and switch; goes back by itself if it fails
+./scripts/use-engine.sh python     # back to the Python daemon
+./scripts/use-engine.sh status     # which one is installed, running and answering
+journalctl --user -u gamehaild -u gamehail-ui -f
+```
+
+Run `use-engine.sh rust` again after each new build. It installs to `~/.local/lib/gamehail/`
+and `~/.config/systemd/user/`, and says what it changes.
+
 ## Triggering
 
 Deck keys and `gamehail ctl` are the default and need no special permissions — see
@@ -209,4 +231,6 @@ src/gamehail/
 dev.gamehail.sdPlugin/    OpenDeck / Stream Deck plugin
   hotkeys.py               evdev listener
   pipeline.py              wires it together
+rust/                      gamehaild, the optional Rust engine
+scripts/use-engine.sh      switches between the two engines
 ```

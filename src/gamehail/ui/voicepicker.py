@@ -3,22 +3,19 @@ samples, which only ever go to the user's own output."""
 
 from __future__ import annotations
 
-import logging
 import re
 import subprocess
-import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from .. import config as cfgmod
-from .. import kokoro
-from ..config import TtsChannel, TtsConfig
-from ..tts import Speaker
+from ..engine_client import EngineClient, SampleResult
 from . import theme
+from .jobs import Jobs, explain
 
-log = logging.getLogger(__name__)
+# kokoro.SUFFIX. Not imported: that module brings numpy, which the attached UI does without.
+KOKORO_SUFFIX = ".kokoro"
 
 CHAT_SINK = "openwave_chat_mix"  # what OpenWave hands to the voice app
 
@@ -49,7 +46,7 @@ class VoiceInfo:
 
 def voice_info(path: Path | str) -> VoiceInfo:
     path = Path(path)
-    if path.suffix == kokoro.SUFFIX:
+    if path.suffix == KOKORO_SUFFIX:
         match = re.match(r"^([ab])([fm])_(\w+)$", path.stem)
         if match:
             return VoiceInfo(match[3].replace("_", " ").title(),
@@ -73,7 +70,7 @@ def voice_info(path: Path | str) -> VoiceInfo:
 def voice_label(path: Path | str) -> str:
     """af_heart -> "Heart - US female"; en_US-joe-medium -> "Joe - US, medium (piper)"."""
     path = Path(path)
-    if path.suffix == kokoro.SUFFIX:
+    if path.suffix == KOKORO_SUFFIX:
         match = re.match(r"^([ab])([fm])_(\w+)$", path.stem)
         if match:
             region = {"a": "US", "b": "UK"}[match[1]]
@@ -100,14 +97,9 @@ def default_sink() -> str:
         return ""
 
 
-def own_output(channels: list[dict], routes: dict[str, list[str]], default: str,
-               sinks: dict[str, str], player: str = "pw-play") -> dict | None:
-    """The channel to play a sample on, or None if no output is the user's alone.
-
-    `channels` are values as saved, `default` the desktop's default sink. A channel is
-    taken to be heard by others if it plays on the chat mix, is the squad's, or is only
-    used when asking for the squad; whatever else shares its output is out too.
-    """
+def _split_outputs(channels: list[dict], routes: dict[str, list[str]], default: str,
+                   sinks: dict[str, str], player: str) -> tuple[list[dict], list[dict], set[str]]:
+    """The user's own channels, the ones made for others, and the sinks others hear."""
     def sink(channel: dict) -> str:
         target = channel["target"]
         # pw-play moves to the default output when the target is not there.
@@ -120,8 +112,20 @@ def own_output(channels: list[dict], routes: dict[str, list[str]], default: str,
               if sink(c) == CHAT_SINK or c["name"] == "squad"
               or (c["name"] in squad and c["name"] not in alone)]
     heard = {CHAT_SINK, *(sink(c) for c in shared)}
-    names = {c["app_name"] for c in shared}
     own = [c for c in channels if c not in shared and sink(c) not in heard]
+    return own, shared, heard
+
+
+def own_output(channels: list[dict], routes: dict[str, list[str]], default: str,
+               sinks: dict[str, str], player: str = "pw-play") -> dict | None:
+    """The channel to play a sample on, or None if no output is the user's alone.
+
+    `channels` are values as saved, `default` the desktop's default sink. A channel is
+    taken to be heard by others if it plays on the chat mix, is the squad's, or is only
+    used when asking for the squad; whatever else shares its output is out too.
+    """
+    own, shared, heard = _split_outputs(channels, routes, default, sinks, player)
+    names, alone = {c["app_name"] for c in shared}, routes.get("ask_voice", [])
     own.sort(key=lambda c: c["name"] not in alone)
     if own:
         chosen = {k: own[0][k] for k in ("target", "app_name", "volume")}
@@ -132,83 +136,55 @@ def own_output(channels: list[dict], routes: dict[str, list[str]], default: str,
         return None
     if chosen["app_name"] in names:  # the mixer sends streams places by this name
         chosen["app_name"] = "gamehail-preview"
-    return {**chosen, "name": "preview"}
+    return chosen
 
 
-class _Sample(Speaker):
-    """One phrase on one channel, on its own thread, that can be stopped at any point."""
-
-    def __init__(self, cfg: TtsConfig, channel: TtsChannel, engine=None):
-        super().__init__(cfgmod.replace(cfg, channels=[channel], enabled=True))
-        self._kokoro = engine
-        self.played = False
-
-    def play(self, sentences: list[str]) -> None:
-        name = self.cfg.channels[0].name
-
-        def run():
-            for sentence in sentences:
-                if self._stop.is_set():
-                    return
-                try:
-                    self._say(sentence, (name,))
-                except Exception:  # noqa: BLE001 - reported as "could not play"
-                    log.exception("voice sample failed")
-                    return
-
-        self._thread = threading.Thread(target=run, name="voice-sample", daemon=True)
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()  # before the kill: a player started after it stops itself
-        self.cancel()
-
-    @property
-    def busy(self) -> bool:
-        return self._thread is not None and self._thread.is_alive()
-
-    def _fallback_voice(self) -> Path | None:
-        return None  # a sample in some other voice would be a lie
-
-    def _render(self, text: str, voice: Path) -> tuple[bytes, int]:
-        pcm, rate = super()._render(text, voice)
-        return (b"" if self._stop.is_set() else pcm), rate
-
-    def _feed(self, proc: subprocess.Popen, pcm: bytes) -> None:
-        if self._stop.is_set():
-            proc.kill()
-            return
-        self.played = True
-        super()._feed(proc, pcm)
+def heard_by_others(name: str, channels: list[dict], routes: dict[str, list[str]],
+                    default: str, sinks: dict[str, str], player: str = "pw-play") -> bool:
+    """Whether what the channel `name` plays may reach voice chat, as `own_output` sees it."""
+    own, _shared, _heard = _split_outputs(channels, routes, default, sinks, player)
+    return name not in {c["name"] for c in own}
 
 
 class Sampler(QtCore.QObject):
-    """Plays one sample at a time; starting another stops the one before it."""
+    """Has the engine speak one sample at a time, and knows which one is playing.
+
+    Starting another stops the one before it: the engine sees to that.
+    """
 
     changed = QtCore.pyqtSignal()  # started, stopped or finished
 
-    def __init__(self, parent=None):
+    def __init__(self, engine: EngineClient, parent=None):
         super().__init__(parent)
+        self.engine = engine
         self.key: str | None = None  # what the caller asked for, while it plays
         self.error = ""
-        self._sample: _Sample | None = None
-        self._engine = None
-        self._timer = QtCore.QTimer(self)
-        self._timer.setInterval(120)
-        self._timer.timeout.connect(self._poll)
+        self._jobs = Jobs(engine, self)
+        self._current: object | None = None
+        self._played = False  # since the last release
 
-    def play(self, key: str, cfg: TtsConfig, channel: TtsChannel, sentences: list[str],
-             engine=None) -> bool:
-        """`engine` is the daemon's loaded Kokoro, if there is one to share."""
-        self.stop()
-        sample = _Sample(cfg, channel, engine or self._engine)
-        self.error = "" if sample.available else sample.unavailable_reason or ""
-        if not self.error:
-            self.key, self._sample = key, sample
-            sample.play(sentences)
-            self._timer.start()
+    def play(self, key: str, sentences: list[str], **how) -> None:
+        """`how` is what `EngineClient.say` takes: output, volume, voice, speed, peak."""
+        self._current = sample = object()
+        self.key, self.error, self._played = key, "", True
+
+        def say() -> SampleResult:
+            if self._current is not sample:  # stopped before it was even asked for
+                return SampleResult(False, True)
+            return self.engine.say(sentences, **how)
+
+        def ended(result) -> None:
+            if self._current is not sample:
+                return
+            self.key = self._current = None
+            if isinstance(result, Exception):
+                self.error = explain(result)
+            elif not result.played and not result.stopped:
+                self.error = "this voice made no sound; the log says why"
+            self.changed.emit()
+
+        self._jobs.spawn(say, ended, ended)
         self.changed.emit()
-        return not self.error
 
     def fail(self, why: str) -> None:
         self.stop()
@@ -217,26 +193,17 @@ class Sampler(QtCore.QObject):
 
     def stop(self) -> None:
         self.error = ""
-        if self._sample is not None:
-            self._sample.stop()
-            self._finish()
+        if self._current is not None:
+            self.key = self._current = None
+            self._jobs.call(self.engine.stop_sample)
+            self.changed.emit()
 
     def release(self) -> None:
-        """Stop, and let go of the ~390 MB a loaded Kokoro takes."""
+        """No more samples for now: whatever only they needed can go."""
         self.stop()
-        self._engine = None
-
-    def _poll(self) -> None:
-        if self._sample is not None and not self._sample.busy:
-            if not self._sample.played:
-                self.error = "this voice made no sound; the log says why"
-            self._finish()
-
-    def _finish(self) -> None:
-        self._engine = self._sample._kokoro
-        self._sample = self.key = None
-        self._timer.stop()
-        self.changed.emit()
+        if self._played:
+            self._played = False
+            self._jobs.call(self.engine.samples_done)
 
 
 # -- widgets -----------------------------------------------------------------------

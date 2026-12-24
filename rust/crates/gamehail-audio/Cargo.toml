@@ -27,7 +27,7 @@ flate2 = "1"
 ort.workspace = true
 zip.workspace = true
 espeak-rs.workspace = true
-unicode-normalization = "0.1"
+unicode-normalization.workspace = true
 
 [dev-dependencies]
 hound = "3"

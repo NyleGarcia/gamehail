@@ -114,6 +114,10 @@ impl Engine for Stub {
             pinned: self.pinned.load(SeqCst),
             channels: vec!["me".to_owned()],
             routes: BTreeMap::from([("ask_voice".to_owned(), vec!["me".to_owned()])]),
+            key_held: false,
+            engine: "stub".to_owned(),
+            protocol: gamehail_control::protocol::PROTOCOL,
+            config: "/etc/gamehail/config.toml".to_owned(),
         }
     }
 }

@@ -28,17 +28,30 @@ use log::{debug, info, warn};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use crate::{find_on_path, lock, wait_for};
+use crate::{find_on_path, lock, terminate};
 
 /// How long a child gets to end after SIGTERM before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
 
+/// One MCP lookup that worked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolCall {
+    /// The full tool name: `mcp__<server>__<tool>`.
+    pub name: String,
+    /// The arguments, an object.
+    pub args: Value,
+    /// The result's text, unparsed: this is collected mid-stream.
+    pub result: String,
+}
+
 /// One piece of a streamed answer. The last chunk of a turn has `last` set and may be
 /// empty.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Chunk {
     pub text: String,
     pub last: bool,
+    /// On the last chunk: the turn's successful MCP calls, oldest first.
+    pub calls: Vec<ToolCall>,
 }
 
 /// Why a backend could not be used at all. Failures *during* a turn are not errors: they
@@ -193,10 +206,12 @@ pub enum Step {
 ///   was streamed; else the `result` text (no partials arrived)
 /// - a line that is not JSON is skipped
 ///
-/// End of stream without a `result` is the caller's to turn into an empty last chunk.
+/// End of stream without a `result` is the caller's to turn into an empty last chunk, with
+/// [`calls`](Self::take_calls).
 #[derive(Debug, Default)]
 pub struct TurnParser {
     streamed: bool,
+    log: CallLog,
 }
 
 impl TurnParser {
@@ -221,12 +236,17 @@ impl TurnParser {
             debug!("non-json line from claude: {line:.120}");
             return (None, Step::Skip);
         };
+        self.log.see(&event);
         let step = self.step(&event);
         (Some(event), step)
     }
 
+    /// The MCP calls that have worked in this turn, oldest first.
+    pub fn take_calls(&mut self) -> Vec<ToolCall> {
+        std::mem::take(&mut self.log.calls)
+    }
+
     fn step(&mut self, event: &Value) -> Step {
-        let chunk = |text: String, last| Step::Chunk(Chunk { text, last });
         match event["type"].as_str() {
             Some("stream_event") => {
                 let inner = &event["event"];
@@ -236,21 +256,69 @@ impl TurnParser {
                     && let Some(text) = delta["text"].as_str().filter(|t| !t.is_empty())
                 {
                     self.streamed = true;
-                    return chunk(text.to_owned(), false);
+                    return Step::Chunk(Chunk {
+                        text: text.to_owned(),
+                        ..Chunk::default()
+                    });
                 }
                 Step::Skip
             }
             Some("result") => {
                 let text = event["result"].as_str().unwrap_or_default();
-                if event["is_error"] == true {
-                    chunk(format!("[backend error] {text}").trim().to_owned(), true)
+                let text = if event["is_error"] == true {
+                    format!("[backend error] {text}").trim().to_owned()
                 } else if self.streamed {
-                    chunk(String::new(), true)
+                    String::new()
                 } else {
-                    chunk(text.to_owned(), true)
-                }
+                    text.to_owned()
+                };
+                Step::Chunk(Chunk {
+                    text,
+                    last: true,
+                    calls: self.take_calls(),
+                })
             }
             _ => Step::Skip,
+        }
+    }
+}
+
+/// Keeps a turn's successful MCP calls (`_CallLog`), for Open Lab Page.
+#[derive(Debug, Default)]
+struct CallLog {
+    /// tool_use id -> name and arguments, until the result arrives.
+    open: HashMap<String, (String, Value)>,
+    calls: Vec<ToolCall>,
+}
+
+impl CallLog {
+    fn see(&mut self, event: &Value) {
+        if event["type"] != "assistant" && event["type"] != "user" {
+            return;
+        }
+        let blocks = event["message"]["content"].as_array();
+        for block in blocks.into_iter().flatten() {
+            if block["type"] == "tool_use" {
+                if let (Some(id), Some(name)) = (block["id"].as_str(), block["name"].as_str())
+                    && name.starts_with("mcp__")
+                {
+                    let args = match &block["input"] {
+                        args @ Value::Object(_) => args.clone(),
+                        _ => json!({}),
+                    };
+                    self.open.insert(id.to_owned(), (name.to_owned(), args));
+                }
+            } else if block["type"] == "tool_result"
+                && let Some(id) = block["tool_use_id"].as_str()
+                && let Some((name, args)) = self.open.remove(id)
+                && block["is_error"] != true
+            {
+                self.calls.push(ToolCall {
+                    name,
+                    args,
+                    result: result_text(block, ""),
+                });
+            }
         }
     }
 }
@@ -336,7 +404,7 @@ impl McpWatch {
             .find_map(|block| {
                 let id = block["tool_use_id"].as_str()?;
                 let name = self.calls.get(id)?;
-                let text = result_text(block);
+                let text = result_text(block, " ");
                 if !unreachable(id) && !mcp_dead(&text) {
                     return None;
                 }
@@ -363,12 +431,12 @@ impl McpWatch {
 }
 
 /// A tool result's text: a string, or the `text` of each block in a list.
-fn result_text(block: &Value) -> String {
+fn result_text(block: &Value, separator: &str) -> String {
     match &block["content"] {
         Value::String(text) => text.clone(),
         Value::Array(parts) => {
             let parts: Vec<&str> = parts.iter().filter_map(|p| p["text"].as_str()).collect();
-            parts.join(" ")
+            parts.join(separator)
         }
         _ => String::new(),
     }
@@ -430,18 +498,8 @@ impl Process {
 
     fn stop(&mut self) {
         drop(self.stdin.take());
-        if self.running() {
-            if let Some(pid) = i32::try_from(self.child.id())
-                .ok()
-                .and_then(rustix::process::Pid::from_raw)
-            {
-                let _ = rustix::process::kill_process(pid, rustix::process::Signal::TERM);
-            }
-            if !wait_for(&mut self.child, STOP_GRACE) {
-                warn!("claude ignored SIGTERM; killing it");
-                let _ = self.child.kill();
-                let _ = self.child.wait();
-            }
+        if !terminate(&mut self.child, STOP_GRACE) {
+            warn!("claude ignored SIGTERM and was killed");
         }
         let _ = self.lines.send(None);
     }
@@ -515,19 +573,23 @@ fn read_turn(
     on_chunk: &mut dyn FnMut(Chunk),
 ) -> TurnEnd {
     let mut parser = TurnParser::new();
-    let finish = |text: &str| Chunk {
-        text: text.to_owned(),
-        last: true,
-    };
     loop {
         let line = match lines.recv_timeout(timeout) {
             Ok(Some(line)) => line,
             Ok(None) | Err(RecvTimeoutError::Disconnected) => {
-                on_chunk(finish(""));
+                on_chunk(Chunk {
+                    last: true,
+                    calls: parser.take_calls(),
+                    ..Chunk::default()
+                });
                 return TurnEnd::Done;
             }
             Err(RecvTimeoutError::Timeout) => {
-                on_chunk(finish("[backend timeout]"));
+                on_chunk(Chunk {
+                    text: "[backend timeout]".to_owned(),
+                    last: true,
+                    ..Chunk::default()
+                });
                 return TurnEnd::TimedOut;
             }
         };

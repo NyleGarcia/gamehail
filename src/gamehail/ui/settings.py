@@ -1,9 +1,13 @@
 """Settings window: microphone, output channels, routes, assistant and overlay.
 
 Edits are written back into the config file with `config.save_patch`, which merges into
-whatever else is in the file. Audio and overlay changes apply to the running pipeline
-immediately; model and effort take effect on the next context; a few need a restart, and
-the window says which after saving.
+whatever else is in the file, and then the engine is told to read the files again. Audio and
+overlay changes apply immediately; model and effort take effect on the next context; a few
+need a restart, and the window says which after saving.
+
+The microphones, the microphone test and every spoken sample are the engine's, asked for
+through an :class:`~gamehail.engine_client.EngineClient` and never waited for on the Qt
+thread. With no engine to attach to (`NoEngine`) the window still edits the files.
 
 How it looks is decided in `theme`, and voices are chosen and heard in `voicepicker`.
 """
@@ -19,14 +23,15 @@ from pathlib import Path
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .. import config as cfgmod
-from .. import gamemodules, kokoro
+from .. import gamemodules
 from .. import voices as voicelib
-from ..capture.audio import input_devices
 from ..config import BackendConfig, Config, OverlayConfig, TtsChannel
+from ..engine_client import EngineClient, EngineOffline, InputDevice, MicResult, NoEngine, Reloaded
 from ..overlay import Panel
 from . import theme
-from .voicepicker import (Sampler, VoiceButton, VoicePicker, default_sink, own_output,
-                          voice_info, voice_label)
+from .jobs import Jobs, explain
+from .voicepicker import (Sampler, VoiceButton, VoicePicker, default_sink, heard_by_others,
+                          own_output, voice_info, voice_label)
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +51,13 @@ CORNERS = {
     "bottom-right": "Bottom right",
     "bottom-left": "Bottom left",
 }
+# What `reload` says only a restart of the engine applies, in the window's words.
+RESTART_KEYS = {"hotkeys.enabled": "hotkeys", "backend.mode": "session"}
+MIC_TEST_S = 3.0
+
+
+def sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 # -- names people can read ---------------------------------------------------------
@@ -319,21 +331,20 @@ class OverlayPreview(QtWidgets.QWidget):
 
 
 class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
-    def __init__(self, cfg: Config, pipeline=None, parent=None):
+    def __init__(self, cfg: Config, engine: EngineClient | None = None, parent=None):
         super().__init__(parent)
         self.cfg = cfg
-        self.pipeline = pipeline
+        self.engine = engine or NoEngine(cfg)
+        self._jobs = Jobs(self.engine, self)
         self.setWindowTitle("gamehail settings")
         # The running game module writes its own model and effort into cfg.backend, so
         # that is not what the user configured. Read the user's values from the files.
         self._backend = self._configured_backend()
         self._modules = gamemodules.discover()
         self._detected = gamemodules.detect(self._modules)
-        # Read once at startup by the daemon; anything else here applies live.
-        self._started_with = self._restart_values(
-            cfg.overlay.enabled, cfg.hotkeys.enabled, cfg.backend.mode)
 
-        self.sampler = Sampler(self)
+        self.sampler = Sampler(self.engine, self)
+        self._diverted = ""  # the channel being tested, if the test plays elsewhere
         self.sampler.changed.connect(self._show_sampling)
 
         self.tabs = QtWidgets.QTabWidget()
@@ -359,6 +370,15 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         layout.addWidget(self.tabs)
         layout.addLayout(row_of(self.status, save, close))
         self.resize(880, 780)
+        self.set_engine("online" if self.engine.connected else "offline")
+
+    def set_engine(self, _state: str) -> None:
+        """The engine came or went: what only it can do follows."""
+        here = self.engine.connected
+        self.move_overlay.setEnabled(here and self.cfg.overlay.enabled)
+        self.move_note.setVisible(not here)
+        if here or self.engine.in_process:
+            self._jobs.call(self.engine.input_devices, self._list_mics)
 
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
@@ -412,9 +432,7 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         layout = QtWidgets.QVBoxLayout(box)
         self.mic = shrinkable(QtWidgets.QComboBox())
         self.mic.addItem("System default", "")
-        for name in input_devices():
-            self.mic.addItem(name, name)
-        select(self.mic, self.cfg.stt.input_device, "{} (not connected)")
+        select(self.mic, self.cfg.stt.input_device)  # the others come with `_list_mics`
         self.mic.setAccessibleName("Microphone")
         self.mic_test = QtWidgets.QPushButton("Test")
         self.mic_test.setToolTip("Records for 3 seconds, then shows the level and what "
@@ -425,7 +443,17 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         self.mic_result.setWordWrap(True)
         self.mic_result.hide()
         layout.addWidget(self.mic_result)
+        self._recording = QtCore.QTimer(self, singleShot=True)
+        self._recording.timeout.connect(lambda: say(self.mic_result, "Transcribing…"))
         return box
+
+    def _list_mics(self, devices: list[InputDevice]) -> None:
+        chosen = self.mic.currentData()
+        self.mic.clear()
+        self.mic.addItem("System default", "")
+        for device in devices:
+            self.mic.addItem(device.name, device.id)
+        select(self.mic, chosen, "{} (not connected)")
 
     def _channel_box(self) -> QtWidgets.QGroupBox:
         box = QtWidgets.QGroupBox("Where answers are spoken")
@@ -570,12 +598,16 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         picker.deleteLater()
         return picker.chosen
 
-    def _own_output(self) -> dict | None:
-        """Where samples play, by what is on screen now, saved or not."""
+    def _outputs(self) -> tuple:
+        """What is on screen now, saved or not, as `own_output` wants it."""
         routes = {action: [name for name, box in boxes.items() if box.isChecked()]
                   for action, boxes in self.route_boxes.items()}
-        return own_output([row.values() for row in self.channel_rows], routes,
-                          default_sink(), self._sinks, self.cfg.tts.player)
+        return ([row.values() for row in self.channel_rows], routes, default_sink(),
+                self._sinks, self.cfg.tts.player)
+
+    def _own_output(self) -> dict | None:
+        """Where samples play."""
+        return own_output(*self._outputs())
 
     def _preview_voice(self) -> None:
         if self.sampler.key is not None:
@@ -594,18 +626,17 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         elif not voice:
             self.sampler.fail("no voice is installed")
         else:
-            self._speak(value, {**output, "voice_model": voice}, [
+            self._speak(value, output, voice, [
                 f"This is {voice_info(voice).name}.",
                 "Shields are holding, and the next station is two minutes away."])
 
-    def _speak(self, key: str, values: dict, sentences: list[str]) -> bool:
-        voice = values.get("voice_model") or self.voice.value
-        channel = TtsChannel(**{**values, "enabled": True,
-                                "voice_model": Path(voice) if voice else None})
-        speech = cfgmod.replace(self.cfg.tts, length_scale=self._length_scale,
-                                peak=round(self.peak.value() / 100, 2))
-        loaded = getattr(getattr(self.pipeline, "speaker", None), "_kokoro", None)
-        return self.sampler.play(key, speech, channel, sentences, loaded)
+    def _speak(self, key: str, output: dict, voice: str, sentences: list[str],
+               diverted: str = "") -> None:
+        self._diverted = diverted
+        self.sampler.play(key, sentences, target=output["target"],
+                          app_name=output["app_name"], volume=output["volume"], voice=voice,
+                          length_scale=self._length_scale,
+                          peak=round(self.peak.value() / 100, 2))
 
     def _show_sampling(self) -> None:
         playing = self.sampler.key
@@ -613,7 +644,10 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         if self.sampler.error:
             self.status.setText(f"Cannot speak: {self.sampler.error}.")
         elif playing is not None:
-            self.status.setText("Playing a test phrase…")
+            self.status.setText(
+                f"Playing on your own output: voice chat hears {self._diverted}. To test it "
+                f"for real, run gamehail say --channel {self._diverted} test."
+                if self._diverted else "Playing a test phrase…")
         elif self.status.text().startswith(("Playing", "Cannot speak")):
             self.status.setText("")
 
@@ -625,6 +659,8 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         self._fill_default_voice()
         for row in self.channel_rows:
             row.refresh_voices(self._installed)
+        if dialog.fetched:
+            self._jobs.call(self.engine.voices_changed)
 
     # -- assistant ---------------------------------------------------------
     def _assistant_tab(self) -> QtWidgets.QWidget:
@@ -775,12 +811,11 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         else:
             form.add("Corner", row_of(self.corner, stretch=None))
         self.move_overlay = QtWidgets.QPushButton("Show it and drag it into place")
-        self.move_overlay.setEnabled(self.pipeline is not None and cfg.enabled)
         self.move_overlay.clicked.connect(self._move_overlay)
         form.add("Position", row_of(self.move_overlay, stretch=None))
-        if self.pipeline is None:
-            form.add("", hint("To move it, open these settings from the tray icon while "
-                                 "gamehail is running."))
+        self.move_note = hint("To move it, open these settings from the tray icon while "
+                              "gamehail is running.")
+        form.add("", self.move_note)
         layout.addWidget(behaviour)
         layout.addStretch(1)
 
@@ -804,57 +839,49 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         self.preview.show_config(OverlayConfig(**self._overlay_values()))
 
     def _move_overlay(self) -> None:
-        # Through the event queue, like the tray: the dispatcher also ends a pinned answer.
-        self.pipeline.events.put(("move_overlay", ""))
+        self._jobs.call(self.engine.move_overlay, failed=self._could_not)
+
+    def _could_not(self, exc: Exception) -> None:
+        self.status.setText(f"{sentence(explain(exc))}.")
 
     # -- actions -----------------------------------------------------------
     def _test_channel(self, values: dict) -> None:
-        """Speak a phrase through one channel using the values currently on screen."""
-        self._speak(f"channel {values['name']}", values,
-                    [f"gamehail on channel {values['name']}."])
+        """Speak a phrase through one channel using the values currently on screen.
+
+        An attached UI keeps it off voice chat: it speaks the squad's voice at the squad's
+        volume, but on the user's own output, and says so.
+        """
+        name, output, diverted = values["name"], values, ""
+        voice = values.get("voice_model") or self.voice.value
+        if not self.engine.in_process and heard_by_others(name, *self._outputs()):
+            own = self._own_output()
+            if own is None:
+                self.sampler.fail("every output here can be heard by the squad")
+                return
+            output, diverted = {**own, "volume": values["volume"]}, name
+        self._speak(f"channel {name}", output, voice, [f"gamehail on channel {name}."],
+                    diverted)
 
     def _test_mic(self) -> None:
         self.mic_test.setEnabled(False)
-        say(self.mic_result, "Speak now: recording for 3 seconds…")
-        QtWidgets.QApplication.processEvents()
+        say(self.mic_result, f"Speak now: recording for {MIC_TEST_S:.0f} seconds…")
+        device = self.mic.currentData() or ""
+        self._jobs.spawn(lambda: self.engine.mic_test(device, MIC_TEST_S),
+                         self._show_mic_test, self._show_mic_test)
+        self._recording.start(int(MIC_TEST_S * 1000))
 
-        device = self.mic.currentData() or None
-        from ..capture.audio import Recorder
-
-        rec = Recorder(self.cfg.stt.samplerate, 5.0, device)
-        try:
-            rec.start()
-        except Exception as exc:  # noqa: BLE001 - bad device is user-visible, not fatal
-            self.mic_test.setEnabled(True)
-            say(self.mic_result, f"Could not open this microphone: {exc}")
-            return
-        QtCore.QTimer.singleShot(3000, lambda: self._finish_mic_test(rec))
-
-    def _finish_mic_test(self, rec) -> None:
+    def _show_mic_test(self, result: MicResult | Exception) -> None:
+        self._recording.stop()
         self.mic_test.setEnabled(True)
-        audio = rec.stop()
-        if audio.size == 0:
-            say(self.mic_result, "No audio arrived from this microphone.")
-            return
-        level = f"Level {float(abs(audio).max()):.0%}"
-        say(self.mic_result, f"{level}. Transcribing…")
-        QtWidgets.QApplication.processEvents()
-        try:
-            transcriber = self.pipeline.transcriber if self.pipeline else None
-            if transcriber is None:
-                from ..stt import Transcriber
-
-                transcriber = Transcriber(self.cfg.stt)
-            text = transcriber.transcribe(audio)
-        except Exception as exc:  # noqa: BLE001
-            say(self.mic_result, f"{level}. Transcription failed: {exc}")
-            return
-        say(self.mic_result, f"{level}. Heard: {text}" if text
-            else f"{level}. No words recognised.")
-
-    @staticmethod
-    def _restart_values(overlay: bool, hotkeys: bool, mode: str) -> dict:
-        return {"showing the overlay": overlay, "hotkeys": hotkeys, "session": mode}
+        if isinstance(result, Exception):
+            text = f"{sentence(explain(result)).rstrip('.')}."
+        elif not result.seconds:
+            text = "No audio arrived from this microphone."
+        else:
+            text = f"Level {result.peak:.0%}. " + (
+                f"Transcription failed: {result.failed}" if result.failed
+                else f"Heard: {result.text}" if result.text else "No words recognised.")
+        say(self.mic_result, text)
 
     def save(self) -> None:
         channels = [row.values() for row in self.channel_rows]
@@ -884,59 +911,32 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         }
         try:
             cfgmod.save_patch(patch, self.cfg.path)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:
             self.status.setText(f"Could not save: {exc}")
             return
-        self._apply_live(channels, routes)
-        now = self._restart_values(self.overlay_enabled.isChecked(),
-                                   self.hotkeys_enabled.isChecked(), self.mode.currentData())
-        stale = [name for name, value in now.items() if value != self._started_with[name]]
+        self.status.setText("Saved. Telling the engine…")
+        self._jobs.call(self.engine.reload, self._saved, self._saved_only)
+
+    def _saved(self, reloaded: Reloaded) -> None:
+        """The engine has read the files. The overlay window is this process's own: it is
+        only created at startup, so `cfg.overlay.enabled` still says whether there is one."""
+        stale = [RESTART_KEYS.get(key, key) for key in reloaded.restart]
+        overlay = self.overlay_enabled.isChecked() != self.cfg.overlay.enabled
+        parts = ["Saved."]
+        if self.engine.in_process:
+            stale = ["showing the overlay"] * overlay + stale
+            overlay = False
+        if stale and self.engine.connected:
+            parts.append(f"Restart gamehail to change: {', '.join(stale)}.")
+        if overlay:
+            parts.append("Showing the overlay changes when gamehail ui is restarted.")
+        self.status.setText(" ".join(parts))
+
+    def _saved_only(self, exc: Exception) -> None:
         self.status.setText(
-            f"Saved. Restart gamehail to change: {', '.join(stale)}."
-            if stale and self.pipeline else "Saved.")
-
-    def _apply_live(self, channels: list[dict], routes: dict[str, list[str]]) -> None:
-        """Push what can change without a restart into the running pipeline."""
-        self.cfg.tts.channels = [
-            TtsChannel(**{**ch,
-                          "voice_model": Path(ch["voice_model"])
-                          if ch.get("voice_model") else None})
-            for ch in channels
-        ]
-        chosen = self.voice.value
-        self.cfg.tts.voice_model = Path(chosen) if chosen else None
-        self.cfg.tts.length_scale = self._length_scale
-        self.cfg.tts.peak = round(self.peak.value() / 100, 2)
-        self.cfg.tts.routes = routes
-        self.cfg.tts.enabled = self.tts_enabled.isChecked()
-        self.cfg.stt.input_device = self.mic.currentData() or ""
-        self.cfg.screen.enabled = self.screen_enabled.isChecked()
-        self.cfg.hotkeys.enabled = self.hotkeys_enabled.isChecked()
-        self.cfg.games.override = self.game.currentData() or ""
-
-        # The user's values first, then the module's on top, as at startup: a module
-        # that sets its own effort keeps it, and one that sets none gets the user's.
-        backend = self.cfg.backend
-        backend.mode = self.mode.currentData()
-        backend.model = self.model.currentText().strip()
-        backend.effort = self.effort.currentData()
-        if self.pipeline:
-            self.pipeline.refresh_module(force=True)
-            module = self.pipeline.module
-            if module is not None:
-                backend.model = module.model or backend.model
-                backend.effort = module.effort or backend.effort
-            self.pipeline.recorder.device = self.cfg.stt.input_device or None
-
-        # `enabled` stays as it was: the overlay window is only created at startup, and
-        # the pipeline uses the flag to know whether there is one to pin an answer on.
-        overlay = self.cfg.overlay
-        moved = overlay.corner != self.corner.currentData()
-        for name, value in self._overlay_values().items():
-            if name != "enabled":
-                setattr(overlay, name, value)
-        if self.pipeline:
-            self.pipeline.events.put(("overlay_config", "corner" if moved else ""))
+            f"Saved. {sentence(explain(exc))}; it reads this when it starts."
+            if isinstance(exc, EngineOffline) else
+            f"Saved, but not applied: {explain(exc)}.")
 
 
 class VoiceDownloader(theme.SpaceWindow, QtWidgets.QDialog):
@@ -954,9 +954,12 @@ class VoiceDownloader(theme.SpaceWindow, QtWidgets.QDialog):
         self._kokoro_model = kokoro_model
         self._progress = (0.0, "")
         self._error: str | None = None
+        self.fetched = False  # whether anything new was downloaded
         self._worker: threading.Thread | None = None
         self._fetching_kokoro = False
         self._listing: tuple[str, list[str]] | None = None  # set by the listing thread
+
+        from .. import kokoro  # with numpy, so only once this dialog is opened
 
         kokoro_box = QtWidgets.QGroupBox("Kokoro (recommended)")
         kokoro_layout = QtWidgets.QVBoxLayout(kokoro_box)
@@ -1012,6 +1015,8 @@ class VoiceDownloader(theme.SpaceWindow, QtWidgets.QDialog):
 
     # -- listing -----------------------------------------------------------
     def _refresh_kokoro(self) -> None:
+        from .. import kokoro
+
         directory = kokoro.model_dir()
         ready = all((directory / name).is_file() for name in
                     (kokoro.MODELS[self._kokoro_model], kokoro.VOICES_FILE)) and all(
@@ -1065,6 +1070,8 @@ class VoiceDownloader(theme.SpaceWindow, QtWidgets.QDialog):
         self._worker.start()
 
     def _download_kokoro(self) -> None:
+        from .. import kokoro
+
         self._start(lambda: kokoro.download(self._kokoro_model), kokoro_job=True)
 
     def _download(self) -> None:
@@ -1083,6 +1090,8 @@ class VoiceDownloader(theme.SpaceWindow, QtWidgets.QDialog):
             return
         if self._worker.is_alive():
             if self._fetching_kokoro:
+                from .. import kokoro
+
                 done = sum(p.stat().st_size for p in kokoro.model_dir().glob("*")
                            if p.is_file())
                 self.label.setText(f"Downloading Kokoro: {done / 1e6:.0f} MB so far")
@@ -1091,6 +1100,7 @@ class VoiceDownloader(theme.SpaceWindow, QtWidgets.QDialog):
                 self.label.setText("Downloading…")
             return
         self._worker = None
+        self.fetched = self.fetched or not self._error
         self.bar.hide()
         self.label.setText(f"Download failed: {self._error}" if self._error
                            else "Done. Pick the voice in the Audio tab.")

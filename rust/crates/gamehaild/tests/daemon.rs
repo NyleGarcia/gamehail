@@ -13,6 +13,10 @@ use std::{
 };
 
 use common::{FakeClaude, answer, eventually, init, python, repo, script, text, wait};
+use gamehail_control::{
+    client::{self, EventStream},
+    protocol::{Action, Command as Ask, EventKind, MicTest, Sample, SubscribeOptions, Surface},
+};
 use serde_json::{Value, json};
 
 struct Home {
@@ -96,6 +100,21 @@ impl Home {
         fs::read_to_string(self.path("log")).unwrap_or_default()
     }
 
+    /// Attach as the UI does, and stay until dropped.
+    fn attach(&self, ui: Surface) -> EventStream {
+        let options = SubscribeOptions {
+            ui,
+            events: EventKind::EXTRA.to_vec(),
+        };
+        let socket = self.path("private.sock");
+        client::subscribe_with(&options, &socket, Duration::from_secs(10)).unwrap()
+    }
+
+    fn send(&self, command: &Ask) -> Value {
+        let socket = self.path("private.sock");
+        client::send(command, &socket, Duration::from_secs(30)).unwrap()
+    }
+
     /// Run `script` against the deck plugin's own client module.
     fn deck(&self, script: &str) -> Value {
         let out = self
@@ -137,6 +156,7 @@ fn the_deck_plugins_client_drives_it() {
     let home = Home::new();
     home.claude.plan(json!([[answer("Port Olisar.")]]));
     let mut daemon = home.start(&["--no-warmup"]);
+    let _ui = home.attach(Surface::Overlay);
     let got = home.deck(
         r#"
 import json, time
@@ -185,7 +205,7 @@ print(json.dumps(out))
         got["bad"],
         json!({"ok": false, "error": "unknown action 'eject'"})
     );
-    assert_eq!(got["page"]["ok"], false);
+    assert_eq!(got["page"]["error"], "no lab pages for No game detected");
     terminate(&mut daemon);
     let printed = fs::read_to_string(home.path("out")).unwrap();
     assert!(printed.lines().any(|l| l == "Port Olisar."), "{printed}");
@@ -196,6 +216,7 @@ fn move_overlay_ends_the_pin_and_reaches_a_subscriber() {
     let home = Home::new();
     home.claude.plan(json!([[answer("Port Olisar.")]]));
     let _daemon = home.start(&["--no-warmup"]);
+    let _ui = home.attach(Surface::Overlay);
     let got = home.deck(
         r#"
 import json, socket, time
@@ -261,6 +282,176 @@ fn sigterm_in_the_middle_of_an_answer_leaves_nothing_behind() {
     let left = Command::new("pgrep").arg("-f").arg(&fake).output().unwrap();
     assert_eq!(stdout(&left), "", "claude outlived the daemon");
     events.wait().unwrap(); // the stream ends with the daemon
+    // No "user" in it: the engine may come back, so a UI stays.
+    assert!(
+        seen().contains(r#"{"kind":"quit","payload":""}"#),
+        "{}",
+        seen()
+    );
+}
+
+/// What the settings window and the tray do, over the socket, with the real recorder and
+/// config code behind it. PipeWire is out of reach: its tools are fakes.
+#[test]
+fn an_attached_ui_can_do_what_it_did_in_process() {
+    let home = Home::new();
+    let bin = home.path("bin");
+    // Half a second of sound, then quiet until it is stopped.
+    script(
+        &bin.join("pw-record"),
+        &format!(
+            "#!/bin/sh\necho \"$@\" >> {:?}\nhead -c 32000 /dev/zero | tr '\\0' '\\76'\nexec sleep 30\n",
+            home.path("recorded")
+        ),
+    );
+    script(
+        &bin.join("pw-dump"),
+        r#"#!/bin/sh
+echo '[{"info": {"props": {"media.class": "Audio/Source", "node.name": "yeti",
+       "node.description": "Blue Yeti"}}}]'
+"#,
+    );
+    let mut daemon = home.start(&["--no-warmup", "--model", "haiku"]);
+    let mut ui = home.attach(Surface::Overlay);
+    assert_eq!(ui.events, EventKind::EXTRA);
+    assert_eq!(
+        (ui.status.engine.as_str(), ui.status.protocol),
+        ("gamehaild", 2)
+    );
+    let config = home.path("config/gamehail/config.toml");
+    assert_eq!(Path::new(&ui.status.config), config);
+    let mut next = |kind: EventKind| loop {
+        let event = ui.next_event().unwrap().expect("the stream to go on");
+        if event.kind == kind {
+            return event.payload;
+        }
+    };
+
+    // The microphone on the overlay's meter while a key is held.
+    home.send(&Ask::Press(Action::AskVoice));
+    assert_eq!(next(EventKind::Key), "down");
+    assert_eq!(next(EventKind::Status), "listening");
+    while next(EventKind::Level).is_empty() {}
+    home.send(&Ask::Release(Action::AskVoice));
+    assert_eq!(next(EventKind::Key), "up");
+
+    // Settings: the microphones, a test of one, Save.
+    assert_eq!(
+        home.send(&Ask::Devices),
+        json!({"ok": true, "inputs": [{"id": "yeti", "name": "Blue Yeti"}]})
+    );
+    let test = |device: &str| {
+        home.send(&Ask::MicTest(MicTest {
+            device: device.to_owned(),
+            seconds: 0.7,
+        }))
+    };
+    let heard = test("yeti");
+    assert_eq!(
+        (&heard["ok"], &heard["seconds"]),
+        (&json!(true), &json!(0.5))
+    );
+    assert!(heard["peak"].as_f64().unwrap() > 0.0);
+    let why = heard["failed"].as_str().unwrap();
+    assert!(why.contains("is not downloaded"), "{why}");
+    let recorded = fs::read_to_string(home.path("recorded")).unwrap();
+    assert!(
+        recorded.trim_end().ends_with("--target yeti -"),
+        "{recorded}"
+    );
+    assert_eq!(test("gone")["ok"], false);
+
+    let local = home.path("config/gamehail/config.local.toml");
+    let saved = "[backend]\nmode = 'oneshot'\nmodel = 'opus'\n[stt]\ninput_device = 'yeti'\n\
+                 [games]\noverride = 'minecraft'\n[tts]\nenabled = false\n";
+    fs::write(&local, saved).unwrap();
+    assert_eq!(
+        home.send(&Ask::Reload),
+        json!({"ok": true, "restart": ["backend.mode"]})
+    );
+    assert_eq!(next(EventKind::Changed), "game");
+    assert_eq!(next(EventKind::Changed), "config");
+    let status = home.send(&Ask::Status);
+    assert_eq!(status["game"], "minecraft");
+    assert_eq!(status["muted"], true);
+    assert_eq!(status["model"], "haiku", "the command line still wins");
+    fs::write(&local, "[overlay]\ncolour = 'red'\n").unwrap();
+    let refused = home.send(&Ask::Reload);
+    let error = refused["error"].as_str().unwrap();
+    assert!(error.starts_with("config: [overlay] "), "{error}");
+    assert!(error.contains("colour") && !error.contains('\n'), "{error}");
+    assert_eq!(home.send(&Ask::Status)["game"], "minecraft");
+
+    let sample = home.send(&Ask::Say(Sample {
+        sentences: vec!["Hello.".to_owned()],
+        ..Sample::default()
+    }));
+    assert_eq!(
+        sample,
+        json!({"ok": false, "error": "no voice is installed"})
+    );
+    for command in [Ask::StopSample, Ask::StopSpeaking] {
+        assert_eq!(home.send(&command), json!({"ok": true}));
+    }
+
+    // The tray's Quit takes everything along.
+    assert_eq!(home.send(&Ask::Quit), json!({"ok": true}));
+    assert_eq!(next(EventKind::Quit), "user");
+    assert!(daemon.0.wait().unwrap().success());
+    assert!(!home.path("private.sock").exists());
+}
+
+#[test]
+fn an_answer_is_only_pinned_while_an_overlay_is_there_to_hold_it() {
+    let home = Home::new();
+    home.claude.plan(json!([[answer("Port Olisar.")]]));
+    let _daemon = home.start(&["--no-warmup"]);
+    let show = || {
+        home.send(&Ask::ShowLast)["state"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let mut ui = home.attach(Surface::Overlay);
+    let ask = Ask::Ask {
+        text: "where".to_owned(),
+        route: None,
+        channels: None,
+    };
+    home.send(&ask);
+    let first = ui.next_event().unwrap().unwrap();
+    assert_eq!(
+        (first.kind, first.payload.as_str()),
+        (EventKind::Status, "» where")
+    );
+    eventually("the answer", || home.send(&Ask::Status)["state"] == "idle");
+    assert_eq!(show(), "pinned");
+    drop(ui);
+    eventually("the overlay to be missed", || {
+        home.send(&Ask::Status)["pinned"] == false
+    });
+    assert_eq!(show(), "no overlay running");
+    let _tray = home.attach(Surface::Tray);
+    assert_eq!(show(), "shown in the tray");
+}
+
+/// Off by default; asked for, it says what is missing and the socket works on. Reads no
+/// key here: no input device has this one.
+#[test]
+fn hotkeys_that_cannot_be_read_are_reported_and_cost_nothing_else() {
+    let home = Home::new();
+    let config = home.path("config/gamehail/config.toml");
+    let mut text = fs::read_to_string(&config).unwrap();
+    text.push_str("[hotkeys]\ndevices = ['/no/such/event']\nask_voice = 'KEY_F24'\n");
+    fs::write(&config, text).unwrap();
+    let _daemon = home.start(&["--no-warmup", "--hotkeys"]);
+    let log = home.log();
+    assert!(log.contains("| keys KEY_F24/KEY_F14/KEY_F16"), "{log}");
+    assert!(
+        log.contains("hotkeys are off: cannot read the input devices"),
+        "{log}"
+    );
+    assert_eq!(home.send(&Ask::Status)["ok"], true);
 }
 
 #[test]

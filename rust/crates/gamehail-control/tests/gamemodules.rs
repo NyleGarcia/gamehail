@@ -246,3 +246,26 @@ fn an_existing_mcp_json_wins_over_inline_servers() {
     let path = modules["own"].mcp_config_path(Path::new("/nonexistent"));
     assert_eq!(path.unwrap(), Some(home.join("$NO_SUCH_VARIABLE/mcp.json")));
 }
+
+#[test]
+fn prewarm_lists_calls_and_skips_what_is_none() {
+    let body = r#"
+        [game]
+        prewarm = [
+          ["search", { query = "Gladius" }],
+          ["item"],
+          "search",
+          ["where_mined", { ore = "Quantainium", limit = 1 }],
+        ]
+    "#;
+    let module = &with_user_file("mine", body)["mine"];
+    let want = [
+        ("search".to_owned(), serde_json::json!({"query": "Gladius"})),
+        (
+            "where_mined".to_owned(),
+            serde_json::json!({"ore": "Quantainium", "limit": 1}),
+        ),
+    ];
+    assert_eq!(module.prewarm, want);
+    assert!(with_user_file("other", "")["other"].prewarm.is_empty());
+}

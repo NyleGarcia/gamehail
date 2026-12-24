@@ -27,6 +27,11 @@ pub fn voices_dir() -> PathBuf {
     xdg_dir("XDG_DATA_HOME", ".local/share").join("voices")
 }
 
+/// `$XDG_CACHE_HOME/gamehail`, falling back to `~/.cache`.
+pub fn cache_dir() -> PathBuf {
+    xdg_dir("XDG_CACHE_HOME", ".cache")
+}
+
 /// The control socket: `$GAMEHAIL_SOCKET` if set, else `$XDG_RUNTIME_DIR/gamehail.sock`,
 /// else `/run/user/<uid>/gamehail.sock`.
 ///

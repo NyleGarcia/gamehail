@@ -3,16 +3,25 @@
 from __future__ import annotations
 
 import logging
-from queue import Queue
+import threading
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from ..config import Config
+from ..engine_client import EngineClient
 from ..overlay import draw_glyph
 from . import theme
+from .jobs import Jobs, explain
 from .settings import ACTIONS, SettingsWindow
 
 log = logging.getLogger(__name__)
+
+# What the menu and the tooltip say while there is no engine to talk to.
+AWAY = {
+    "offline": "The engine is not running; waiting for it",
+    "stalled": "The engine is not answering",
+    "incompatible": "The Python gamehail is running instead",
+}
 
 
 def make_icon(state: str) -> QtGui.QIcon:
@@ -45,11 +54,13 @@ class Tray(QtCore.QObject):
     touch widgets.
     """
 
-    def __init__(self, cfg: Config, events: Queue, pipeline=None, parent=None):
+    def __init__(self, cfg: Config, engine: EngineClient, parent=None):
         super().__init__(parent)
         self.cfg = cfg
-        self.events = events
-        self.pipeline = pipeline
+        self.engine = engine
+        self._jobs = Jobs(engine, self)
+        self._away = ""  # why there is no engine, a key of AWAY
+        self._asking = False
         self._settings: SettingsWindow | None = None
 
         self.icon = QtWidgets.QSystemTrayIcon(make_icon("ready"))
@@ -57,6 +68,8 @@ class Tray(QtCore.QObject):
         self.icon.activated.connect(self._on_activated)
         self.icon.setContextMenu(self._menu())
         self.icon.show()
+        if not engine.connected:
+            self._show("error", "Connecting to the engine")
 
     # -- menu --------------------------------------------------------------
     def _menu(self) -> QtWidgets.QMenu:
@@ -72,82 +85,128 @@ class Tray(QtCore.QObject):
         menu.addSeparator()
 
         self.show_last_action = menu.addAction("Show last answer", self._on_show_last)
-        self.show_last_action.setEnabled(self.pipeline is not None)
-        menu.addAction("Stop speaking", self._on_stop_speaking)
+        stop = menu.addAction("Stop speaking", self._on_stop_speaking)
         self.mute_action = menu.addAction("Mute speech")
         self.mute_action.setCheckable(True)
         self.mute_action.toggled.connect(self._on_mute)
-        menu.addAction("New context", self._on_reset)
+        reset = menu.addAction("New context", self._on_reset)
+        self._engine_actions = (self.show_last_action, stop, self.mute_action, reset)
         menu.addSeparator()
         if self.cfg.overlay.enabled:
-            menu.addAction("Move overlay…", lambda: self.events.put(("move_overlay", "")))
+            menu.addAction("Move overlay…", lambda: self._ask(self.engine.move_overlay))
         menu.addAction("Settings…", self.open_settings)
         menu.addSeparator()
-        menu.addAction("Quit gamehail", lambda: self.events.put(("quit", "")))
-        menu.aboutToShow.connect(self._refresh_menu)
-        self._refresh_menu()
+        menu.addAction("Quit gamehail", self._on_quit)
+        menu.aboutToShow.connect(self.refresh)
+        self._paint_menu()
         return menu
 
-    def _refresh_menu(self) -> None:
-        """Settings, deck keys and the control socket change these behind the menu's back."""
+    def refresh(self) -> None:
+        """Settings, deck keys and the control socket change what the menu shows behind its
+        back. It opens with what is known and corrects itself when the engine answers."""
+        self._paint_menu()
+        if self._asking or not self.engine.connected:
+            return
+        self._asking = True
+
+        def answered(_status) -> None:
+            self._asking = False
+            self._paint_menu()
+
+        self._jobs.call(self.engine.refresh, answered, answered)
+
+    def _paint_menu(self) -> None:
+        status = self.engine.status()
         for name, action in self.route_actions.items():
-            on = {ch.name for ch in self.cfg.tts.channels if ch.enabled}
-            channels = [c for c in self.cfg.tts.routes.get(name, []) if c in on]
+            channels = [c for c in status.routes.get(name, []) if c in status.channels]
+            action.setVisible(self.engine.connected)
             action.setText(f"{ACTIONS[name]}: spoken on {', '.join(channels) or 'nothing'}")
         self.mute_action.blockSignals(True)  # reflecting the state, not changing it
-        self.mute_action.setChecked(not self.cfg.tts.enabled)
+        self.mute_action.setChecked(status.muted)
         self.mute_action.blockSignals(False)
-        pinned = bool(self.pipeline and self.pipeline.pinned)
-        self.show_last_action.setText("Hide last answer" if pinned else "Show last answer")
+        self.show_last_action.setText("Hide last answer" if status.pinned
+                                      else "Show last answer")
+        for action in self._engine_actions:
+            action.setEnabled(self.engine.connected)
 
     # -- slots -------------------------------------------------------------
     def _on_activated(self, reason) -> None:
         if reason == QtWidgets.QSystemTrayIcon.ActivationReason.Trigger:
             self.open_settings()
 
+    def _ask(self, job, done=None) -> None:
+        self._jobs.call(job, done, self._could_not)
+
+    def _could_not(self, exc: Exception) -> None:
+        self.tell(f"That did not work: {explain(exc)}.")
+        self.refresh()  # a tick that did not take goes back
+
     def _on_mute(self, muted: bool) -> None:
-        if self.pipeline:
-            self.pipeline.speaker.cfg.enabled = not muted
-            if muted:
-                self.pipeline.speaker.cancel()
+        self._ask(lambda: self.engine.set_muted(muted), lambda _: self.refresh())
 
     def _on_show_last(self) -> None:
-        if self.pipeline:
-            self.pipeline.toggle_last_answer()
+        self._ask(self.engine.toggle_last_answer)
 
     def _on_stop_speaking(self) -> None:
-        if self.pipeline:
-            self.pipeline.speaker.cancel()
+        self._ask(self.engine.stop_speaking)
+
+    def _on_quit(self) -> None:
+        # Not behind the other calls: quitting is what one tries when those hang.
+        threading.Thread(target=self.engine.quit, name="quit", daemon=True).start()
 
     def _on_reset(self) -> None:
-        if self.pipeline:
-            self.pipeline.reset_backend()
-            self.set_status("new context")
+        self._ask(self.engine.reset, lambda _: self.set_status("new context"))
 
     def open_settings(self) -> None:
         if self._settings is None:
-            self._settings = SettingsWindow(self.cfg, self.pipeline)
+            self._settings = SettingsWindow(self.cfg, self.engine)
         self._settings.show()
         self._settings.raise_()
         self._settings.activateWindow()
 
     # -- state -------------------------------------------------------------
+    def set_engine(self, state: str) -> None:
+        """The connection to the engine came or went (`engine` events)."""
+        self._away = "" if state == "online" else state
+        if self._away:
+            self._show("error", AWAY.get(state, state))
+        else:
+            self.set_status(self.engine.status().state)
+        self.refresh()
+        if self._settings is not None:
+            self._settings.set_engine(state)
+
+    def config_changed(self) -> None:
+        """A closed settings window still holds the old values: make a new one next time."""
+        if self._settings is not None and not self._settings.isVisible():
+            self._settings.deleteLater()
+            self._settings = None
+
     def set_status(self, text: str) -> None:
+        if self._away:
+            return  # that there is no engine matters more than what it last did
         if text.startswith("»"):
             shown = f"Thinking: {text[1:].strip()}"
         elif text in ("", "idle"):
             shown = "Ready"
         else:
             shown = text[:1].upper() + text[1:]
-        short = shown if len(shown) < 60 else shown[:57] + "…"
-        self.status_action.setText(short)
-        self.icon.setToolTip(f"gamehail: {short}")
         state = "ready"
         if text.startswith(("listening", "transcribing")):
             state = text.split()[0]
         elif text and not text.startswith("idle"):
             state = "thinking"
-        self.icon.setIcon(make_icon(state))
+        self._show(state, shown)
+
+    def _show(self, icon: str, text: str) -> None:
+        short = text if len(text) < 60 else text[:57] + "…"
+        self.status_action.setText(short)
+        self.icon.setToolTip(f"gamehail: {short}")
+        self.icon.setIcon(make_icon(icon))
+
+    def tell(self, text: str) -> None:
+        """Something about gamehail itself, which is said whatever the answers do."""
+        self.icon.showMessage("gamehail", text, make_icon("error"), 6000)
 
     def notify(self, title: str, body: str) -> None:
         if self.cfg.ui.show_answers_in_tray and body:

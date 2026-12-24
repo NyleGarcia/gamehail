@@ -289,6 +289,8 @@ const USER_MODULES: &[(&str, &str)] = &[
         [game]
         id = "renamed"
         detect = ["OtherGame"]
+        prewarm = [["search", { query = "x", limit = 1 }]]
+        names_tool = "guide"
         effort = "high"
         lab = "https://lab.example"
         "#,
@@ -379,16 +381,24 @@ fn game_modules_load_to_the_same_values() {
                 .source
                 .clone()
                 .unwrap_or_else(|| path("bundled").join(format!("{id}.toml")));
-            found.insert(
-                id.clone(),
-                json!({
-                    "id": m.id, "name": m.name, "detect": m.detect,
-                    "system_prompt": m.system_prompt, "allowed_tools": m.allowed_tools,
-                    "vocabulary": m.vocabulary, "pronounce": m.pronounce, "mcp": m.mcp,
-                    "mcp_config": m.mcp_config, "model": m.model, "effort": m.effort,
-                    "lab": m.lab, "source": source, "mcp_path": mcp_path, "mcp_file": mcp_file,
-                }),
-            );
+            let mut entry = json!({
+                "id": m.id, "name": m.name, "detect": m.detect,
+                "system_prompt": m.system_prompt, "allowed_tools": m.allowed_tools,
+                "vocabulary": m.vocabulary, "pronounce": m.pronounce, "mcp": m.mcp,
+                "mcp_config": m.mcp_config, "model": m.model, "effort": m.effort,
+                "lab": m.lab, "source": source, "mcp_path": mcp_path, "mcp_file": mcp_file,
+            });
+            // Python has these fields from 078f6dd and eb031a7 on; the tree beside us may be
+            // older.
+            for (key, value) in [
+                ("prewarm", json!(m.prewarm)),
+                ("names_tool", json!(m.names_tool)),
+            ] {
+                if want["modules"][id].get(key).is_some() {
+                    entry[key] = value;
+                }
+            }
+            found.insert(id.clone(), entry);
         }
         let processes: Vec<String> = serde_json::from_value(job["processes"].clone()).unwrap();
         let resolved = games::resolve(
@@ -467,7 +477,12 @@ fn the_socket_gives_the_same_replies() {
         let mut reply = String::new();
         reader.read_line(&mut reply).unwrap();
         let reply: serde_json::Map<String, Value> = serde_json::from_str(&reply).unwrap();
-        let mut got = json!(reply.into_iter().collect::<Vec<_>>());
+        // What `status` gained in phase 2 comes after everything Python sends.
+        let phase_2 = ["key_held", "engine", "protocol", "config"];
+        let known = reply
+            .into_iter()
+            .filter(|(key, _)| !phase_2.contains(&key.as_str()));
+        let mut got = json!(known.collect::<Vec<_>>());
         let mut want = want.clone();
         // The rest of a "bad json" message is the parser's own.
         for pairs in [&mut got, &mut want] {
@@ -477,6 +492,50 @@ fn the_socket_gives_the_same_replies() {
             }
         }
         assert_same(line, &want, &got);
+    }
+}
+
+/// A UI or a script that sends a phase 2 command to the Python daemon gets a refusal by
+/// name and nothing happens; `cancel` with `speech_only` is an ordinary cancel there.
+#[test]
+fn the_python_daemon_shrugs_at_the_phase_2_commands() {
+    const NEW: &[&str] = &[
+        r#"{"cmd": "subscribe", "ui": "overlay", "events": ["key", "level", "changed"]}"#,
+        r#"{"cmd": "reload"}"#,
+        r#"{"cmd": "quit"}"#,
+        r#"{"cmd": "devices"}"#,
+        r#"{"cmd": "mic-test", "device": "", "seconds": 3.0}"#,
+        r#"{"cmd": "say", "sentences": ["hi"]}"#,
+        r#"{"cmd": "say", "stop": true}"#,
+        r#"{"cmd": "cancel", "speech_only": true}"#,
+        r#"{"cmd": "status"}"#,
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    let job = json!([{"kind": "protocol", "socket": dir.path().join("py.sock"), "lines": NEW}]);
+    let replies = &ask_python(python(), &job)[0];
+    let replies = replies.as_array().expect("replies");
+    for (line, reply) in NEW.iter().zip(replies).take(7) {
+        let name = line.split('"').nth(3).unwrap();
+        let refusal = json!([["ok", false], ["error", format!("unknown cmd '{name}'")]]);
+        assert_same(line, &refusal, reply);
+    }
+    assert_same(NEW[7], &json!([["ok", true]]), &replies[7]);
+    // Still serving, and the stub was not muted, reset or asked anything on the way.
+    assert_eq!(replies[8][0], json!(["ok", true]));
+
+    // The same lines to an engine that knows the names and can do none of it yet.
+    let path = dir.path().join("rs.sock");
+    let _server = ControlServer::start(&path, Stub::new(), EventBus::new()).unwrap();
+    for line in &NEW[1..8] {
+        let mut stream = UnixStream::connect(&path).unwrap();
+        stream.write_all(format!("{line}\n").as_bytes()).unwrap();
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).unwrap();
+        assert_eq!(
+            reply.trim(),
+            r#"{"ok":false,"error":"not supported yet"}"#,
+            "{line}"
+        );
     }
 }
 

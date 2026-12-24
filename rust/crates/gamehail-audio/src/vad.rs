@@ -62,11 +62,13 @@ impl Vad {
             input.extend_from_slice(&padded[start..start + CONTEXT + WINDOW]);
         }
         let state = || Tensor::from_array(([1usize, 1, 128], vec![0.0f32; 128]));
-        let outputs = self.session.run(ort::inputs![
+        let inputs = ort::inputs![
             "input" => Tensor::from_array(([windows, CONTEXT + WINDOW], input))?,
             "h" => state()?,
             "c" => state()?,
-        ])?;
+        ];
+        let options = onnx::run_options()?;
+        let outputs = self.session.run_with_options(inputs, &options)?;
         let (_, probabilities) = outputs["speech_probs"].try_extract_tensor::<f32>()?;
         Ok(probabilities.to_vec())
     }

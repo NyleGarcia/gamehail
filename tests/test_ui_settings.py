@@ -18,7 +18,11 @@ pytest.importorskip("PyQt6")
 from PyQt6 import QtWidgets  # noqa: E402
 
 from gamehail import config, gamemodules, kokoro, voices  # noqa: E402
+from gamehail.capture import audio  # noqa: E402
+from gamehail.engine_client import LocalEngine  # noqa: E402
+from gamehail.overlay import Overlay  # noqa: E402
 from gamehail.ui import settings as settings_mod  # noqa: E402
+from gamehail.ui.app import Dispatcher  # noqa: E402
 from gamehail.ui.settings import SettingsWindow, VoiceDownloader, voice_label  # noqa: E402
 from gamehail.ui.tray import Tray  # noqa: E402
 
@@ -54,7 +58,7 @@ def cfg(monkeypatch, tmp_path):
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
-    monkeypatch.setattr(settings_mod, "input_devices", lambda: ["Headset"])
+    monkeypatch.setattr(audio, "input_devices", lambda: ["Headset"])
     monkeypatch.setattr(settings_mod, "pipewire_sinks", lambda: SINKS)
     monkeypatch.setattr(gamemodules, "detect", lambda *a, **k: None)
     path = tmp_path / "config.toml"
@@ -65,6 +69,9 @@ def cfg(monkeypatch, tmp_path):
 
 def fake_pipeline(cfg, module=None):
     pipe = SimpleNamespace(
+        cfg=cfg, _press_at={}, status=lambda: {
+            "muted": not cfg.tts.enabled, "pinned": pipe.pinned, "routes": cfg.tts.routes,
+            "channels": [c.name for c in cfg.tts.channels if c.enabled]},
         module=module, events=Queue(), recorder=SimpleNamespace(device=None), pinned=False,
         refresh_module=lambda force=False: None,
         speaker=SimpleNamespace(cfg=cfg.tts, cancel=lambda: None))
@@ -108,7 +115,7 @@ def test_the_modules_effort_is_named_and_never_saved_as_the_users(cfg):
     module = gamemodules.discover()["star-citizen"]
     assert module.effort == "low"
     pipe = fake_pipeline(cfg, module)
-    window = SettingsWindow(cfg, pipe)
+    window = SettingsWindow(cfg, LocalEngine(pipe))
     assert window.effort.currentData() == "medium"  # the user's, not the module's
     assert not window.effort.isEnabled()
     assert 'effort "low"' in window.module_note.text()
@@ -122,21 +129,29 @@ def test_the_modules_effort_is_named_and_never_saved_as_the_users(cfg):
     assert window.module_note.text() == ""
 
 
-def test_overlay_settings_reach_the_running_overlay(cfg):
+def test_overlay_settings_reach_the_running_overlay(cfg, monkeypatch):
     pipe = fake_pipeline(cfg)
-    window = SettingsWindow(cfg, pipe)
+    engine = LocalEngine(pipe)
+    window = SettingsWindow(cfg, engine)
+    overlay = Overlay(cfg.overlay)
+    ui = Dispatcher(pipe.events, overlay, engine=engine, cfg=cfg)
+    seen = []
+    monkeypatch.setattr(overlay, "apply_config",
+                        lambda corner_changed=False: seen.append(corner_changed))
     window.font_size.setValue(20)
     window.hide_after.setValue(0)
     window.save()
     assert cfg.overlay.font_size == 20 and cfg.overlay.hide_after_s == 0
-    assert pipe.events.get_nowait() == ("overlay_config", "")
+    ui.drain()
+    assert seen == [False]
     window.corner.setCurrentIndex(window.corner.findData("bottom-left"))
     window.save()
-    assert pipe.events.get_nowait() == ("overlay_config", "corner")
+    ui.drain()
+    assert seen == [False, True]
 
 
 def test_changes_that_need_a_restart_say_so(cfg):
-    window = SettingsWindow(cfg, fake_pipeline(cfg))
+    window = SettingsWindow(cfg, LocalEngine(fake_pipeline(cfg)))
     window.save()
     assert window.status.text() == "Saved."
     window.overlay_enabled.setChecked(False)
@@ -226,7 +241,7 @@ def test_a_failed_download_can_be_retried(cfg, monkeypatch):
 
 def test_tray_menu_follows_state_changed_elsewhere(cfg):
     pipe = fake_pipeline(cfg)
-    tray = Tray(cfg, pipe.events, pipe)
+    tray = Tray(cfg, LocalEngine(pipe))
     assert tray.route_actions["ask_broadcast"].text().endswith("me, squad")
     cfg.tts.enabled = False  # muted from the deck
     cfg.tts.routes["ask_broadcast"] = ["squad"]

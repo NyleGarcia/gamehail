@@ -1,7 +1,7 @@
 ---
 title: Rust port
 tags: [plans, spec, rust]
-updated: 2026-12-23
+updated: 2026-12-24
 status: active
 ---
 
@@ -10,10 +10,12 @@ status: active
 A headless daemon, `gamehaild`, that can replace the Python daemon's engine without
 anything else changing: same config files, same game module TOMLs, same control socket,
 so the Stream Deck plugin works against it unmodified. Python stays the running product
-and the default until you decide to switch.
+and the default until you decide to switch: `scripts/use-engine.sh rust`, and
+`scripts/use-engine.sh python` to go back.
 
-Code is in `rust/`. Phase 1 is written and runs end to end on a private socket; what was
-checked, and what was not, is in [Phase 1 result](#phase-1-result). `rust/spikes/` holds the
+Code is in `rust/`. Phase 1 (the engine) and phase 2 (the Python UI attached to it) are
+written and run end to end on a private socket. What was checked, what it gains and what is
+missing before a switch is in [Phase 2 result](#phase-2-result). `rust/spikes/` holds the
 dependency spikes that produced the numbers below.
 
 ## Scope
@@ -28,9 +30,11 @@ dependency spikes that produced the numbers below.
 - `gamehaild ask`, `ctl`, `events`, `games`, `channels`, `say` for testing without the deck.
 
 **Not in phase 1:** the Qt overlay, tray and settings window (they stay Python), evdev
-hotkeys, voice downloads, writing config. See [Phase 2](#phase-2).
+hotkeys, voice downloads, writing config. See [Phase 2](#phase-2) and the
+[Phase 2 contract](#phase-2-contract).
 
-**Never touched by the port:** `src/gamehail/` and the deck plugin. The Python tests stay
+**Never touched by phase 1:** `src/gamehail/` and the deck plugin. (Phase 2 changes the UI,
+`cli.py` and `overlay.py`; the Python engine and the deck plugin are still untouched.) The Python tests stay
 the description of behaviour; each is ported, not replaced.
 
 ## Crate map
@@ -60,6 +64,10 @@ rust/
       backend.rs          claude child, MCP recovery         <- backends/claude_cli.py
       pipeline.rs         implements Engine, publishes events <- pipeline.py
       screen.rs           spectacle + ffmpeg                 <- capture/screen.py
+      lab.rs              Open Lab Page                      <- lab.py
+      hotkeys.rs          /dev/input keys while no UI is up  <- hotkeys.py
+      prewarm.rs          background reads of slow data      <- prewarm.py (newer branch)
+      names.rs            names taught by the MCP server     <- names.py (newer branch)
       main.rs             arguments and wiring               <- cli.py
   spikes/                 not in the workspace; see its README
 ```
@@ -282,7 +290,7 @@ never tried.
       `voice_model`, `work_dir`.
 - [x] `work_dir` is created and appended to `backend.add_dirs` once.
 - [x] Defaults equal the dataclasses.
-- [x] The `[lab]` section is read (nothing uses it yet, see `open-page`).
+- [x] The `[lab]` section is read and used by `open-page`.
 
 ### Game modules (`gamemodules.py`, `tests/test_gamemodules.py`)
 
@@ -316,8 +324,8 @@ never tried.
 - [x] **The unmodified deck client (`ghdeck/client.py`) drives `gamehaild`**: status, ask,
       show-last, mute, press, release, cancel. In `tests/daemon.rs` with a fake `claude`, and
       once by hand with the real one.
-- [ ] `open-page`: `lab.py` is not ported. The key gets "this daemon cannot open lab pages
-      yet".
+- [x] `open-page`: `lab.py` is ported. `tests/lab.rs` runs the same answers through both and
+      compares; tried once with the real `claude`, the real codex and a fake browser.
 
 ### Pipeline (`pipeline.py`, `tests/test_show_last.py`)
 
@@ -332,7 +340,8 @@ never tried.
 - [x] `answer ""`, then `append` per chunk, then a closing `answer <text>` (or `no answer`)
       so the state returns to idle.
 - [x] **Pinned last answer**: the last *finished* exchange is kept as a pair; `show-last`
-      pins it (only if the overlay is enabled, else "shown in the tray"), a second press
+      pins it (only while an overlay is attached, else "shown in the tray" or "no overlay
+      running"; Python goes by `overlay.enabled`), a second press
       hides it with a direct `hide` that does not claim idle, any emit unpins, and the flag
       changes under the same lock as the publish.
 - [x] **`move-overlay` ends the pin**, in the daemon: Python does it in the UI's dispatcher
@@ -420,6 +429,28 @@ never tried.
       if the downscale fails, 10 newest kept. Fakes only.
 - [ ] A recording through the real `pw-record`, and sound through the real `pw-play`.
 
+### Hotkeys (`hotkeys.py`)
+
+- [x] Off by default, read-only, never grabbed. The UI process runs them while it is
+      attached, `gamehaild` itself while none is. Tested on named pipes only.
+- [ ] A real key or joystick button on `/dev/input`.
+- [ ] Known gap: if a UI attaches while a key is held, both report the release, and the
+      overlay may hide for a moment before the answer.
+
+### Newer Python features, not in this branch
+
+`feat/codex-voice-ui-rust` has moved on by ten commits since this branch left it.
+
+- [ ] Background reads (`prewarm`) and names from the MCP server (`names_tool`): in the Rust
+      engine as of eb031a7, tested with a fake server only, and doing nothing until the
+      branches are merged, because the bundled `star-citizen.toml` here has neither setting.
+- [ ] Not ported: 2c974f5 (names from a hosted server), 8cc1aa6 (hosted and local codex
+      together) and 5a7e456 (item shops from the hosted codex first), where they touch the
+      engine rather than the game module.
+- [ ] Closing the overlay by right-click (f940a2e) sets `pipeline.pinned` in `ui/app.py`. The
+      attached UI has no pipeline and the contract no command that only ends a pin. Sending
+      `show-last` while `status.pinned` is true does the same.
+
 ## Work split
 
 Two workers, no shared files. Each adds dependencies to its own crate's `Cargo.toml` with
@@ -490,22 +521,458 @@ config.
 
 ## Phase 2
 
-- The Python overlay, tray and settings window attach to `gamehaild` as a `subscribe`
-  client instead of holding the pipeline in-process. They need commands that do not exist
-  yet: reload config (the settings window pushes changes into the live pipeline today),
-  pick the input device, quit, and "transcribe this test recording".
-- The tray's and the settings window's "Move overlay" must send `move-overlay` to the
-  daemon, not queue the event locally as they do today, or the daemon keeps the pin.
-- evdev hotkeys (`hotkeys.py`).
-- Voice and model downloads (`voices.py`, `kokoro.download`), or leave them in Python.
-- The switch itself. The unit is `rust/gamehaild.service`, not installed.
-- `lab.py` (the deck's Open Lab Page key), or leave it to the Python UI.
+The goal: `gamehaild` is the engine and the existing PyQt6 UI runs beside it as a separate,
+light process attached over the socket, with nothing lost; the Python all-in-one daemon
+keeps working unchanged as the fallback; switching either way is one command. The wire
+format and who builds what is the [Phase 2 contract](#phase-2-contract).
+
+- The overlay, tray and settings window take an `EngineClient` instead of the pipeline
+  object, and `gamehail ui` runs them on a `subscribe` connection.
+- The engine gains what the UI did in-process: reload config, stop speaking, quit, list
+  microphones, the microphone test, voice samples, and the key and level events.
+- The tray's and the settings window's "Move overlay" send `move-overlay` to the engine
+  instead of queueing the event locally, or the engine keeps the pin.
+- evdev hotkeys: the UI process runs `hotkeys.py` and sends `press` and `release` like a deck
+  key. While no UI is attached, `gamehaild` reads the same keys itself.
+- Voice and model downloads stay in Python (`voices.py`, `kokoro.download`); the UI tells
+  the engine to `reload` afterwards.
+- `lab.py` is ported to Rust, so the deck's Open Lab Page key works without any UI.
+- The switch: `rust/gamehaild.service` plus a new `scripts/gamehail-ui.service`.
+
+Not phase 2, unchanged from before:
+
 - Whisper on Vulkan as an option, if the 0.4 s matters.
 - An int8-converted CTranslate2 model, which should roughly halve the model's memory
   (not measured).
 - The G2P helper process, only if binaries are to be distributed.
 
+## Phase 2 contract
+
+Two workers build against this section at the same time: one the Rust engine, one the
+Python UI. It is the only thing they share. The types are in
+`rust/crates/gamehail-control/src/protocol.rs` (with the `Engine` trait in `server.rs`)
+and in `src/gamehail/engine_client.py`; both exist, compile and are tested for the exact
+lines below. A change to a line here is a change to all three, agreed first.
+
+### Rules that do not change
+
+- One JSON object per line in, one per line out. Every command gets exactly one reply
+  line; `subscribe` gets one reply line and then events.
+- Every phase 1 command and reply is as it was. The deck plugin is not modified.
+- New things are additive: new commands, new optional fields on old commands, new keys at
+  the end of `status`, new event kinds that a subscriber must ask for.
+- Sent to the Python daemon, every new command is answered
+  `{"ok": false, "error": "unknown cmd '<name>'"}` and nothing happens. `cancel` with
+  `speech_only` is an ordinary `cancel` there. Tested: `parity.rs`,
+  `the_python_daemon_shrugs_at_the_phase_2_commands`.
+- An engine that knows a command by name and cannot do it yet answers
+  `{"ok": false, "error": "not supported yet"}`. That is what every new command answers
+  today: the `Engine` trait's defaults.
+
+### Where each thing the UI did in-process goes
+
+| what the UI does today | file | becomes |
+|---|---|---|
+| drains the pipeline's event queue | `ui/app.py` `Dispatcher` | `subscribe` stream, same `(kind, payload)` pairs |
+| clears the pin when it sees `move_overlay` | `ui/app.py` | the engine does it (phase 1 already); `EngineClient.overlay_moved` for the in-process case |
+| `key_held`: `bool(pipeline._press_at)`, polled | `ui/app.py`, `overlay.py` | event `key`, and `key_held` in `status` |
+| `mic_level`: `pipeline.recorder.level`, polled every 45 ms while listening | `ui/app.py`, `overlay.py` | event `level`, on the same connection, only while a key is held |
+| SIGTERM, tray "Quit gamehail" put `quit` on the queue | `ui/app.py`, `ui/tray.py` | SIGTERM ends this UI only; the tray sends command `quit` |
+| route lines, mute tick, "Hide last answer" in the tray menu, read from the shared config and `pipeline.pinned` | `ui/tray.py` | fields of `status`, asked for as the menu opens and after a `changed` event |
+| Show last answer | `ui/tray.py` | command `show-last` (exists) |
+| Stop speaking: `speaker.cancel()`, overlay stays | `ui/tray.py` | command `cancel` with `speech_only` |
+| Mute speech | `ui/tray.py` | command `mute` (exists); other UIs hear `changed` `muted` |
+| New context | `ui/tray.py` | command `reset` (exists) |
+| Move overlay: queues `move_overlay` locally | `ui/tray.py`, `ui/settings.py` | command `move-overlay` (exists); the event comes back |
+| Save: writes `config.local.toml`, then pokes the values into the live pipeline (`_apply_live`) | `ui/settings.py` | the UI writes the file itself (`config.save_patch`), then command `reload` |
+| `overlay_config` after Save | `ui/settings.py`, `overlay.py` | stays inside the UI process; another UI learns from `changed` `config` and reads the files |
+| "Restart gamehail to change: ..." | `ui/settings.py` | `restart` in the `reload` reply, plus what the UI knows of itself (showing the overlay) |
+| microphone list (`sounddevice`) | `ui/settings.py` | command `devices`: the ids are the engine's own |
+| microphone test: records 3 s, transcribes with the pipeline's model | `ui/settings.py` | command `mic-test` |
+| channel test and voice preview: a `Speaker` in the UI sharing the daemon's Kokoro | `ui/settings.py`, `ui/voicepicker.py` | command `say`; in-process it stays as it is |
+| output list, default sink (`pactl`) | `ui/settings.py`, `ui/voicepicker.py` | the UI by itself, as now |
+| game list, "running" mark, module's model and effort note | `ui/settings.py` | the UI by itself from the module files and `/proc`; the active game and model are in `status` |
+| the user's own model, effort, mode (`_configured_backend`) | `ui/settings.py` | the UI by itself from the config files |
+| voice list, voice and Kokoro downloads | `ui/settings.py`, `voices.py`, `kokoro.py` | the UI by itself; `reload` afterwards |
+| `overlay.enabled` deciding whether an answer can be pinned | `pipeline.py` | what the subscriber says it is: `"ui": "overlay"` |
+| evdev hotkeys | `hotkeys.py` | the UI process runs the listener and sends `press`/`release`; with no UI attached the engine reads the keys |
+| `refresh_module(force=True)` after Save | `ui/settings.py` | part of `reload` |
+| `pipeline.speaker._kokoro`, `pipeline.transcriber` handed to the window | `ui/settings.py` | not needed: the engine speaks and transcribes |
+
+### Commands
+
+Unchanged, for completeness: `press`, `release`, `ask`, `cancel`, `reset`, `mute`,
+`move-overlay`, `show-last`, `open-page`, `status`.
+
+**`subscribe`**, with two optional fields:
+
+```
+-> {"cmd": "subscribe", "ui": "overlay", "events": ["key", "level", "changed"]}
+<- {"ok": true, "subscribed": true, "events": ["key", "level", "changed"], "state": "idle", ...status}
+<- {"kind": "key", "payload": "down"}
+...
+```
+
+- `ui`: `"overlay"` if this client has an overlay window, `"tray"` if it only has a tray
+  icon; absent, `""` or `null` for an observer. Anything else:
+  `{"ok": false, "error": "unknown ui 'hud'"}`.
+- `events`: the extra kinds wanted, of `key`, `level`, `changed`. Other names are dropped
+  without an error; the greeting's `events` lists what this stream will carry, so a newer
+  UI can tell what an older engine does not send.
+- A bare `{"cmd": "subscribe"}` is the phase 1 stream exactly, with `"events": []` added
+  to its greeting.
+- A client that names a `ui` keeps its sending side open: the engine reads end-of-file on
+  it as that UI having gone (within half a second), and stops counting its surface.
+
+**`cancel`** with a field: stop speaking, leave the overlay and the state alone.
+
+```
+-> {"cmd": "cancel", "speech_only": true}
+<- {"ok": true}
+```
+
+**`reload`**: read the config files again and apply what can change live.
+
+```
+-> {"cmd": "reload"}
+<- {"ok": true, "restart": ["backend.mode"]}
+<- {"ok": false, "error": "config: unknown key 'colour' in [overlay]"}
+```
+
+The engine reads the same file and profile it started with, and puts its command-line
+overrides back on top. Applied live: `tts` channels, routes, default and per-channel
+voices, `length_scale`, `peak` and `enabled` (the file wins over an earlier `mute`);
+`stt.input_device`; `screen.enabled`; `games.override`, switching module and session if it
+now resolves to another game; `backend.model` and `effort` for the next session, with the
+game module's own on top as at startup. Voices are looked up on disk again. `restart` lists
+every key (`section.key`) whose saved value differs from what the engine runs with and
+that it did not apply. A file that does not load is the error, and the engine keeps what it
+has. On success it publishes `changed` `config`. `[hotkeys]` is applied too; `[overlay]` and `[ui]` are the UI's and the
+engine ignores them.
+
+**`quit`**: all of gamehail goes.
+
+```
+-> {"cmd": "quit"}
+<- {"ok": true}
+   subscribers get {"kind": "quit", "payload": "user"}, then the engine shuts down as on SIGTERM, exit 0
+```
+
+**`devices`**: the microphones the engine can record from.
+
+```
+-> {"cmd": "devices"}
+<- {"ok": true, "inputs": [{"id": "alsa_input.usb-Blue_Yeti-00.analog-stereo", "name": "Blue Yeti"}]}
+```
+
+`id` is the value for `stt.input_device`. It is a PipeWire node name in `gamehaild` and a
+PortAudio name in the Python daemon, so a UI asks the engine it is attached to and never
+enumerates by itself. A value saved under one engine shows as "(not connected)" under the
+other; the empty value, the system default, means the same in both.
+
+**`mic-test`**: record and transcribe. One reply, when it is done.
+
+```
+-> {"cmd": "mic-test", "device": "", "seconds": 3.0}
+<- {"ok": true, "peak": 0.42, "seconds": 3.0, "text": "testing one two", "failed": ""}
+<- {"ok": true, "peak": 0.0, "seconds": 0.0, "text": "", "failed": ""}            no audio arrived
+<- {"ok": true, "peak": 0.42, "seconds": 3.0, "text": "", "failed": "model not loaded"}
+<- {"ok": false, "error": "could not open this microphone: ..."}
+<- {"ok": false, "error": "a microphone test is already running"}
+```
+
+`device` defaults to `""` and need not be the configured one (the window tests what is on
+screen before saving). `seconds` defaults to 3 and is clamped to 0.5 to 10. The engine uses
+a recorder of its own, so a push-to-talk key pressed meanwhile works as usual, and the
+loaded model. Nothing goes to the overlay. The client waits `seconds` + 60 s.
+
+**`say`**: speak a sample on one output. One reply, when the sample has ended.
+
+```
+-> {"cmd": "say", "sentences": ["This is Heart.", "Shields are holding."],
+    "target": "default", "app_name": "gamehail-preview", "volume": 1.0,
+    "voice": "/home/u/.local/share/gamehail/voices/af_heart.kokoro",
+    "length_scale": 1.0, "peak": 0.5}
+<- {"ok": true, "played": true, "stopped": false}
+<- {"ok": false, "error": "no voice is installed"}
+-> {"cmd": "say", "stop": true}
+<- {"ok": true}
+```
+
+Only `sentences` is required (empty: `{"ok": false, "error": "empty text"}`). Defaults:
+`target` `"default"`, `app_name` `"gamehail-preview"`, `volume` 1.0, `voice` `""` meaning
+the configured default voice, `length_scale` and `peak` as configured. A sample is not an
+answer: nothing on the overlay, mute does not silence it, it does not wait for or cancel an
+answer being spoken, and it is never spoken in a fallback voice (that would be a lie about
+the voice). A newer `say` or `say` `stop` ends it and its reply says `"stopped": true`.
+`played` false without `stopped` is "this voice made no sound". Which output is the
+user's alone (`own_output`) stays the UI's decision; the engine plays where it is told.
+
+### `status`, and the greeting
+
+Four keys after the phase 1 ones. The Python daemon sends none of them.
+
+```
+{"ok": true, "state": "idle", "game": "star-citizen", "game_name": "Star Citizen",
+ "busy": false, "recording": false, "muted": false, "profile": "default",
+ "backend": "persistent", "model": "sonnet", "question": "", "answer": "",
+ "pinned": false, "channels": ["me"], "routes": {"ask_voice": ["me"]},
+ "key_held": false, "engine": "gamehaild", "protocol": 2,
+ "config": "/home/u/.config/gamehail/config.toml"}
+```
+
+- `key_held`: a push-to-talk key is down now. Not `recording`, which lags behind the
+  `listening` event while the microphone opens. (Done in `pipeline.rs`.)
+- `engine`, `protocol`: `"gamehaild"`, 2. Absent means the Python daemon, read as 1.
+- `config`: the file the engine runs on. A UI loads that file and `profile`, so both
+  halves read the same layers whatever `-c` either was started with.
+- `pinned` is true only while an overlay subscriber is connected to hold the answer up.
+
+### Events
+
+The seven phase 1 kinds are unchanged and go to every subscriber. `quit` gains a meaning
+for its payload: `"user"` after the `quit` command, when a UI exits too. `""`, or the
+stream simply ending (SIGTERM, a crash, a restart), means the engine is away and may come
+back: a UI stays and reconnects.
+
+Three extra kinds, only on a stream that asked for them:
+
+```
+{"kind": "key", "payload": "down"}        a push-to-talk key went down and none was held; before "listening"
+{"kind": "key", "payload": "up"}          the last held key went up; before whatever the release leads to
+{"kind": "level", "payload": "0.137"}     microphone level 0 to 1, every 45 ms while a key is held
+{"kind": "level", "payload": ""}          a key is held and the microphone has delivered nothing yet
+{"kind": "changed", "payload": "config"}  a reload was applied
+{"kind": "changed", "payload": "muted"}   mute went on or off
+{"kind": "changed", "payload": "game"}    the game module switched
+```
+
+- `key` `up` is the event the overlay lacked: a question dropped because one is already
+  being answered produces nothing else, which is why the overlay polls `key_held` today.
+- `level` costs nothing while nobody is listening, in either sense. No key held: no
+  thread, no line, no wake-up; the engine starts the 45 ms ticker on key-down and stops it
+  on key-up. No subscriber asked for `level` (`EventBus::wanted`): the ticker is not
+  started. It rides the one `subscribe` connection, about 40 bytes a line.
+- `level` is lossy: a subscriber already 8 events behind is skipped (`LEVEL_BACKLOG`), so a
+  stalled UI loses meter frames and levels never push it towards the 4096-event cut-off.
+- `changed` says "ask `status` again"; the payload says why. Unknown payloads mean the same.
+
+### Who does what in the awkward cases
+
+| case | engine | UI |
+|---|---|---|
+| UI starts before the engine | nothing | connect fails; retry after 0.25, 0.5, 1, 2, then every 5 s; tray says the engine is not running; commands raise `EngineOffline`; the settings window still edits and saves the files |
+| engine restarts while the UI runs | sends `quit` `""` or just closes | on end-of-file: `hide` if a question was on screen (so not stuck on "Listening"), key up, level none, `engine` `offline`; reconnect with the backoff above |
+| reconnected | greeting carries `state`, `key_held`, `pinned` | adopt it: `engine` `online`, `changed` `config`; replay `status` if a question is in progress; a `listening` with `key_held` false is hidden, not replayed (`SocketEngine._on_greeting`) |
+| overlay dragged, then engine restarts | nothing | the position lives in the UI process and survives |
+| two UIs | both get every event; `show-last` pins if either has an overlay | each renders; one saves and sends `reload`, the other gets `changed` `config` and reads the files |
+| UI absent | deck keys, `ask`, speech all work; `show-last` replies `{"ok": true, "pinned": false, "has_answer": true, "state": "no overlay running"}` and pins nothing; `move-overlay` replies `{"ok": true}` and shows nothing | |
+| only a tray attached | `show-last` replies `"state": "shown in the tray"`, pins nothing | shows the `show_last` payload as a notification, as now |
+| the overlay UI leaves while an answer is pinned | the pin ends: `status.pinned` false, the next `show-last` shows again | |
+| a slow UI | never waits for it: 5 s write timeout, cut off at 4096 queued events, levels skipped first | reconnects and resyncs from the greeting like any restart |
+| the engine is the Python daemon | answers `{"ok": false, "error": "unknown cmd 'subscribe'"}` | `SocketEngine._on_refused`: says the Python daemon has its own UI and exits 0, no retry |
+| the UI is the Python daemon's own | | `LocalEngine`: same interface, in-process, behaviour as today |
+| settings window alone (`gamehail settings`) | | attaches if an engine answers, else works on the files as today |
+
+### What the engine must do (Rust worker)
+
+Already done in `gamehail-control`: every type and line above, the `Engine` trait methods
+with "not supported yet" defaults, the dispatch in `server.rs`, `EventBus` with
+`subscribe_with`, `wanted`, `surface`, lossy levels and unsubscribe on drop, a UI's hang-up
+noticed without an event, `client::subscribe_with`. And in `pipeline.rs`: the four new
+`status` fields.
+
+To build, all in `rust/`:
+
+- [x] `stop_speaking`, `quit` (also wire the shutdown in `main.rs`), `devices` (with
+      readable names from `pw-dump`), `mic_test`, `say` and `stop_sample`.
+- [x] `reload` as specified, keeping the command-line overrides `main.rs` applied.
+- [x] `key` events in `trigger`, in the order given; the `level` ticker.
+- [x] `changed`: `muted` from `set_muted`, `game` from `apply_module`, `config` from
+      `reload`.
+- [x] `show-last` by `bus.surface()` instead of `overlay.enabled`: overlay pins, tray is
+      "shown in the tray", none is "no overlay running". A pin without an overlay
+      subscriber counts as not pinned, in `status` and in the next toggle.
+- [x] `open-page`: port `lab.py` (the tool calls of the last question come from
+      `backend.rs`).
+- [x] `gamehaild ctl` for the new commands; `gamehaild events --ui/--events` for testing.
+- [x] `rust/gamehaild.service`: `Wants=gamehail-ui.service`.
+- [x] Tests in `rust/crates/*/tests`, with `client::subscribe_with` as the UI's stand-in.
+
+### What the UI must do (Python worker)
+
+Already done: `src/gamehail/engine_client.py` with `EngineClient`, `LocalEngine` (all but
+samples, which stay in-process there), and `SocketEngine` with every command and the
+resync logic (`_on_greeting`, `_on_event`, `_on_disconnect`, `_on_refused`, `backoff`).
+
+To build:
+
+- [x] `SocketEngine.start`, `close`, `_run`: the reader thread and reconnecting, as its
+      docstring says.
+- [x] `ui/app.py`, `ui/tray.py`, `ui/settings.py`, `ui/voicepicker.py`, `overlay.py`: take
+      an `EngineClient` where they took the pipeline. `cmd_run` passes
+      `LocalEngine(pipeline)`, so the Python daemon behaves as before.
+- [x] `gamehail ui`: the attached UI. It must import no pipeline, model or audio module
+      (`cli.py` imports `Pipeline` at the top today; make that lazy). Surface is `overlay`
+      if `overlay.enabled`, else `tray`.
+- [x] Dispatcher: `engine` events (tray text, icon), `changed` (refresh `status`; on
+      `config` reload the config from `status.config` and apply the overlay settings,
+      `corner` changed or not), `quit`.
+- [x] Tray: labels from `status`; "Stop speaking", "Quit", "Move overlay" through the
+      client.
+- [x] Settings: Save is `save_patch` then `engine.reload()`; microphones from
+      `engine.input_devices()`; microphone test, channel test and preview through the
+      client on a worker thread when not `in_process`; `reload` after a download.
+- [x] Hotkeys: when `hotkeys.enabled`, the UI process runs `HotkeyListener` with
+      `engine.trigger`.
+- [x] `scripts/gamehail-ui.service`: `After=gamehaild.service`,
+      `Conflicts=gamehail.service`, `Restart=on-failure`.
+- [x] Tests in `tests/`, against a fake engine that speaks the lines above; the existing
+      UI tests keep passing with `LocalEngine` around their fake pipeline.
+
+### File split
+
+No file belongs to both. Neither worker installs, enables or starts a unit.
+
+| Rust worker | Python worker | nobody |
+|---|---|---|
+| `rust/**` (crates, tests, `gamehaild.service`, `Cargo.lock`) | `src/gamehail/engine_client.py`, `src/gamehail/ui/**`, `src/gamehail/overlay.py`, `src/gamehail/cli.py` | `src/gamehail/pipeline.py`, `ipc.py`, `tts.py`, `stt.py`, `kokoro.py`, `voices.py`, `hotkeys.py`, `lab.py`, `capture/`, `backends/`, `games/` |
+| | `scripts/gamehail-ui.service` (new) | `dev.gamehail.sdPlugin/**`, `scripts/gamehail.service` |
+| | `tests/**` (Python) | this section, except to tick a box |
+
+`src/gamehail/games/*.toml` are compiled into `gamehaild`; neither worker edits them. If
+the Python worker needs a sample player outside Qt for `LocalEngine.say`, it goes in a new
+file, not in `tts.py`.
+
+### The switch
+
+```
+scripts/use-engine.sh status
+scripts/use-engine.sh rust
+scripts/use-engine.sh python
+```
+
+`rust` copies the release binary and espeak-ng's data to `~/.local/lib/gamehail/`, writes the
+two unit files, stops the Python daemon and starts `gamehaild.service`, which brings
+`gamehail-ui.service` with it. It then asks the engine for its status on the socket and
+watches that the UI stays up. If either fails, or you press Ctrl-C, the files are put back and
+the engine that ran before is started. What starts at login follows the switch; if nothing
+does, that stays so. It prints each file and each `systemctl` call, and builds nothing.
+
+- The units conflict with `gamehail.service` and are ordered after it. `Conflicts=` alone gives
+  no order: the new engine could find the old one still on the socket and exit, and the UI
+  would attach to the Python daemon, stand down and stay down.
+- `gamehail-ui.service` is not `PartOf=gamehaild.service`: a restart of the engine leaves
+  the UI up, which keeps the overlay where it was dragged and is the reconnect path above.
+- The tray's Quit ends both (`quit`), each exiting 0, so `Restart=on-failure` restarts neither.
+
+`tests/test_use_engine.py` runs the script against a pretend `systemctl` in a private home.
+**It has not been run on the real systemd**; `systemd-analyze verify` finds no fault with the
+units.
+
+## Phase 2 result
+
+Measured 2026-12-23 with the game running, everything at idle priority, on a private socket:
+the release `gamehaild` as the unit starts it with a separate `gamehail ui`, against
+`gamehail run` from this branch with `stt.device = "cpu"`. The memory rows are not like for
+like: `gamehaild.service` sets three `MALLOC_*` variables and `gamehail.service` does not; see
+[Memory, like for like](#memory-like-for-like). Both had the shipped config with
+Kokoro `af_heart`, offscreen windows, the same fake `claude` (answers at once), fake player
+and fake microphone. Three runs each, alternating; load average 6 to 28. "After three" is
+three spoken questions of 2.9 s with a one-sentence answer.
+
+| | `gamehaild` + `gamehail ui` | Python daemon |
+|---|---|---|
+| engine memory, warmed (RSS + swap) | 483 to 485 MiB | 585 to 597 MiB, UI included |
+| engine memory after three questions | 511, 533, 544 MiB | 956, 959, 1,027 MiB, UI included |
+| after six | 527, 539, 553 MiB | 913, 918, 959 MiB |
+| UI process | 46, 67, 68 MiB | in the above |
+| **total after three** | **579 to 611 MiB** | **956 to 1,027 MiB** |
+| idle CPU over 40 s, of one core | engine 0.00 to 0.03%, UI 0.07 to 0.12% | 0.10 to 0.17% |
+| VRAM | 0 | 0 |
+| start to answering on the socket | 0.03 s | 0.70 to 0.92 s |
+| start to models and session warm | 0.45 to 0.54 s | 1.06 to 1.26 s |
+| key release to first audio at the player, median of 18 | 1.25 s (1.01 to 1.51) | 1.36 s (1.10 to 4.63) |
+| SIGTERM to exit | 0.06 to 0.11 s | 0.11 to 0.21 s |
+
+The key-release times overlap; the slowest Python ones are from the run at load 28. Read them
+as equal. Files were cached, so a first start after boot is slower for both.
+
+### Memory, like for like
+
+`MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=1000000 MALLOC_MMAP_THRESHOLD_=1000000` make glibc
+hand freed memory back, in either engine. Measured 2026-12-24 without the game, same setup as
+above, three runs each, alternating. RSS + swap in MiB, UI included on both sides (47 to 69 of
+the Rust figures with the settings, 39 to 69 without):
+
+| | after three questions | after six |
+|---|---|---|
+| Python daemon, as `gamehail.service` starts it | 1,011, 1,012, 1,018 | 910, 1,016, 1,019 |
+| Python daemon with the settings | 803, 819, 828 | 713, 817, 823 |
+| `gamehaild` + UI, as the units start them | 546, 580, 584 | 545, 579, 589 |
+| `gamehaild` + UI without the settings | 726, 777, 794 | 727, 754, 781 |
+
+After three questions, of the 427 to 472 MiB between the first and third row, 180 to 215 is the
+settings and **about 240 (239 to 257) is the engine**. The settings may cost the Python daemon a
+little time: median key release to first audio was 1.12 to 1.18 s with them, 0.95 to 0.99 s
+without, though the machine was also busier in those runs.
+
+The Python daemon can have its share without switching: `systemctl --user edit gamehail`, add
+
+```ini
+[Service]
+Environment=MALLOC_ARENA_MAX=2 MALLOC_TRIM_THRESHOLD_=1000000 MALLOC_MMAP_THRESHOLD_=1000000
+```
+
+and restart it. `scripts/gamehail.service` does not set them, because the fallback stays as it
+is. Not tried on the live daemon, nor with speech-to-text on the GPU.
+
+### Is switching worth it?
+
+**For speed, no. For memory, a little: try the settings above first. Not yet in any case.**
+
+- You already have what the port was expected to bring. Your config runs speech-to-text on the
+  CPU, so there is no VRAM left to win, and the installed onnxruntime is 1.32, so Kokoro is no
+  longer slow. The time from key release to sound is the same, and `claude` is most of the
+  wait in real use.
+- What the engine itself gives is about **240 MiB less memory** after a few questions, on a
+  machine that is swapping while the game runs. Another 180 to 215 MiB comes from three
+  environment variables that the Python daemon can have today, with no switch and no merge.
+  The live daemon, read from `/proc` without touching
+  it, stood at 519 MiB (482 of it swapped out, 640 peak RSS) after an unknown number of
+  questions, so your own saving may be smaller.
+- The other gain is separation: the UI can crash or restart without losing the engine, and
+  the engine without moving the overlay.
+- It costs a C++ build of 10 to 15 minutes at idle priority, two processes instead of one, and
+  an engine whose every feature exists twice. The Python venv is still needed, for the UI.
+- **Merge first.** Switching from this branch as it is would lose what is listed under
+  [Newer Python features](#newer-python-features-not-in-this-branch).
+
+### What was run
+
+The release `gamehaild` with the real `gamehail ui`, offscreen, with a tray icon forced on:
+
+- UI started before the engine; press, live microphone level, thinking, streaming and finished
+  answer; pin by deck and unpin by tray; screenshot question; the squad route on both outputs;
+  volume and voice changed in settings and heard in the next answer; microphone test; voice
+  preview and channel test kept off the squad's output; mute; cancel; Stop speaking; engine
+  killed mid-answer and restarted; UI killed and restarted mid-answer; a second UI; move
+  overlay; Quit.
+- With the real `claude` and the local codex, a handful of questions: "Where can I mine
+  Quantainium near microTech?", spoken by a synthetic voice, was answered 3.2 s after key
+  release, and Open Lab Page opened the mining map for it (in a fake browser).
+- Nothing in either half had to be fixed for that. The missing order in the unit files is the
+  one fault the integration found.
+
+Not tried: a real microphone, speaker, voice, tray icon, notification, KWin overlay or
+`/dev/input` key, and the switch itself.
+
+As in the Python daemon, Cancel silences and hides what is there but does not stop `claude`:
+if the answer is still being written, the rest of it comes back on screen and is spoken.
+
 ## Expected gain
+
+Written before the port, kept for the record. [Phase 2 result](#phase-2-result) has what came of it.
 
 The Python daemon idles at about 0.3% CPU and about 1.3 GB RSS, with 836 MiB of VRAM for
 Whisper. Answer time is dominated by the `claude` call: 2.9 s for a first turn and 1.07 s

@@ -1,12 +1,12 @@
 ---
 title: Architecture
 tags: [architecture]
-updated: 2026-09-05
+updated: 2026-12-23
 ---
 
 # Architecture
 
-One process, three threads plus Qt:
+By default one process, `gamehail run`: three threads plus Qt.
 
 1. **triggers** — the control socket (`ipc.py`) is the default one: a deck key,
    `gamehail ctl`, or any macro system sends `press` / `release`. The evdev listener
@@ -30,6 +30,32 @@ not the one after they finished the sentence.
 
 See [[backend-modes]] for the Claude CLI wiring.
 
+## Engine and UI as two processes
+
+The Rust engine, `gamehaild`, does 1 to 3 and has no windows. (It reads the `[hotkeys]`
+itself only while no UI is attached.) `gamehail ui` is 4 on its own,
+attached over the control socket:
+
+```
+gamehaild  ── one connection: status, answer, key, level, … ──►  gamehail ui
+(mic, whisper, claude, speech)  ◄── one connection per command ──  (overlay, tray, settings, hotkeys)
+```
+
+- The UI classes hold an `EngineClient` (`engine_client.py`) and never the pipeline.
+  `gamehail run` gives them the pipeline in the same process, `gamehail ui` a socket.
+- Commands have a connection each, so one that takes seconds (a microphone test, a voice
+  sample) holds up nothing. The event connection reconnects by itself, and what the engine
+  says on greeting puts the overlay back in step.
+- The UI process must stay light. `tests/test_ui_attached.py` fails if it loads a model
+  runtime, an audio library, numpy or CUDA.
+- Config files are shared: the UI writes `config.local.toml` and asks the engine to reload.
+- Next to the Python daemon, which has its own UI, `gamehail ui` ends.
+- `scripts/use-engine.sh` switches between the two arrangements, and back if the new one does
+  not answer.
+
+The messages are in the [contract](plans/specs/rust-port.md#phase-2-contract), and
+`tests/fake_engine.py` speaks them. How it looks to the user: [Tray and settings
+UI](ui.md#attached-to-an-engine).
 
 ## Speech recognition
 
