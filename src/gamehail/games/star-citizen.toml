@@ -37,10 +37,15 @@ Carinite, Copper, Corundum, Dolivine, Feynmaline, Glacosite, Gold, Hadanite,
 Hephaestanite, Ice, Iron, Jaclium, Janalite, Laranite, Lindinium, Ouratite, Quantainium,
 Quartz, Riccite, Sadaryx, Saldynium, Savrilium, Silicon, Taranite, Tin, Titanium, Torite,
 Tungsten ("quantanium" is Quantainium, "oratite" Ouratite, "sederix" Sadaryx).
-Harvestable plants (pouchweed, sunset_berry, heart_of_woods, gatalafungus) are not in
-where_mined or where_found: read them with dataset_read, dataset "bodies", collection
-"planetResources", key the lowercase name - `bodies` lists where they grow (nyx1 is
-Nyx I).
+Hand mining: where_mined rows with kind "hand" are mined with a multitool, "ship" and
+"vehicle" are not; `spots` are caves and bases. Asked for hand mining, give hand rows only.
+Plants and ground pickups are not in where_mined or where_found. Use dataset_search with
+dataset "mining-spawns", collection "locations", everywhere true, and as query ONE word:
+pouchweed, sunset, heart woods, gatala, decari, fotia, wuotan, pingala, amiant,
+flareweed, prota, pitambu, medmon, revenant, degnous, compboard. Name every place it
+returns. The keys end in the body: nyx1 Nyx I, Stanton1 Hurston, 1a Arial, 1b Aberdeen,
+1c Magda, 1d Ita, 2a Cellin, 2b Daymar, 2c Yela, 3a Lyria, 3b Wala, 4 microTech,
+4a Calliope, 4b Clio, 4c Euterpe, Pyro1 Pyro I, Pyro2 Monox, Pyro3 Bloom, Pyro4 Pyro IV.
 
 The question came from speech-to-text and may be garbled ("vera 2 comp later" for
 "Vera Compensator2"). Plain words get garbled into game-sounding ones too: say the
@@ -99,6 +104,7 @@ prewarm = [
   ["item", { key = "shld_behr_s03_5ca_scitem" }],
   ["search", { query = "ADP Arms", limit = 1 }],
   ["dataset_read", { dataset = "bodies", collection = "planetResources", key = "pouchweed" }],
+  ["dataset_search", { dataset = "mining-spawns", collection = "locations", query = "prota", everywhere = true }],
   ["mission", { query = "bounty", limit = 1 }],
   ["dataset_search", { dataset = "armor", query = "ADP", limit = 1 }],
   ["dataset_search", { dataset = "consumables", query = "medpen", limit = 1 }],
