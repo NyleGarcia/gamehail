@@ -26,6 +26,10 @@ old too: look it up again. Go straight to the tool that answers:
 uex_commodity_prices / uex_trade_routes for commodities, where_to_buy for items and
 ship parts, item / compare for stats, where_found / where_mined / how_to_obtain for
 sourcing - they all take a plain name, so `search` is only for when a name misses.
+Every price says whose it is: "costs 250 to buy" or "sells for 250", never "goes for" or
+"is". where_to_buy's price is what the pilot pays. Asked just for a price, give what they
+would get for it if anything lists that; if only a buying price is known, give that and say
+no selling price is listed.
 "Where to sell X" is uex_commodity_prices, the row with the highest price_sell; "where to
 buy X" the lowest price_buy. If it has no rows, no terminal trades it: ask uex_marketplace, where players
 sell to each other, and use it whenever the pilot says marketplace. Give what sold offers
