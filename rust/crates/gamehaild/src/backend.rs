@@ -20,18 +20,25 @@ use std::{
         LazyLock, Mutex,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use gamehail_control::config::BackendConfig;
 use log::{debug, info, warn};
 use regex::Regex;
 use serde_json::{Value, json};
+use tempfile::NamedTempFile;
 
-use crate::{find_on_path, lock, terminate};
+use crate::{bridge, find_on_path, lock, mcp, terminate};
 
 /// How long a child gets to end after SIGTERM before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
+
+/// While on the fallback server, how often the hosted one is tried again, at most.
+const RECHECK: Duration = Duration::from_secs(60);
+
+/// How long a hosted server may stay silent when asked whether it is there.
+const REACH_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// One MCP lookup that worked.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -451,13 +458,19 @@ struct Process {
     stdin: Option<ChildStdin>,
     /// Ends the turn that is reading this child, whatever else still holds its stdout.
     lines: Sender<Line>,
+    /// The MCP config written for it, if one was.
+    _config: Option<NamedTempFile>,
 }
+
+/// What to start a child with: its arguments, and the MCP config they name if that was
+/// written for it.
+type Start = (Vec<String>, Option<NamedTempFile>);
 
 impl Process {
     /// Start `argv` and a thread that pumps its stdout into a channel of its own: a
     /// replaced child's late output, and above all its end of stream, must not land in the
     /// next child's turn.
-    fn spawn(argv: &[String], stdin: Stdio) -> io::Result<(Self, Receiver<Line>)> {
+    fn spawn((argv, config): Start, stdin: Stdio) -> io::Result<(Self, Receiver<Line>)> {
         let mut child = Command::new(&argv[0])
             .args(&argv[1..])
             .stdin(stdin)
@@ -471,6 +484,7 @@ impl Process {
             child,
             stdin,
             lines: tx.clone(),
+            _config: config,
         };
         let pump = std::thread::Builder::new()
             .name("claude-stdout".to_owned())
@@ -511,6 +525,9 @@ struct Session {
     /// Overrides [`claude_bin`]; tests cannot set the environment variable, which is
     /// process-wide.
     claude: Option<PathBuf>,
+    /// This program, for [`bridge`]. Looked up once: after an update the running file has no
+    /// name any more.
+    gamehaild: Option<PathBuf>,
     /// Held briefly only, never for a turn, so [`stop`](Self::stop) always gets through.
     slot: Mutex<Slot>,
 }
@@ -526,13 +543,25 @@ impl Session {
         Self {
             cfg: Mutex::new(cfg),
             claude,
+            gamehaild: std::env::current_exe().ok(),
             slot: Mutex::default(),
         }
     }
 
-    fn argv(&self, streaming_stdin: bool) -> Result<Vec<String>, BackendError> {
+    /// The command line; with `on_fallback`, on the fallback server if there is one. Hosted
+    /// servers are reached through [`bridge`], or the child would leave its session open.
+    fn argv(&self, streaming_stdin: bool, on_fallback: bool) -> Result<Start, BackendError> {
         let claude = self.claude.clone().map_or_else(claude_bin, Ok)?;
-        Ok(build_argv(&claude, &lock(&self.cfg), streaming_stdin))
+        let mut cfg = lock(&self.cfg).clone();
+        if on_fallback && cfg.mcp_fallback.is_some() {
+            cfg.mcp_config = cfg.mcp_fallback.take();
+        }
+        let config = cfg.mcp_config.as_deref().zip(self.gamehaild.as_deref());
+        let config = config.and_then(|(config, program)| bridge::bridged(config, program));
+        if let Some(config) = &config {
+            cfg.mcp_config = Some(config.path().to_owned());
+        }
+        Ok((build_argv(&claude, &cfg, streaming_stdin), config))
     }
 
     fn timeout(&self) -> Duration {
@@ -643,7 +672,7 @@ impl Backend for Oneshot {
         on_chunk: &mut dyn FnMut(Chunk),
     ) -> Result<(), BackendError> {
         let _turn = lock(&self.turn);
-        let mut argv = self.session.argv(false)?;
+        let (mut argv, config) = self.session.argv(false, false)?;
         argv.extend(["--session-id".to_owned(), uuid::Uuid::new_v4().to_string()]);
         argv.push(compose(prompt, images));
         debug!("oneshot argv: {argv:?}");
@@ -652,7 +681,7 @@ impl Backend for Oneshot {
             if slot.closed {
                 return Err(BackendError::Closed);
             }
-            let (process, lines) = Process::spawn(&argv, Stdio::null())?;
+            let (process, lines) = Process::spawn((argv, config), Stdio::null())?;
             slot.process = Some(process);
             lines
         };
@@ -688,7 +717,13 @@ impl Backend for Oneshot {
 ///   before the next question.
 /// - **Server down from the start.** On a child's first turn a failure only marks it
 ///   stale: a second child would fail the same way and the retry would only add delay.
-///   `failed_server` is checked on warm children only.
+///   `failed_server` is checked on warm children only. With a fallback server to turn to,
+///   both are worth knowing at once, and the first question is replayed on it.
+/// - **Fallback.** With `mcp_fallback` set, a server that is really down is swapped for the
+///   fallback, and swapped back once it answers again: every failed connection is checked
+///   with a handshake, so a hiccup stays on the hosted server, and while on the fallback the
+///   hosted one is tried again at most once a minute. This is decided here, not by the
+///   model: told it might use a second server, it kept to it after a single hiccup.
 /// - **Timeout.** No line for `timeout_s` ends the turn with `[backend timeout]` and marks
 ///   the child stale, or the late answer would be read as the next question's.
 /// - **Broken pipe.** A write to a dead child's stdin restarts it and writes once more.
@@ -697,9 +732,16 @@ pub struct Persistent {
     session: Session,
     /// Held for the whole of a question.
     turn: Mutex<Turns>,
+    /// Whether the hosted servers of an `mcp.json` answer.
+    reachable: Reachable,
+    recheck: Duration,
 }
 
-/// What the asker knows about the current child. Reset when a new one starts.
+/// See [`mcp::reachable`]; tests have their own.
+pub type Reachable = Box<dyn Fn(Option<&Path>) -> bool + Send + Sync>;
+
+/// What the asker knows about the current child, reset when a new one starts, and about the
+/// servers, which is not.
 #[derive(Default)]
 struct Turns {
     lines: Option<Receiver<Line>>,
@@ -707,21 +749,63 @@ struct Turns {
     count: u32,
     /// Why this child must not take another question.
     stale: Option<String>,
+    /// The next child gets `mcp_fallback` instead of `mcp_config`.
+    on_fallback: bool,
+    /// When the hosted server was last tried.
+    checked: Option<Instant>,
 }
 
 impl Persistent {
     pub fn new(cfg: BackendConfig) -> Self {
+        Self::with(Session::new(cfg, None))
+    }
+
+    fn with(session: Session) -> Self {
         Self {
-            session: Session::new(cfg, None),
+            session,
             turn: Mutex::default(),
+            reachable: Box::new(|config| mcp::reachable(config, REACH_TIMEOUT)),
+            recheck: RECHECK,
         }
     }
 
     /// [`new`](Self::new) with the `claude` program named.
     pub fn with_claude(cfg: BackendConfig, claude: PathBuf) -> Self {
-        Self {
-            session: Session::new(cfg, Some(claude)),
-            turn: Mutex::default(),
+        Self::with(Session::new(cfg, Some(claude)))
+    }
+
+    /// Another way to tell whether the hosted server is there, and how often to look while on
+    /// the fallback.
+    #[must_use]
+    pub fn checking(mut self, reachable: Reachable, recheck: Duration) -> Self {
+        (self.reachable, self.recheck) = (reachable, recheck);
+        self
+    }
+
+    /// The gamehaild that children reach hosted servers through, when it is not this program.
+    #[must_use]
+    pub fn bridging(mut self, gamehaild: PathBuf) -> Self {
+        self.session.gamehaild = Some(gamehaild);
+        self
+    }
+
+    fn has_fallback(&self) -> bool {
+        lock(&self.session.cfg).mcp_fallback.is_some()
+    }
+
+    /// Hosted server or fallback, by whether the hosted one answers right now
+    /// (`_pick_server`).
+    fn pick_server(&self, turns: &mut Turns) {
+        if !self.has_fallback() {
+            return;
+        }
+        let hosted = lock(&self.session.cfg).mcp_config.clone();
+        let on_fallback = !(self.reachable)(hosted.as_deref());
+        turns.checked = Some(Instant::now());
+        if turns.on_fallback != on_fallback {
+            turns.on_fallback = on_fallback;
+            let which = if on_fallback { "fallback" } else { "hosted" };
+            warn!("game data now comes from the {which} server");
         }
     }
 
@@ -732,14 +816,11 @@ impl Persistent {
             return Err(BackendError::Closed);
         }
         if !slot.process.as_mut().is_some_and(Process::running) {
-            let argv = self.session.argv(true)?;
-            debug!("persistent argv: {argv:?}");
-            let (process, lines) = Process::spawn(&argv, Stdio::piped())?;
+            let start = self.session.argv(true, turns.on_fallback)?;
+            debug!("persistent argv: {:?}", start.0);
+            let (process, lines) = Process::spawn(start, Stdio::piped())?;
             slot.process = Some(process);
-            *turns = Turns {
-                lines: Some(lines),
-                ..Turns::default()
-            };
+            (turns.lines, turns.count, turns.stale) = (Some(lines), 0, None);
         }
         let stdin = slot.process.as_mut().and_then(|p| p.stdin.as_mut());
         let stdin = stdin
@@ -767,13 +848,15 @@ impl Persistent {
         }
         let reused = turns.count > 0;
         turns.count += 1;
+        // With a fallback to turn to, a server that is down is worth knowing at once.
+        let swappable = self.has_fallback() && !turns.on_fallback;
         let Turns { lines, stale, .. } = turns;
         let lines = lines.as_ref().ok_or(BackendError::Closed)?; // set by send
         let mut watch = McpWatch::new();
         let on_event = |event: &Value, streamed: bool| {
             // A server that is down from a child's very first turn is simply down, and the
             // CLI keeps reconnecting on its own: another restart would only add delay.
-            let dropped = if reused {
+            let dropped = if reused || swappable {
                 McpWatch::failed_server(event)
             } else {
                 None
@@ -782,7 +865,7 @@ impl Persistent {
             *stale = Some(reason.clone());
             // Only a warm child can hold a dead session; on a new one the server is simply
             // down, and a second child would fail the same way.
-            (reused && may_retry && !streamed).then_some(reason)
+            ((reused || swappable) && may_retry && !streamed).then_some(reason)
         };
         match read_turn(lines, self.session.timeout(), on_event, on_chunk) {
             TurnEnd::Done => Ok(None),
@@ -807,7 +890,16 @@ impl Backend for Persistent {
         let max_turns = lock(&self.session.cfg).max_turns;
         if let Some(reason) = turns.stale.take() {
             warn!("restarting claude session before this question: {reason}");
+            self.pick_server(&mut turns);
             self.session.stop();
+        } else if turns.on_fallback
+            && self.has_fallback()
+            && turns.checked.is_none_or(|at| at.elapsed() > self.recheck)
+        {
+            self.pick_server(&mut turns);
+            if !turns.on_fallback {
+                self.session.stop();
+            }
         } else if max_turns > 0 && turns.count >= max_turns {
             info!("persistent session hit max_turns={max_turns}, restarting");
             self.session.stop();
@@ -815,6 +907,7 @@ impl Backend for Persistent {
         let line = user_line(prompt, images);
         if let Some(lost) = self.turn(&mut turns, &line, true, on_chunk)? {
             warn!("restarting claude session and retrying the question: {lost}");
+            self.pick_server(&mut turns);
             self.session.stop();
             self.turn(&mut turns, &line, false, on_chunk)?;
         }

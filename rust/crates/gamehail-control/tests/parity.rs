@@ -73,6 +73,7 @@ const CONFIGS: &[(&str, &str, &str, Option<&str>)] = &[
         [backend]
         mode = "oneshot"
         mcp_config = "~/x/mcp.json"
+        mcp_fallback = "rel/./local.json"
         system_prompt = "short"
         allowed_tools = ["Read", "mcp__x"]
         restricted = false
@@ -381,23 +382,14 @@ fn game_modules_load_to_the_same_values() {
                 .source
                 .clone()
                 .unwrap_or_else(|| path("bundled").join(format!("{id}.toml")));
-            let mut entry = json!({
+            let entry = json!({
                 "id": m.id, "name": m.name, "detect": m.detect,
                 "system_prompt": m.system_prompt, "allowed_tools": m.allowed_tools,
                 "vocabulary": m.vocabulary, "pronounce": m.pronounce, "mcp": m.mcp,
-                "mcp_config": m.mcp_config, "model": m.model, "effort": m.effort,
+                "mcp_config": m.mcp_config, "mcp_fallback": m.mcp_fallback,
+                "prewarm": m.prewarm, "names_tool": m.names_tool, "model": m.model, "effort": m.effort,
                 "lab": m.lab, "source": source, "mcp_path": mcp_path, "mcp_file": mcp_file,
             });
-            // Python has these fields from 078f6dd and eb031a7 on; the tree beside us may be
-            // older.
-            for (key, value) in [
-                ("prewarm", json!(m.prewarm)),
-                ("names_tool", json!(m.names_tool)),
-            ] {
-                if want["modules"][id].get(key).is_some() {
-                    entry[key] = value;
-                }
-            }
             found.insert(id.clone(), entry);
         }
         let processes: Vec<String> = serde_json::from_value(job["processes"].clone()).unwrap();
@@ -478,7 +470,7 @@ fn the_socket_gives_the_same_replies() {
         reader.read_line(&mut reply).unwrap();
         let reply: serde_json::Map<String, Value> = serde_json::from_str(&reply).unwrap();
         // What `status` gained in phase 2 comes after everything Python sends.
-        let phase_2 = ["key_held", "engine", "protocol", "config"];
+        let phase_2 = ["key_held", "engine", "protocol", "config", "warmup"];
         let known = reply
             .into_iter()
             .filter(|(key, _)| !phase_2.contains(&key.as_str()));
@@ -501,6 +493,7 @@ fn the_socket_gives_the_same_replies() {
 fn the_python_daemon_shrugs_at_the_phase_2_commands() {
     const NEW: &[&str] = &[
         r#"{"cmd": "subscribe", "ui": "overlay", "events": ["key", "level", "changed"]}"#,
+        r#"{"cmd": "unpin"}"#,
         r#"{"cmd": "reload"}"#,
         r#"{"cmd": "quit"}"#,
         r#"{"cmd": "devices"}"#,
@@ -514,19 +507,19 @@ fn the_python_daemon_shrugs_at_the_phase_2_commands() {
     let job = json!([{"kind": "protocol", "socket": dir.path().join("py.sock"), "lines": NEW}]);
     let replies = &ask_python(python(), &job)[0];
     let replies = replies.as_array().expect("replies");
-    for (line, reply) in NEW.iter().zip(replies).take(7) {
+    for (line, reply) in NEW.iter().zip(replies).take(8) {
         let name = line.split('"').nth(3).unwrap();
         let refusal = json!([["ok", false], ["error", format!("unknown cmd '{name}'")]]);
         assert_same(line, &refusal, reply);
     }
-    assert_same(NEW[7], &json!([["ok", true]]), &replies[7]);
+    assert_same(NEW[8], &json!([["ok", true]]), &replies[8]);
     // Still serving, and the stub was not muted, reset or asked anything on the way.
-    assert_eq!(replies[8][0], json!(["ok", true]));
+    assert_eq!(replies[9][0], json!(["ok", true]));
 
     // The same lines to an engine that knows the names and can do none of it yet.
     let path = dir.path().join("rs.sock");
     let _server = ControlServer::start(&path, Stub::new(), EventBus::new()).unwrap();
-    for line in &NEW[1..8] {
+    for line in &NEW[1..9] {
         let mut stream = UnixStream::connect(&path).unwrap();
         stream.write_all(format!("{line}\n").as_bytes()).unwrap();
         let mut reply = String::new();

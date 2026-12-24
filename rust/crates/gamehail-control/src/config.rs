@@ -57,6 +57,9 @@ pub struct BackendConfig {
     pub model: String,
     /// Set from the active game module, not by hand. `~` expanded.
     pub mcp_config: Option<PathBuf>,
+    /// Used instead of `mcp_config` while its hosted server cannot be reached. It should
+    /// give the server the same name, so the prompt and `allowed_tools` fit both.
+    pub mcp_fallback: Option<PathBuf>,
     pub system_prompt: String,
     pub allowed_tools: Vec<String>,
     pub permission_mode: String,
@@ -75,6 +78,7 @@ impl Default for BackendConfig {
             mode: "persistent".into(),
             model: "sonnet".into(),
             mcp_config: None,
+            mcp_fallback: None,
             system_prompt: "You are a live in-game assistant. The user is playing and cannot \
                             read long text. Answer in at most 3 short sentences, numbers first, \
                             no preamble, no markdown. Use the game MCP tools for any factual \
@@ -411,6 +415,7 @@ pub fn from_layers(
 
     let mut backend: BackendConfig = section(&layers, "backend")?;
     expand(&mut backend.mcp_config);
+    expand(&mut backend.mcp_fallback);
     for dir in &mut backend.add_dirs {
         *dir = expand_path(dir);
     }

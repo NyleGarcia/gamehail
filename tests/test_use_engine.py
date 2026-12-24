@@ -139,6 +139,21 @@ CRASHES = "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\n"
 SILENT = "#!/bin/sh\n[ \"$1\" = --version ] || exec sleep 60\n"
 
 
+def warming(then: str, after: float = 0.5, tts: str = "ready") -> str:
+    """A gamehaild that answers at once and is done loading `after` seconds later."""
+    later = f"signal.signal(signal.SIGALRM, done); signal.setitimer(signal.ITIMER_REAL, {after})"
+    return GAMEHAILD.replace("EXTRA = {'engine': 'gamehaild'}", f'''import os, signal
+EXTRA = {{'engine': 'gamehaild', 'warmup': {{'stt': 'loading', 'tts': {tts!r}}}}}
+def done(*_):
+    {then}
+{later}''')
+
+
+READY = "EXTRA['warmup']['stt'] = 'ready'"
+NO_MODEL = "EXTRA['warmup']['stt'] = 'failed: speech model x is not downloaded'"
+CRASH = "os.unlink(path); os._exit(1)"  # the stand-in for Python cannot take over a socket file
+
+
 def program(path: Path, body: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = path.with_suffix(".tmp")  # the old one may be running
@@ -284,6 +299,34 @@ def test_an_engine_that_does_not_answer_is_undone(machine, program_does):
     assert machine.ask() == "python"
     assert machine.up() == ["gamehail"]
     assert machine.at_login() == ["gamehail"]
+    assert machine.files() == before
+
+
+def test_the_switch_waits_for_the_speech_models(machine):
+    machine.python_runs()
+    program(machine.built, warming(READY, after=1.5))
+    started = time.monotonic()
+    machine.use("rust")
+    assert time.monotonic() - started > 1.5 + 0.5, "the UI is watched after that"
+    assert machine.up() == ["gamehaild", "gamehail-ui"]
+    assert "answering              rust (" in machine.use("status")
+
+
+@pytest.mark.parametrize("engine, said", [
+    (warming(NO_MODEL), "rust, but speech-to-text failed: speech model x is not downloaded"),
+    (warming(READY, tts="failed: no voice"), "rust, but speech failed: no voice"),
+    (warming(CRASH), "gamehaild.service is not staying up"),
+    (warming("pass"), "answering: rust, loading its speech models"),
+    (warming(CRASH, 1.2).replace("'loading'", "'ready'"),
+     "gamehaild.service is not staying up"),
+], ids=["no model", "no voice", "crashes loading", "loads forever", "crashes after loading"])
+def test_an_engine_that_cannot_hear_or_speak_is_undone(machine, engine, said):
+    machine.python_runs()
+    before = machine.files()
+    program(machine.built, engine)
+    assert said in machine.use("rust", expect=1, GAMEHAIL_UI_SETTLE="3")
+    assert machine.ask() == "python"
+    assert machine.up() == ["gamehail"] and machine.at_login() == ["gamehail"]
     assert machine.files() == before
 
 

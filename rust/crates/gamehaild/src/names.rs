@@ -8,7 +8,6 @@
 //! stands alone.
 
 use std::{
-    collections::BTreeMap,
     fs, io,
     path::{Path, PathBuf},
     sync::LazyLock,
@@ -18,7 +17,10 @@ use gamehail_control::games::GameModule;
 use log::warn;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{
+    Map, Value,
+    ser::{PrettyFormatter, Serializer},
+};
 
 /// These go into the system prompt, so take names only: short, plain, and not many.
 static NAME: LazyLock<Regex> =
@@ -32,8 +34,8 @@ pub struct Names {
     pub build: String,
     pub ores: Vec<String>,
     pub harvestables: Vec<String>,
-    /// Written form -> spoken form.
-    pub spoken: BTreeMap<String, String>,
+    /// Written form -> spoken form, both text; in the server's order.
+    pub spoken: Map<String, Value>,
 }
 
 /// `<cache>/names-<module id>.json`
@@ -49,7 +51,8 @@ pub fn load(cache: &Path, module_id: &str) -> Names {
         .unwrap_or_default()
 }
 
-/// Store it; whether it differs from what was there.
+/// Store it as the Python daemon does (`json.dumps(..., indent=1)`), so that neither rewrites
+/// the other's file; whether it differs from what was there.
 pub fn save(cache: &Path, module_id: &str, names: &Names) -> io::Result<bool> {
     if load(cache, module_id) == *names {
         return Ok(false);
@@ -57,7 +60,10 @@ pub fn save(cache: &Path, module_id: &str, names: &Names) -> io::Result<bool> {
     fs::create_dir_all(cache)?;
     let path = cache_path(cache, module_id);
     let new = path.with_extension("tmp");
-    fs::write(&new, serde_json::to_vec_pretty(names)?)?;
+    let mut text = Vec::new();
+    let format = PrettyFormatter::with_indent(b" ");
+    names.serialize(&mut Serializer::with_formatter(&mut text, format))?;
+    fs::write(&new, text)?;
     fs::rename(new, path)?;
     Ok(true)
 }
@@ -89,7 +95,7 @@ pub fn parse(result: &Value) -> Option<Names> {
     let spoken = spoken.filter_map(|entry| {
         let written = entry["written"].as_str().filter(is_name)?;
         let say = entry["say"].as_str().filter(is_name)?;
-        Some((written.to_owned(), say.to_owned()))
+        Some((written.to_owned(), Value::from(say)))
     });
     Some(Names {
         build: match &data["build"] {
@@ -147,8 +153,10 @@ pub fn extend(mut module: GameModule, names: &Names) -> GameModule {
     module.vocabulary = vocabulary;
     // The file wins.
     for (written, say) in &names.spoken {
-        let entry = module.pronounce.entry(written.clone());
-        entry.or_insert_with(|| say.clone());
+        if let Some(say) = say.as_str() {
+            let entry = module.pronounce.entry(written.clone());
+            entry.or_insert_with(|| say.to_owned());
+        }
     }
     module
 }

@@ -79,6 +79,7 @@ def test_every_command_is_the_contracts_line(rig):
     c.set_muted(True)
     assert c.toggle_last_answer() == ec.ShowLast(False, True, "shown in the tray")
     c.move_overlay()
+    c.overlay_dismissed()
     assert c.reload() == ec.Reloaded()
     assert c.input_devices() == [ec.InputDevice("alsa_input.yeti", "Blue Yeti")]
     assert c.mic_test("", 3.0) == ec.MicResult(0.42, 3.0, "testing one two")
@@ -89,7 +90,8 @@ def test_every_command_is_the_contracts_line(rig):
         {"cmd": "press", "action": "ask_voice"}, {"cmd": "release", "action": "ask_voice"},
         {"cmd": "cancel"}, {"cmd": "ask", "text": "eta", "route": "ask_broadcast"},
         {"cmd": "cancel", "speech_only": True}, {"cmd": "reset"}, {"cmd": "mute", "on": True},
-        {"cmd": "show-last"}, {"cmd": "move-overlay"}, {"cmd": "reload"}, {"cmd": "devices"},
+        {"cmd": "show-last"}, {"cmd": "move-overlay"}, {"cmd": "unpin"}, {"cmd": "reload"},
+        {"cmd": "devices"},
         {"cmd": "mic-test", "device": "", "seconds": 3.0}, {"cmd": "say", "stop": True},
         {"cmd": "quit"}]
 

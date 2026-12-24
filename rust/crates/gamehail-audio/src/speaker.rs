@@ -253,10 +253,10 @@ impl Speaker {
     /// Load Kokoro before the first answer needs it: renders `Ready.` in the first enabled
     /// channel's Kokoro voice and discards it. Nothing is played. No-op when speech is off
     /// or no enabled channel uses Kokoro.
-    pub fn warmup(&self) {
+    pub fn warmup(&self) -> Result<(), AudioError> {
         let cfg = self.inner.config();
         if !cfg.enabled {
-            return;
+            return Ok(());
         }
         let voice = cfg
             .channels
@@ -264,11 +264,10 @@ impl Speaker {
             .filter(|channel| channel.enabled)
             .filter_map(|channel| voice_for(&cfg, channel))
             .find(|voice| is_kokoro(voice));
-        if let Some(voice) = voice
-            && let Err(error) = lock(&self.inner.renderer).render("Ready.", voice, &cfg)
-        {
-            log::warn!("speech warm-up failed: {error}");
+        if let Some(voice) = voice {
+            lock(&self.inner.renderer).render("Ready.", voice, &cfg)?;
         }
+        Ok(())
     }
 
     /// `mute`: speech on or off without touching the queue (the caller cancels).

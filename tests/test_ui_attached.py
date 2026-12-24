@@ -23,7 +23,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PyQt6")
 
 from fake_engine import FakeEngine  # noqa: E402
-from PyQt6 import QtWidgets  # noqa: E402
+from PyQt6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 from gamehail import config, engine_client, gamemodules, kokoro, voices  # noqa: E402
 from gamehail.overlay import Overlay  # noqa: E402
@@ -212,6 +212,19 @@ def test_a_frozen_engine_does_not_freeze_the_ui(rig):
 
 
 # -- the tray --------------------------------------------------------------------------
+
+
+def test_a_right_click_ends_the_pin_on_the_engine(rig):
+    ui, fake = attach(rig)
+    ui.engine.toggle_last_answer()
+    pump(lambda: ui.overlay.pinned and ui.engine.status().pinned)
+    where, button = QtCore.QPointF(5, 5), QtCore.Qt.MouseButton.RightButton
+    ui.overlay.mousePressEvent(QtGui.QMouseEvent(
+        QtCore.QEvent.Type.MouseButtonPress, where, where, button, button,
+        QtCore.Qt.KeyboardModifier.NoModifier))
+    assert not ui.overlay.isVisible()  # at once, whatever the engine is doing
+    pump(lambda: not fake.state["pinned"] and not ui.engine.status().pinned)
+    assert fake.commands() == ["show-last", "unpin"]
 
 
 def test_the_tray_asks_the_engine(rig):

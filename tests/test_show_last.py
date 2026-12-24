@@ -12,7 +12,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 pytest.importorskip("PyQt6")
 
-from PyQt6 import QtWidgets  # noqa: E402
+from PyQt6 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 from gamehail import pipeline as pipeline_mod  # noqa: E402
 from gamehail.config import Config, OverlayConfig  # noqa: E402
@@ -52,6 +52,24 @@ def rig(monkeypatch):
     yield pipe, overlay, ui, backend
     overlay.hide()
     ui.setParent(None)
+
+
+def right_click(overlay):
+    where = QtCore.QPointF(5, 5)
+    button = QtCore.Qt.MouseButton.RightButton
+    overlay.mousePressEvent(QtGui.QMouseEvent(
+        QtCore.QEvent.Type.MouseButtonPress, where, where, button, button,
+        QtCore.Qt.KeyboardModifier.NoModifier))
+
+
+def test_a_right_click_ends_the_pin(rig):
+    pipe, overlay, ui, _ = rig
+    pipe.ask("where is the shop")
+    pipe.toggle_last_answer()
+    ui.drain()
+    right_click(overlay)
+    assert not overlay.isVisible() and not pipe.pinned
+    assert pipe.toggle_last_answer()["state"] == "pinned"   # shown again, not "hidden"
 
 
 def test_pins_question_and_answer_without_a_timer_then_hides(rig):

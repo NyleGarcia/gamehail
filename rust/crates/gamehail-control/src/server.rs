@@ -100,6 +100,12 @@ pub trait Engine: Send + Sync + 'static {
         unsupported()
     }
 
+    /// Take a pinned answer down everywhere; nothing when none is up. What a UI sends when
+    /// the user has right-clicked its overlay away.
+    fn unpin(&self) -> Result<(), String> {
+        unsupported()
+    }
+
     /// Read the config files again (same file, same profile, the same command-line
     /// overrides on top) and apply what can change live: channels, routes, voices, speed
     /// and peak, `tts.enabled`, the microphone, screenshots, the game override (switching
@@ -451,6 +457,7 @@ pub fn handle(command: Command, engine: &Arc<dyn Engine>) -> Reply {
         Command::Status => Reply::Status(Box::new(engine.status())),
         Command::Subscribe(_) => Reply::Error("subscribe needs its own connection".to_owned()),
         Command::StopSpeaking => done(engine.stop_speaking()),
+        Command::Unpin => done(engine.unpin()),
         Command::Quit => done(engine.quit()),
         Command::StopSample => done(engine.stop_sample()),
         Command::Reload => engine.reload().map_or_else(Reply::Error, Reply::Reloaded),

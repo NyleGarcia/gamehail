@@ -23,6 +23,7 @@ FIELDS = {  # command -> the fields the contract gives it
     "cancel": {"speech_only"}, "reset": set(), "mute": {"on"}, "move-overlay": set(),
     "show-last": set(), "open-page": set(), "status": set(), "subscribe": {"ui", "events"},
     "reload": set(), "quit": set(), "devices": set(), "mic-test": {"device", "seconds"},
+    "unpin": set(),
     "say": {"sentences", "target", "app_name", "volume", "voice", "length_scale", "peak",
             "stop"},
 }
@@ -177,6 +178,9 @@ class FakeEngine:
             return {"ok": True, "muted": msg["on"]}
         if cmd == "move-overlay":
             self.emit("move_overlay")
+        if cmd == "unpin" and self.state["pinned"]:
+            self.state["pinned"] = False
+            self.emit("hide")
         if cmd == "show-last":
             self.state["pinned"] = "overlay" in self.surfaces
             self.emit("show_last", json.dumps({"question": "where", "answer": "Area18"}))

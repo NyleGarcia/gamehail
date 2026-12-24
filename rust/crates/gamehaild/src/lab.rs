@@ -563,13 +563,8 @@ pub type Fetch = Arc<dyn Fn(&str) -> Result<Value, FetchError> + Send + Sync>;
 
 /// [`Fetch`] over HTTP(S), checking certificates against the system's.
 pub fn http_fetch() -> Fetch {
-    use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
-    let tls = TlsConfig::builder()
-        .provider(TlsProvider::NativeTls)
-        .root_certs(RootCerts::PlatformVerifier)
-        .build();
     let config = ureq::Agent::config_builder()
-        .tls_config(tls)
+        .tls_config(crate::mcp::system_tls())
         .timeout_connect(Some(FETCH_TIMEOUT))
         .timeout_recv_response(Some(FETCH_TIMEOUT))
         .timeout_global(Some(FETCH_LIMIT))

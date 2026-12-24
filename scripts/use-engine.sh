@@ -8,8 +8,8 @@
 #   scripts/use-engine.sh python    switch back
 #
 # A switch is checked by asking the new engine for its status on the control socket. If it
-# does not answer, or its overlay and tray do not stay up, every file is put back and the
-# engine that ran before is started again. Exit status: 0 switched, 1 not switched (and put
+# does not answer, cannot load its speech models, or its overlay and tray do not stay up,
+# every file is put back and the engine that ran before is started again. Exit status: 0 switched, 1 not switched (and put
 # back), 2 not switched and the engine before it did not come back either.
 #
 # It writes only these, and only when they differ, and says so each time:
@@ -24,7 +24,7 @@ UNITS=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 LIB=${GAMEHAIL_LIB:-$HOME/.local/lib/gamehail}
 TARGET=${CARGO_TARGET_DIR:-$REPO/rust/target}/release
 SOCKET=${GAMEHAIL_SOCKET:-${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/gamehail.sock}
-ANSWER_S=${GAMEHAIL_SWITCH_TIMEOUT:-90}  # Python loads its models before it opens the socket
+ANSWER_S=${GAMEHAIL_SWITCH_TIMEOUT:-90}  # until the speech models are loaded
 UI_S=${GAMEHAIL_UI_SETTLE:-6}            # a UI that cannot start has restarted by then
 
 say() { printf '%s\n' "$*"; }
@@ -36,6 +36,8 @@ active() { case $(prop "$1" ActiveState) in active|activating|reloading) ;; *) f
 enabled() { [ "$(sc is-enabled "$1" 2>/dev/null)" = enabled ]; }
 
 # Which engine is on the socket: "rust", "python", or nothing. $1 is the most to wait, in s.
+# The Rust engine answers before it can hear or speak, and then says so: "rust, loading its
+# speech models" or "rust, but speech-to-text failed: why". (Python loads before it answers.)
 answering() {
   python3 -I - "$SOCKET" "${1:-5}" <<'PY' 2>/dev/null
 import json, socket, sys
@@ -45,7 +47,15 @@ with socket.socket(socket.AF_UNIX) as s:
     s.sendall(b'{"cmd": "status"}\n')
     reply = json.loads(s.makefile().readline())
 if reply.get("ok"):
-    print("rust" if reply.get("engine") == "gamehaild" else "python")
+    said = "rust" if reply.get("engine") == "gamehaild" else "python"
+    warmup = reply.get("warmup") or {}  # an older gamehaild has none
+    parts = [(name, warmup.get(key)) for key, name in (("stt", "speech-to-text"), ("tts", "speech"))]
+    failed = [f"{name} {state}" for name, state in parts if state and state.startswith("failed")]
+    if failed:
+        said += ", but " + " and ".join(failed)
+    elif any(state == "loading" for _, state in parts):
+        said += ", loading its speech models"
+    print(" ".join(said.split()))
 PY
 }
 
@@ -125,19 +135,24 @@ install_python() {
 
 run() { say "  systemctl --user $*"; sc "$@"; }
 
-# Whether $1 (an engine) answers before the time is up. Stops waiting when it has given up.
+# Whether $1 (an engine) answers, with its speech models loaded, before the time is up. Stops
+# waiting when it has given up.
 comes_up() {
-  local engine=$1 unit=gamehail end=$((SECONDS + ANSWER_S))
+  local engine=$1 unit=gamehail end=$((SECONDS + ANSWER_S)) now=""
   [ "$engine" = rust ] && unit=gamehaild
   while [ $SECONDS -lt $end ]; do
-    [ "$(answering)" = "$engine" ] && return 0
     if ! active $unit || [ "$(prop $unit NRestarts)" -gt 0 ] 2>/dev/null; then
       say "  $unit.service is not staying up (see: journalctl --user -u $unit -n 30)"
       return 1
     fi
+    now=$(answering)
+    case $now in
+      "$engine") return 0 ;;
+      "$engine, but "*) say "  $now"; return 1 ;;
+    esac
     sleep 0.3
   done
-  say "  no answer on $SOCKET within $ANSWER_S s"
+  say "  not ready on $SOCKET within $ANSWER_S s; answering: ${now:-nothing}"
   return 1
 }
 
@@ -170,7 +185,8 @@ start() {  # rust | python
   if [ "$1" = rust ]; then
     # A unit that failed before would be refused, or counted as restarting now.
     sc reset-failed gamehaild gamehail-ui 2>/dev/null
-    run start gamehaild && comes_up rust && ui_stays
+    # Asked again at the end: it may have crashed while the UI was being watched.
+    run start gamehaild && comes_up rust && ui_stays && comes_up rust
   else
     sc reset-failed gamehail 2>/dev/null
     run start gamehail && comes_up python

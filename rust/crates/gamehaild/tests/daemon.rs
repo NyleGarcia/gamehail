@@ -67,6 +67,7 @@ impl Home {
             .env("HOME", self.dir.path())
             .env("XDG_CONFIG_HOME", self.path("config"))
             .env("XDG_DATA_HOME", self.path("data"))
+            .env("XDG_CACHE_HOME", self.path("cache"))
             .env("XDG_RUNTIME_DIR", self.dir.path())
             .env("GAMEHAIL_SOCKET", self.path("private.sock"))
             .env("GAMEHAIL_CLAUDE_BIN", self.claude.program())
@@ -180,6 +181,7 @@ print(json.dumps(out))
     );
     assert_eq!(got["before"]["state"], "idle");
     assert_eq!(got["before"]["game"], "generic");
+    assert_eq!(got["before"]["warmup"], json!({"stt": "", "tts": ""}));
     assert_eq!(
         got["none"],
         json!({"ok": true, "pinned": false, "has_answer": false, "state": "no answer yet"})
@@ -481,6 +483,16 @@ fn warming_up_asks_claude_and_shows_nothing() {
     assert_eq!(
         (&status["state"], &status["answer"]),
         (&json!("idle"), &json!(""))
+    );
+    // It answers, but it cannot hear: that is not to pass for a working engine.
+    let failed = status["warmup"]["stt"].as_str().unwrap();
+    assert!(
+        failed.starts_with("failed: ") && failed.contains("is not downloaded"),
+        "{failed}"
+    );
+    assert_eq!(
+        status["warmup"]["tts"], "ready",
+        "no voice, so nothing to load"
     );
 }
 

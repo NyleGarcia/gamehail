@@ -11,7 +11,10 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+    },
     time::{Duration, Instant},
 };
 
@@ -400,6 +403,122 @@ fn the_child_is_recycled_after_max_turns() {
         fake.asked(),
         asked(&[(0, "a"), (0, "b"), (1, "c"), (1, "d")])
     );
+}
+
+// -- fallback server ----------------------------------------------------------
+struct Spare {
+    fake: Fake,
+    /// Whether the hosted server answers.
+    up: Arc<AtomicBool>,
+    checks: Arc<AtomicUsize>,
+}
+
+fn spare(children: Value, up: bool, recheck: Duration) -> Spare {
+    let cfg = BackendConfig {
+        mcp_config: Some("/hosted.json".into()),
+        mcp_fallback: Some("/spare.json".into()),
+        ..config(20.0)
+    };
+    let mut fake = fake_with(children, cfg.clone());
+    let up = Arc::new(AtomicBool::new(up));
+    let checks = Arc::new(AtomicUsize::new(0));
+    let (answers, counted) = (Arc::clone(&up), Arc::clone(&checks));
+    let probe = move |config: Option<&Path>| {
+        assert_eq!(config, Some(Path::new("/hosted.json")));
+        counted.fetch_add(1, SeqCst);
+        answers.load(SeqCst)
+    };
+    let backend = Persistent::with_claude(cfg, fake.claude.program());
+    fake.backend = Arc::new(backend.checking(Box::new(probe), recheck));
+    Spare { fake, up, checks }
+}
+
+impl Spare {
+    /// The `--mcp-config` of each child.
+    fn used(&self) -> Vec<String> {
+        let config = |argv: Value| {
+            let argv: Vec<String> = serde_json::from_value(argv).unwrap();
+            let at = argv.iter().position(|a| a == "--mcp-config").unwrap();
+            argv[at + 1].clone()
+        };
+        self.fake.claude.argv().into_iter().map(config).collect()
+    }
+}
+
+const NEVER: Duration = Duration::from_secs(3600);
+
+#[test]
+fn a_hiccup_stays_on_the_hosted_server() {
+    let plan = json!([[answer("one"), turn(dead(), "")], [answer("two")]]);
+    let spare = spare(plan, true, NEVER);
+    assert_eq!(["q1", "q2"].map(|q| spare.fake.ask(q)), ["one", "two"]);
+    assert_eq!(spare.used(), ["/hosted.json", "/hosted.json"]);
+}
+
+#[test]
+fn a_server_that_is_down_is_swapped_out_and_back() {
+    let plan = json!([
+        [answer("one"), turn(dead(), "")],
+        [answer("two"), answer("three")],
+        [answer("four")]
+    ]);
+    let spare = spare(plan, true, Duration::from_millis(300));
+    assert_eq!(spare.fake.ask("q1"), "one");
+    spare.up.store(false, SeqCst);
+    assert_eq!(spare.fake.ask("q2"), "two");
+    assert_eq!(spare.checks.load(SeqCst), 1);
+    std::thread::sleep(Duration::from_millis(350));
+    assert_eq!(spare.fake.ask("q3"), "three", "still down: the same child");
+    assert_eq!(spare.checks.load(SeqCst), 2);
+    spare.up.store(true, SeqCst);
+    std::thread::sleep(Duration::from_millis(350));
+    assert_eq!(spare.fake.ask("q4"), "four");
+    assert_eq!(
+        spare.used(),
+        ["/hosted.json", "/spare.json", "/hosted.json"]
+    );
+}
+
+#[test]
+fn the_hosted_server_is_not_tried_before_every_question() {
+    let plan = json!([[turn(dead(), "")], [answer("1"), answer("2"), answer("3")]]);
+    let spare = spare(plan, false, NEVER);
+    assert_eq!(["a", "b", "c"].map(|q| spare.fake.ask(q)), ["1", "2", "3"]);
+    assert_eq!(spare.checks.load(SeqCst), 1);
+}
+
+#[test]
+fn a_server_down_at_the_first_question_is_swapped_at_once() {
+    let missing = json!([server("failed", "dynamic"), text("no data"), result("")]);
+    for down in [turn(dead(), "service down"), missing] {
+        let spare = spare(json!([[down], [answer("from the spare")]]), false, NEVER);
+        assert_eq!(spare.fake.ask("q1"), "from the spare");
+        assert_eq!(spare.used(), ["/hosted.json", "/spare.json"]);
+    }
+}
+
+#[test]
+fn a_failing_fallback_is_not_retried_forever() {
+    let down = turn(dead(), "service down");
+    let spare = spare(json!([[down], [down]]), false, NEVER);
+    assert_eq!(spare.fake.ask("q1"), "service down");
+    assert_eq!(spare.used(), ["/hosted.json", "/spare.json"]);
+}
+
+/// The next game may have no fallback; its own server is used.
+#[test]
+fn a_game_without_a_fallback_is_not_held_to_the_last_ones() {
+    let plan = json!([[turn(dead(), "")], [answer("one")], [answer("two")]]);
+    let spare = spare(plan, false, NEVER);
+    assert_eq!(spare.fake.ask("q1"), "one");
+    spare.fake.backend.configure(BackendConfig {
+        mcp_config: Some("/other.json".into()),
+        ..config(20.0)
+    });
+    spare.fake.backend.reset();
+    assert_eq!(spare.fake.ask("q2"), "two");
+    assert_eq!(spare.used()[2], "/other.json");
+    assert_eq!(spare.checks.load(SeqCst), 1);
 }
 
 #[test]

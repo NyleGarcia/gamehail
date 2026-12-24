@@ -7,6 +7,7 @@
 
 use std::{
     collections::{HashMap, HashSet},
+    io::{self, Write},
     panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
@@ -19,7 +20,7 @@ use std::{
 };
 
 use gamehail_audio::{
-    Audio,
+    Audio, AudioError,
     capture::Recorder,
     speaker::{self, Speaker},
     stt::Transcriber,
@@ -31,12 +32,16 @@ use gamehail_control::{
     paths,
     protocol::{
         Action, Devices, Event, EventKind, InputDevice, LabPage, MicResult, MicTest, PROTOCOL,
-        Reloaded, Sample, SampleResult, ShowLast, Status, Surface,
+        Reloaded, Sample, SampleResult, ShowLast, Status, Surface, Warmup,
     },
     server::Engine,
 };
 use log::{debug, error, info, warn};
-use serde_json::json;
+use serde::Serialize;
+use serde_json::{
+    json,
+    ser::{Formatter, Serializer},
+};
 
 use crate::{
     Stop,
@@ -182,6 +187,7 @@ pub struct Pipeline {
     reloading: Mutex<()>,
     hotkeys: Mutex<Hotkeys>,
     prewarmer: Mutex<Option<Prewarmer>>,
+    warmup: Mutex<Warmup>,
     /// Set once `quit` has been asked for.
     quitting: AtomicBool,
     /// Set when the shutdown begins.
@@ -247,6 +253,7 @@ impl Pipeline {
             reloading: Mutex::new(()),
             hotkeys: Mutex::default(),
             prewarmer: Mutex::new(None),
+            warmup: Mutex::default(),
             quitting: AtomicBool::new(false),
             closing: Stop::default(),
         });
@@ -317,8 +324,8 @@ impl Pipeline {
     /// Point the backend, the recogniser and the voice at one game (`apply_module`).
     ///
     /// Only non-empty module fields override the config: `system_prompt` (trimmed),
-    /// `allowed_tools`, `model`, `effort`. `mcp_config` is always replaced, with `None`
-    /// when the module names no server. Vocabulary and respellings are always replaced.
+    /// `allowed_tools`, `model`, `effort`. `mcp_config` and `mcp_fallback` are always
+    /// replaced, with `None` when the module names no server. Vocabulary and respellings are always replaced.
     /// When a module was already active, the warm session carries the old game's prompt
     /// and tools, so the backend is reset (and re-warmed).
     pub fn apply_module(&self, module: GameModule) {
@@ -337,6 +344,7 @@ impl Pipeline {
             let backend = &mut state.cfg.backend;
             module_on_top(backend, &taught);
             backend.mcp_config = mcp_config;
+            backend.mcp_fallback.clone_from(&module.mcp_fallback);
             self.backend.configure(backend.clone());
             state.cfg.stt.vocabulary.clone_from(&vocabulary);
             state.cfg.tts.pronounce.clone_from(&pronounce);
@@ -444,6 +452,7 @@ impl Pipeline {
             say(&format!("[backend error] {e}"), true);
         }
         let text = answer.trim().to_owned();
+        let from = lookups(&calls);
         {
             let mut state = lock(&self.state);
             state.last_calls = Some(calls.into());
@@ -457,6 +466,8 @@ impl Pipeline {
             started.elapsed().as_secs_f64(),
             route.join(",")
         );
+        // Which lookups worked, to tell a wrong answer from a missing one afterwards.
+        info!("   from: {from}");
         let shown = if text.is_empty() { "no answer" } else { &text };
         self.emit(EventKind::Answer, shown);
         text
@@ -562,16 +573,29 @@ impl Pipeline {
         }
     }
 
+    /// Have `status` say that the models are loading. Before the control socket opens, so that
+    /// no early answer passes for one without anything to load.
+    pub fn expect_warmup(&self) {
+        let loading = || "loading".to_owned();
+        *lock(&self.warmup) = Warmup {
+            stt: loading(),
+            tts: loading(),
+        };
+    }
+
     /// Load the speech recogniser and Kokoro and warm the `claude` session, each on a
     /// thread of its own: none of them may hold up the control socket. A question that
-    /// arrives first waits for the part it needs.
+    /// arrives first waits for the part it needs. A failure is not fatal: the rest works, and
+    /// `status` says so. Call [`expect_warmup`](Self::expect_warmup) first.
     pub fn warmup(&self) {
         self.background("stt-warmup", |me| {
-            if let Err(e) = lock(&me.transcriber).warmup() {
-                error!("STT warmup failed: {e}"); // degraded, not fatal
-            }
+            let loaded = lock(&me.transcriber).warmup();
+            lock(&me.warmup).stt = outcome("STT", loaded);
         });
-        self.background("tts-warmup", |me| me.speaker.warmup());
+        self.background("tts-warmup", |me| {
+            let loaded = me.speaker.warmup();
+            lock(&me.warmup).tts = outcome("speech", loaded);
+        });
         self.background("backend-warmup", Self::warmup_backend);
     }
 
@@ -638,13 +662,13 @@ impl Pipeline {
     }
 
     /// Have the game's MCP server read its slow data in the background, now and whenever
-    /// the game starts.
+    /// the game starts, and ask it for the names of the current build.
     pub fn start_prewarm(&self) {
         let me = self.me.clone();
         let active = move || {
             let me = me.upgrade()?;
             let state = lock(&me.state);
-            Some((state.module.clone()?, state.cfg.backend.mcp_config.clone()))
+            Some((state.module.clone()?, state.cfg.backend.clone()))
         };
         let me = self.me.clone();
         let learned = move |module: &GameModule, names: &Names| {
@@ -686,6 +710,57 @@ impl Pipeline {
             debug!("closed {step} in {:.2}s", started.elapsed().as_secs_f64());
         }
     }
+}
+
+/// A [`Warmup`] field for how loading `what` went.
+fn outcome(what: &str, loaded: Result<(), AudioError>) -> String {
+    match loaded {
+        Ok(()) => "ready".to_owned(),
+        Err(e) => {
+            error!("{what} warmup failed: {e}");
+            format!("failed: {e}")
+        }
+    }
+}
+
+/// The answer's lookups for the log, `<tool> <arguments>; ...`, as the Python daemon writes
+/// them: `json.dumps(args, ensure_ascii=False)[:100]`.
+pub fn lookups(calls: &[ToolCall]) -> String {
+    /// `json.dumps`'s separators.
+    struct Spaced;
+    impl Formatter for Spaced {
+        fn begin_array_value<W: ?Sized + Write>(
+            &mut self,
+            w: &mut W,
+            first: bool,
+        ) -> io::Result<()> {
+            w.write_all(if first { b"" } else { b", " })
+        }
+        fn begin_object_key<W: ?Sized + Write>(
+            &mut self,
+            w: &mut W,
+            first: bool,
+        ) -> io::Result<()> {
+            w.write_all(if first { b"" } else { b", " })
+        }
+        fn begin_object_value<W: ?Sized + Write>(&mut self, w: &mut W) -> io::Result<()> {
+            w.write_all(b": ")
+        }
+    }
+    if calls.is_empty() {
+        return "no lookup".to_owned();
+    }
+    let one = |call: &ToolCall| {
+        let tool = call.name.rsplit("__").next().unwrap_or_default();
+        let mut args = Vec::new();
+        let written = call
+            .args
+            .serialize(&mut Serializer::with_formatter(&mut args, Spaced));
+        debug_assert!(written.is_ok());
+        let args: String = String::from_utf8_lossy(&args).chars().take(100).collect();
+        format!("{tool} {args}")
+    };
+    calls.iter().map(one).collect::<Vec<_>>().join("; ")
 }
 
 /// The game module's settings over the user's own; empty ones leave them alone.
@@ -883,6 +958,7 @@ impl Engine for Pipeline {
             engine: "gamehaild".to_owned(),
             protocol: PROTOCOL,
             config: cfg.path.display().to_string(),
+            warmup: lock(&self.warmup).clone(),
         }
     }
 
@@ -904,6 +980,17 @@ impl Engine for Pipeline {
 
     fn stop_speaking(&self) -> Result<(), String> {
         self.speaker.cancel();
+        Ok(())
+    }
+
+    /// The same `hide` as the second press of `show-last`, but never a toggle: what ended
+    /// the pin first (a question, another UI) stays as it is.
+    fn unpin(&self) -> Result<(), String> {
+        let mut pinned = lock(&self.pinned);
+        if self.is_pinned(&pinned) {
+            self.bus.publish(Event::new(EventKind::Hide, ""));
+        }
+        pinned.clear();
         Ok(())
     }
 
@@ -946,6 +1033,9 @@ impl Engine for Pipeline {
                 let names = names::load(&self.cache_dir, &module.id);
                 module_on_top(&mut backend, &names::extend(module, &names));
                 backend.mcp_config.clone_from(&running.backend.mcp_config);
+                backend
+                    .mcp_fallback
+                    .clone_from(&running.backend.mcp_fallback);
                 tts.pronounce.clone_from(&running.tts.pronounce);
             }
 

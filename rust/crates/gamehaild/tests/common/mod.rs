@@ -5,7 +5,10 @@
 
 use std::{
     fs,
+    io::{BufRead, BufReader, Read, Write},
+    net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -153,4 +156,111 @@ pub fn repo() -> PathBuf {
 /// The repo's Python, which has the package's dependencies.
 pub fn python() -> PathBuf {
     std::env::var_os("GAMEHAIL_PYTHON").map_or(repo().join(".venv/bin/python"), PathBuf::from)
+}
+
+/// A streamable-HTTP MCP server that writes down what it is sent. The path says how it
+/// behaves.
+pub struct Gateway {
+    pub url: String,
+    seen: Arc<Mutex<Vec<Value>>>,
+}
+
+fn guide(ore: &str) -> Value {
+    let text = json!({"build": "9.9", "names": {"ores": [ore], "harvestables": []}});
+    json!({"content": [{"type": "text", "text": text.to_string()}]})
+}
+
+impl Gateway {
+    pub fn start() -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                serve(stream.unwrap(), &log);
+            }
+        });
+        Self { url, seen }
+    }
+
+    pub fn server(&self, path: &str) -> Value {
+        let url = format!("{}/{path}/", self.url);
+        json!({"type": "http", "url": url, "headers": {"Authorization": "Bearer t"}})
+    }
+
+    pub fn take(&self) -> Vec<Value> {
+        std::mem::take(&mut self.seen.lock().unwrap())
+    }
+}
+
+fn serve(mut stream: TcpStream, seen: &Mutex<Vec<Value>>) {
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut line = || {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        line.trim().to_owned()
+    };
+    let request = line();
+    let mut headers = serde_json::Map::new();
+    loop {
+        let header = line();
+        let Some((name, value)) = header.split_once(':') else {
+            break;
+        };
+        headers.insert(name.to_lowercase(), json!(value.trim()));
+    }
+    let length = headers.get("content-length").and_then(Value::as_str);
+    let mut body = vec![0; length.map_or(0, |l| l.parse().unwrap())];
+    reader.read_exact(&mut body).unwrap();
+    let message: Value = serde_json::from_slice(&body).unwrap_or_default();
+    let mut words = request.split(' ');
+    let (method, path) = (words.next().unwrap(), words.next().unwrap().to_owned());
+    let kept = ["authorization", "accept", "content-type", "mcp-session-id"];
+    let kept: Vec<_> = kept
+        .iter()
+        .map(|name| headers.get(*name).cloned())
+        .collect();
+    seen.lock()
+        .unwrap()
+        .push(json!({"method": method, "path": path, "headers": kept, "body": message}));
+
+    let result = match message["method"].as_str() {
+        Some("initialize") => json!({"capabilities": {}, "protocolVersion": "2025-06-18"}),
+        Some("tools/call") if path == "/toolless/" => {
+            json!({"isError": true, "content": [{"type": "text", "text": "unknown tool"}]})
+        }
+        Some("tools/call") => guide("Farium"),
+        _ => Value::Null,
+    };
+    let reply = json!({"jsonrpc": "2.0", "id": message["id"], "result": result});
+    let status = match path.as_str() {
+        "/locked/" => "401 Unauthorized",
+        "/moved/" => "307 Temporary Redirect\r\nLocation: /names/",
+        _ if message.get("id").is_none() => "202 Accepted",
+        _ => "200 OK",
+    };
+    let body = match path.as_str() {
+        _ if message.get("id").is_none() => String::new(),
+        "/refusing/" => json!({"id": message["id"], "error": {"code": 1}}).to_string(),
+        "/web/" => "<html>".to_owned(),
+        "/plain/" => reply.to_string(),
+        _ => format!("event: message\ndata: {{\"method\": \"note\"}}\n\ndata: {reply}\n\n"),
+    };
+    let session = match path.as_str() {
+        "/web/" => "",
+        _ => "Mcp-Session-Id: s1\r\n",
+    };
+    let length = body.len();
+    let _ = write!(
+        stream,
+        "HTTP/1.1 {status}\r\n{session}Content-Length: {length}\r\n\
+         Connection: close\r\n\r\n{body}"
+    );
+}
+
+/// A URL nothing listens on.
+pub fn dead() -> Value {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr();
+    json!({"url": format!("http://{}/mcp/", port.unwrap())})
 }

@@ -81,6 +81,9 @@ pub struct GameModule {
     /// and `~` expanded. As in Python, a top-level `mcp_config` counts only in a file with
     /// no `[game]` table.
     pub mcp_config: Option<PathBuf>,
+    /// `[game] mcp_fallback`: an mcp.json used while `mcp_config`'s hosted server is down.
+    /// Expanded in the same way.
+    pub mcp_fallback: Option<PathBuf>,
     /// As written; an empty string means "do not change it", like `None`.
     pub model: Option<String>,
     /// As written; an empty string means "do not change it", like `None`.
@@ -186,6 +189,11 @@ impl GameModule {
                 .filter(|t| !t.is_empty())
                 .unwrap_or_else(|| stem.to_owned())
         };
+        let file = |key| {
+            text(game, key)
+                .filter(|p| !p.is_empty())
+                .map(|p| expand_user(&expand_vars(&p)))
+        };
         let mut seen = HashSet::new();
         let vocabulary = ["vocabulary", "vocabulary_static", "vocabulary_generated"]
             .into_iter()
@@ -210,9 +218,8 @@ impl GameModule {
             prewarm: prewarm_calls(game),
             names_tool: text(game, "names_tool").unwrap_or_default(),
             mcp: table_at(data, "mcp"),
-            mcp_config: text(game, "mcp_config")
-                .filter(|p| !p.is_empty())
-                .map(|p| expand_user(&expand_vars(&p))),
+            mcp_config: file("mcp_config"),
+            mcp_fallback: file("mcp_fallback"),
             model: text(game, "model"),
             effort: text(game, "effort"),
             lab: text(game, "lab").unwrap_or_default(),

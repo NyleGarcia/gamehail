@@ -22,7 +22,7 @@ use gamehail_control::{
     games::{self, GameModule},
     protocol::{
         Action, Event, EventKind, InputDevice, MicTest, Reloaded, Sample, ShowLast,
-        SubscribeOptions, Surface,
+        SubscribeOptions, Surface, Warmup,
     },
     server::Engine,
 };
@@ -64,6 +64,8 @@ struct World {
     /// The config files; an error text when they do not load.
     files: Mutex<Option<Result<Config, String>>>,
     shut_down: AtomicUsize,
+    /// Whether the recogniser's model has loaded; `warmup` waits for it.
+    loaded: AtomicBool,
 }
 
 struct FakeBackend(Arc<World>);
@@ -139,6 +141,9 @@ impl Recorder for FakeMic {
 struct FakeEars(Arc<World>);
 impl Transcriber for FakeEars {
     fn warmup(&mut self) -> Result<(), AudioError> {
+        while !self.0.loaded.load(SeqCst) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         Ok(())
     }
     fn transcribe(&mut self, _: &Audio) -> Result<String, AudioError> {
@@ -427,6 +432,22 @@ fn a_new_question_a_key_and_a_cancel_each_replace_the_pin() {
         new();
         assert!(!rig.pipe.status().pinned);
     }
+}
+
+/// What the UI sends when the overlay is right-clicked away. Never a toggle: it may come
+/// after something else has ended the pin.
+#[test]
+fn unpin_takes_the_answer_down_and_never_puts_it_up() {
+    let rig = rig();
+    rig.ask("first");
+    rig.pipe.toggle_last_answer();
+    rig.drain();
+    rig.pipe.unpin().unwrap();
+    assert_eq!(rig.drain(), [event(EventKind::Hide, "")]);
+    assert!(!rig.pipe.status().pinned);
+    rig.pipe.unpin().unwrap();
+    assert!(rig.drain().is_empty());
+    assert_eq!(rig.pipe.toggle_last_answer(), reply(true, true, "pinned"));
 }
 
 #[test]
@@ -798,12 +819,15 @@ fn samples_and_microphones_say_what_is_missing() {
 #[test]
 fn names_the_server_taught_are_used_without_cutting_off_an_answer() {
     let rig = rig();
-    let module = module("star-citizen").unwrap();
+    let mut module = module("star-citizen").unwrap();
+    module.mcp_fallback = Some("/spare.json".into());
     rig.pipe.apply_module(module.clone());
     let names = Names {
         build: "9.9".to_owned(),
         ores: vec!["Zorbium".to_owned()],
-        spoken: BTreeMap::from([("Nyx IV".to_owned(), "Nyx Four".to_owned())]),
+        spoken: [("Nyx IV".to_owned(), json!("Nyx Four"))]
+            .into_iter()
+            .collect(),
         ..Names::default()
     };
     let resets = || rig.world.resets.load(SeqCst);
@@ -849,6 +873,8 @@ fn names_the_server_taught_are_used_without_cutting_off_an_answer() {
     *rig.world.files.lock().unwrap() = Some(Ok(files));
     rig.pipe.reload().unwrap();
     assert!(prompt().contains("Zorbium"));
+    let backend = rig.world.configured.lock().unwrap().clone().unwrap();
+    assert_eq!(backend.mcp_fallback, Some("/spare.json".into()));
 }
 
 // -- open lab page -----------------------------------------------------------
@@ -1033,6 +1059,7 @@ fn switching_module_reconfigures_the_pipeline() {
 
     let mut game = module("star-citizen").unwrap();
     game.mcp = toml::from_str("[codex]\nurl = 'https://gateway.example/mcp/'").unwrap();
+    game.mcp_fallback = Some("/spare.json".into());
     game.model = Some(String::new()); // empty leaves the model alone
     game.pronounce = BTreeMap::from([("aUEC".to_owned(), "credits".to_owned())]);
     rig.pipe.apply_module(game);
@@ -1042,6 +1069,7 @@ fn switching_module_reconfigures_the_pipeline() {
     assert!(backend.system_prompt.contains("Star Citizen"));
     assert_eq!(backend.system_prompt, backend.system_prompt.trim());
     assert!(backend.mcp_config.unwrap().exists());
+    assert_eq!(backend.mcp_fallback, Some("/spare.json".into()));
     let vocabulary = rig.world.vocabulary.lock().unwrap().clone();
     assert!(vocabulary.iter().any(|t| t == "Laranite"));
     assert_eq!(rig.pipe.status().game_name, "Star Citizen");
@@ -1098,4 +1126,19 @@ fn close_stops_the_microphone_and_claude() {
         rig.world.order.lock().unwrap().last(),
         Some(&"claude closed")
     );
+}
+
+/// Whoever started the daemon has to be able to tell when it can hear.
+#[test]
+fn status_says_when_the_speech_models_are_loaded() {
+    let rig = rig();
+    let warmup = || rig.pipe.status().warmup;
+    assert_eq!(warmup(), Warmup::default());
+    rig.pipe.expect_warmup();
+    assert_eq!((&*warmup().stt, &*warmup().tts), ("loading", "loading"));
+    rig.pipe.warmup();
+    eventually("speech, which is off", || warmup().tts == "ready");
+    assert_eq!(warmup().stt, "loading");
+    rig.world.loaded.store(true, SeqCst);
+    eventually("speech-to-text", || warmup().stt == "ready");
 }

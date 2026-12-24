@@ -6,7 +6,7 @@
 //! gamehaild ask QUESTION... [--image I]... [--channel C]... [--broadcast] [--no-tts]
 //! gamehaild say TEXT... [--channel C]...    speak a phrase to check the routing
 //! gamehaild ctl <press|release|ask|cancel|reset|mute|status|move-overlay|show-last|open-page
-//!                |stop-speaking|reload|quit|devices|mic-test|say|stop-sample>
+//!                |stop-speaking|unpin|reload|quit|devices|mic-test|say|stop-sample>
 //!               [ARG...] [--route R] [--channel C]... [--socket PATH] [--json]
 //! gamehaild events [--ui overlay|tray] [--events key,level,changed] [--socket PATH]
 //!                                           print the subscribe stream, one JSON per line
@@ -46,7 +46,7 @@ use gamehail_control::{
 };
 use gamehaild::{
     backend::make_backend,
-    hotkeys,
+    bridge, hotkeys,
     lab::Lab,
     pipeline::{Host, Parts, Pipeline, resolve_running},
     screen::Screenshotter,
@@ -157,6 +157,9 @@ enum Sub {
     },
     /// List the keyboards and controllers hotkeys can be read from
     Devices,
+    /// Pass a `claude` child's messages on to a hosted MCP server, and end its session there
+    #[command(name = bridge::COMMAND, hide = true)]
+    McpBridge { config: PathBuf, server: String },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -207,6 +210,7 @@ enum CtlCommand {
     OpenPage,
     /// Stop speaking, leaving the overlay up
     StopSpeaking,
+    Unpin,
     /// Read the config files again
     Reload,
     /// Shut the daemon and its UIs down
@@ -406,6 +410,9 @@ fn run(
     }
     let pipeline = build(cfg, overrides, bus.clone())?;
     let path = socket.unwrap_or_else(paths::socket_path);
+    if !no_warmup {
+        pipeline.expect_warmup();
+    }
 
     // The socket is the primary trigger, so a daemon that cannot bind it has nothing to
     // listen to. First, so that a second daemon is turned away before it starts a claude session.
@@ -426,8 +433,8 @@ fn run(
     pipeline.start_hotkeys();
     if !no_warmup {
         pipeline.warmup();
-        pipeline.start_prewarm();
     }
+    pipeline.start_prewarm();
     let game = pipeline.status().game;
     info!(
         "gamehail up | game={} backend={mode} model={model} | triggers: socket {}{triggers}",
@@ -630,6 +637,7 @@ fn ctl_command(
         CtlCommand::ShowLast => Command::ShowLast,
         CtlCommand::OpenPage => Command::OpenPage,
         CtlCommand::StopSpeaking => Command::StopSpeaking,
+        CtlCommand::Unpin => Command::Unpin,
         CtlCommand::Reload => Command::Reload,
         CtlCommand::Quit => Command::Quit,
         CtlCommand::Devices => Command::Devices,
@@ -763,6 +771,10 @@ fn dispatch(command: Sub) -> Result<ExitCode> {
             events(&options, socket)
         }
         Sub::Devices => Ok(list_devices()),
+        Sub::McpBridge { config, server } => {
+            bridge::run(&config, &server)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Sub::Games { common } => Ok(list_games(&common.load()?)),
         Sub::Channels { common } => Ok(list_channels(&common.load()?)),
     }

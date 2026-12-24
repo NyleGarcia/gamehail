@@ -10,8 +10,10 @@ use std::{
 };
 
 pub mod backend;
+pub mod bridge;
 pub mod hotkeys;
 pub mod lab;
+pub mod mcp;
 pub mod names;
 pub mod pipeline;
 pub mod prewarm;

@@ -66,8 +66,10 @@ rust/
       screen.rs           spectacle + ffmpeg                 <- capture/screen.py
       lab.rs              Open Lab Page                      <- lab.py
       hotkeys.rs          /dev/input keys while no UI is up  <- hotkeys.py
-      prewarm.rs          background reads of slow data      <- prewarm.py (newer branch)
-      names.rs            names taught by the MCP server     <- names.py (newer branch)
+      mcp.rs              hosted MCP servers over HTTP       <- prewarm.session, reachable
+      bridge.rs           ends claude's session on one       (new)
+      prewarm.rs          background reads of slow data      <- prewarm.py
+      names.rs            names taught by the MCP server     <- names.py
       main.rs             arguments and wiring               <- cli.py
   spikes/                 not in the workspace; see its README
 ```
@@ -286,7 +288,7 @@ never tried.
       replaces the whole list, and so does `[tts.routes]`.
 - [x] An unknown key in a known section is an error naming the section; unknown top-level
       keys are ignored. Missing files are empty layers.
-- [x] `~` expanded in `mcp_config`, `add_dirs`, `voice_model`, `fallback_voice`, channel
+- [x] `~` expanded in `mcp_config`, `mcp_fallback`, `add_dirs`, `voice_model`, `fallback_voice`, channel
       `voice_model`, `work_dir`.
 - [x] `work_dir` is created and appended to `backend.add_dirs` once.
 - [x] Defaults equal the dataclasses.
@@ -306,7 +308,9 @@ never tried.
       detection if `auto_switch`, then default; an unknown override is logged and ignored.
 - [x] Inline `[mcp.*]` is written to `<work_dir>/mcp-<id>.json` as `{"mcpServers": ...}`
       with `$VAR` expanded in `command`, `url`, `args`; unset variables stay as written.
-- [x] `mcp_config` is `$VAR`- and `~`-expanded and wins over inline tables.
+- [x] `mcp_config` is `$VAR`- and `~`-expanded and wins over inline tables. `mcp_fallback` is
+      expanded in the same way; a relative path in either stays relative.
+- [x] `prewarm`, `names_tool` and `mcp_fallback` are read as in Python (`parity.rs`).
 
 ### Control socket (`ipc.py`, `tests/test_ipc.py`, `tests/test_deck_client.py`)
 
@@ -348,8 +352,11 @@ never tried.
       (`ui/app.py`), which a socket client cannot. The first version missed this, and its
       test in `test_show_last.py` was not ported, while the line above was already ticked.
 - [x] Module switch: prompt, tools, model, effort (only when the module sets them), MCP
-      config, vocabulary and respellings; the session is reset when a module was already
+      config and fallback, vocabulary and respellings; the session is reset when a module was already
       active. Process scan at most every 5 s.
+- [x] The log says which lookups each answer came from (`from: item {"key": "K2 rifle"}`),
+      character for character as Python writes it (`gamehaild/tests/parity.rs`).
+- [x] A typed or preset question puts `» <question>` on the overlay first.
 - [x] Every reset re-warms in the background; the warm-up question calls a tool and emits
       nothing.
 - [x] `status` has every field of `Pipeline.status`.
@@ -369,12 +376,28 @@ never tried.
       the dead-connection patterns, or is marked `downstream_unreachable`, on a warm child
       with nothing streamed yet, replaces the child and replays the question **once**.
       Otherwise the child is marked stale and replaced before the next question.
+- [x] **Hosted sessions end with their child.** `claude` opens a session on a hosted server and
+      never sends the `DELETE` that ends it, however it is stopped (2.1.346: end of input,
+      SIGINT, SIGTERM), so every child replaced left a process on the gateway. The child now
+      gets a private copy of the MCP config in which `gamehaild mcp-bridge` stands in for each
+      `http` server: a small process (8 to 17 MiB) that passes messages on and ends the session
+      when its input ends or it is signalled, also when the daemon is killed. Seen with the real
+      `claude` against a recording server and, once, the gateway. Differences to the direct
+      connection: `claude` does not reconnect a failed server by itself, the recovery rules
+      here do that; entries with `${VAR}`, `headersHelper`, `oauth` or type `sse` are left as
+      they are, and a server that needs a login made in `claude` does not work. **The Python
+      daemon still leaves its sessions open.**
 - [x] An ordinary tool error does not match. A server down on a child's first turn is not
       replayed. `init` reporting a failed server counts on warm children only, and only
       for `--mcp-config` servers.
 - [x] **Per-reader queue**: each child's stdout is pumped by its own thread into its own
       channel, so a replaced child's late output and end-of-stream never reach the next
       child's turn.
+- [x] **Fallback server** (`mcp_fallback`): a failed connection is checked with an MCP
+      handshake; a hiccup stays on the hosted server, one that is down is swapped for the
+      fallback and back, tried again at most once a minute; also at a new child's first
+      question; at most one replay. Which servers count as reachable is compared with Python
+      against one HTTP server.
 - [x] Timeout: no line for `timeout_s` yields `[backend timeout]` and marks the child
       stale.
 - [x] `max_turns` recycling; a child that died between questions is replaced.
@@ -437,19 +460,27 @@ never tried.
 - [ ] Known gap: if a UI attaches while a key is held, both report the release, and the
       overlay may hide for a moment before the answer.
 
-### Newer Python features, not in this branch
+### Background reads and names (`prewarm.py`, `names.py`)
 
-`feat/codex-voice-ui-rust` has moved on by ten commits since this branch left it.
+`feat/codex-voice-ui-rust` is merged up to 9b8ac95 and the engine is level with it.
 
-- [ ] Background reads (`prewarm`) and names from the MCP server (`names_tool`): in the Rust
-      engine as of eb031a7, tested with a fake server only, and doing nothing until the
-      branches are merged, because the bundled `star-citizen.toml` here has neither setting.
-- [ ] Not ported: 2c974f5 (names from a hosted server), 8cc1aa6 (hosted and local codex
-      together) and 5a7e456 (item shops from the hosted codex first), where they touch the
-      engine rather than the game module.
-- [ ] Closing the overlay by right-click (f940a2e) sets `pipeline.pinned` in `ui/app.py`. The
-      attached UI has no pipeline and the contract no command that only ends a pin. Sending
-      `show-last` while `status.pinned` is true does the same.
+- [x] Each server started by command, in `mcp_config` and `mcp_fallback`, gets the `prewarm`
+      calls `allowed_tools` lets the assistant make to it; at startup, and 30 s after one of the
+      module's processes newly appears. With `--no-warmup` too, as in Python.
+- [x] Names are asked of a hosted server over streamable HTTP first, then of a local one, of
+      `mcp_config` only. Every session gamehaild opens for this is ended with `DELETE`. `gamehaild/tests/parity.rs` runs
+      both engines against the same servers and compares every request.
+- [x] `~/.cache/gamehail/names-<id>.json` is one file for both engines, byte for byte the same
+      for the same answer, so switching does not restart a session. The filter and what is
+      added to prompt, vocabulary and `pronounce` are compared with Python on a real
+      `voice_guide` answer (`tests/fixtures/voice_guide.json`, other lists cut short).
+- [x] New names wait up to 120 s for the answer in progress, a typed one included (Python waits
+      for spoken ones only).
+- [x] Known differences: one malformed entry in the server's list costs that entry, where Python
+      can drop the whole list; a session whose handshake was refused is ended too; a shutdown
+      waits at most 6 s for a silent server, as Python does.
+- [ ] A game start on the real machine: the process trigger is tested with made-up process
+      lists only.
 
 ## Work split
 
@@ -579,6 +610,7 @@ lines below. A change to a line here is a change to all three, agreed first.
 | `mic_level`: `pipeline.recorder.level`, polled every 45 ms while listening | `ui/app.py`, `overlay.py` | event `level`, on the same connection, only while a key is held |
 | SIGTERM, tray "Quit gamehail" put `quit` on the queue | `ui/app.py`, `ui/tray.py` | SIGTERM ends this UI only; the tray sends command `quit` |
 | route lines, mute tick, "Hide last answer" in the tray menu, read from the shared config and `pipeline.pinned` | `ui/tray.py` | fields of `status`, asked for as the menu opens and after a `changed` event |
+| `Overlay.dismissed` (a right-click) sets `pipeline.pinned` | `ui/app.py` `Dispatcher` | command `unpin`, through `EngineClient.overlay_dismissed` |
 | Show last answer | `ui/tray.py` | command `show-last` (exists) |
 | Stop speaking: `speaker.cancel()`, overlay stays | `ui/tray.py` | command `cancel` with `speech_only` |
 | Mute speech | `ui/tray.py` | command `mute` (exists); other UIs hear `changed` `muted` |
@@ -630,6 +662,18 @@ Unchanged, for completeness: `press`, `release`, `ask`, `cancel`, `reset`, `mute
 -> {"cmd": "cancel", "speech_only": true}
 <- {"ok": true}
 ```
+
+**`unpin`**: the overlay was right-clicked away, so a pinned answer is no longer up.
+
+```
+-> {"cmd": "unpin"}
+<- {"ok": true}
+   if an answer was pinned, subscribers get {"kind": "hide", "payload": ""}
+```
+
+Not `show-last`, which is a toggle: it would put the answer back up if a question or another UI
+had ended the pin meanwhile. An engine without the command says `unknown cmd 'unpin'`, and the
+only loss is that the next `show-last` hides what is already gone.
 
 **`reload`**: read the config files again and apply what can change live.
 
@@ -710,7 +754,7 @@ user's alone (`own_output`) stays the UI's decision; the engine plays where it i
 
 ### `status`, and the greeting
 
-Four keys after the phase 1 ones. The Python daemon sends none of them.
+Five keys after the phase 1 ones. The Python daemon sends none of them.
 
 ```
 {"ok": true, "state": "idle", "game": "star-citizen", "game_name": "Star Citizen",
@@ -718,7 +762,8 @@ Four keys after the phase 1 ones. The Python daemon sends none of them.
  "backend": "persistent", "model": "sonnet", "question": "", "answer": "",
  "pinned": false, "channels": ["me"], "routes": {"ask_voice": ["me"]},
  "key_held": false, "engine": "gamehaild", "protocol": 2,
- "config": "/home/u/.config/gamehail/config.toml"}
+ "config": "/home/u/.config/gamehail/config.toml",
+ "warmup": {"stt": "ready", "tts": "loading"}}
 ```
 
 - `key_held`: a push-to-talk key is down now. Not `recording`, which lags behind the
@@ -726,6 +771,9 @@ Four keys after the phase 1 ones. The Python daemon sends none of them.
 - `engine`, `protocol`: `"gamehaild"`, 2. Absent means the Python daemon, read as 1.
 - `config`: the file the engine runs on. A UI loads that file and `profile`, so both
   halves read the same layers whatever `-c` either was started with.
+- `warmup`: how loading speech-to-text and speech went at the start: `loading`, `ready` or
+  `failed: <why>`; `""` with `--no-warmup`. The socket answers before they are loaded, so
+  `state` `idle` alone does not mean that the engine can hear.
 - `pinned` is true only while an overlay subscriber is connected to hold the answer up.
 
 ### Events
@@ -854,10 +902,11 @@ scripts/use-engine.sh python
 
 `rust` copies the release binary and espeak-ng's data to `~/.local/lib/gamehail/`, writes the
 two unit files, stops the Python daemon and starts `gamehaild.service`, which brings
-`gamehail-ui.service` with it. It then asks the engine for its status on the socket and
-watches that the UI stays up. If either fails, or you press Ctrl-C, the files are put back and
-the engine that ran before is started. What starts at login follows the switch; if nothing
-does, that stays so. It prints each file and each `systemctl` call, and builds nothing.
+`gamehail-ui.service` with it. It then asks the engine for its status on the socket until both
+speech models are loaded (`warmup`), watches that the UI stays up, and asks once more. If a
+model does not load, the engine or the UI does not stay up, or you press Ctrl-C, the files are
+put back and the engine that ran before is started. What starts at login follows the switch; if
+nothing does, that stays so. It prints each file and each `systemctl` call, and builds nothing.
 
 - The units conflict with `gamehail.service` and are ordered after it. `Conflicts=` alone gives
   no order: the new engine could find the old one still on the socket and exit, and the UI
@@ -866,6 +915,7 @@ does, that stays so. It prints each file and each `systemctl` call, and builds n
   the UI up, which keeps the overlay where it was dragged and is the reconnect path above.
 - The tray's Quit ends both (`quit`), each exiting 0, so `Restart=on-failure` restarts neither.
 
+The check does not cover the `claude` session, the microphone or the player.
 `tests/test_use_engine.py` runs the script against a pretend `systemctl` in a private home.
 **It has not been run on the real systemd**; `systemd-analyze verify` finds no fault with the
 units.
@@ -929,7 +979,7 @@ is. Not tried on the live daemon, nor with speech-to-text on the GPU.
 
 ### Is switching worth it?
 
-**For speed, no. For memory, a little: try the settings above first. Not yet in any case.**
+**For speed, no. For memory, a little: try the settings above first.**
 
 - You already have what the port was expected to bring. Your config runs speech-to-text on the
   CPU, so there is no VRAM left to win, and the installed onnxruntime is 1.32, so Kokoro is no
@@ -945,8 +995,9 @@ is. Not tried on the live daemon, nor with speech-to-text on the GPU.
   the engine without moving the overlay.
 - It costs a C++ build of 10 to 15 minutes at idle priority, two processes instead of one, and
   an engine whose every feature exists twice. The Python venv is still needed, for the UI.
-- **Merge first.** Switching from this branch as it is would lose what is listed under
-  [Newer Python features](#newer-python-features-not-in-this-branch).
+- Nothing the Python engine does is missing any more (see
+  [Background reads and names](#background-reads-and-names-prewarmpy-namespy) and
+  [After the merge](#after-the-merge)); what has only been tried with fakes is listed below.
 
 ### What was run
 
@@ -966,6 +1017,30 @@ The release `gamehaild` with the real `gamehail ui`, offscreen, with a tray icon
 
 Not tried: a real microphone, speaker, voice, tray icon, notification, KWin overlay or
 `/dev/input` key, and the switch itself.
+
+### After the merge
+
+2026-12-24, game closed: the release `gamehaild` and the real `gamehail ui` (offscreen) on a
+private socket, a copy of the live config and module override, the real `claude` and the hosted
+codex, fake players. Asked through the deck client, one run each, times from asking to the last
+word:
+
+| question | time | lookups | answer |
+|---|---|---|---|
+| Where can I get railgun ammo in Nyx? | 4.9 s | `where_to_buy` twice | Nothing in Nyx sells railgun ammo; the nearest is Cubby at Area 18 in Stanton (5,888) or any Pyro shop, with Seer's Canyon cheapest at 3,533. |
+| What is the max craft of a K2 rifle? | 3.5 s | `item` | A max-quality K2 rifle does about 185 DPS, up from 154 base. |
+| Where can I loot a Hellion pistol? | 4.8 s | `where_found` | In small weapon boxes almost anywhere, about 5 percent each in the common ones and under 1 percent in the rare ones. |
+| Best place to sell laranite? | 1.1 s | none | Admin at Rod's Fuel 'N Supplies in Pyro pays the most, 9,400 per SCU. |
+| Where can I buy an FS-9 LMG? (hosted URL on a dead port) | 3.4 s, swap and replay included | `where_to_buy` on the fallback | Orbituary in Bloom sells the FS-9 LMG for 7,029 aUEC, and it's the same price at the other Pyro gun shops. |
+
+- The answers were not checked against the game. The laranite one has no lookup of its own:
+  the warm-up question, which both engines ask, had just fetched laranite prices.
+- Prewarm: 14 of 14 lookups in 4 s on a warm codex cache. Names: 40 ores and 80 plants learned
+  over HTTP, the session restarted once, and the file equal to the live Python daemon's.
+- Show Last Answer from the deck, then a right-click: the engine's pin ended, and the next press
+  showed the answer again. The same in `gamehail run`, with a fake `claude`.
+- The merge had left `run_ui` with a name that no longer exists, so neither `gamehail ui` nor
+  `gamehail run` started with an overlay. Fixed.
 
 As in the Python daemon, Cancel silences and hides what is there but does not stop `claude`:
 if the answer is still being written, the rest of it comes back on screen and is spoken.

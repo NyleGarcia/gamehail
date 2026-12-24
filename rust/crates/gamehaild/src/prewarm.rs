@@ -2,9 +2,9 @@
 //! (`src/gamehail/prewarm.py`).
 //!
 //! starorg-codex extracts datasets from the game's archive the first time a tool needs
-//! them, 10-30 s each, and keeps them on disk until the archive changes. Launching Star
-//! Citizen touches the archive, so every launch made the first question of each kind wait:
-//! 72 s for "where can I buy a P8-AR" (four datasets in a row).
+//! them, 10-30 s each, and keeps them on disk until the archive changes. A game patch
+//! changes it, sometimes under the same version number, and then the first question of each
+//! kind waited: 72 s for "where can I buy a P8-AR" (four datasets in a row).
 //!
 //! A module lists cheap calls that between them touch every dataset (`prewarm`). They run in
 //! a separate, short-lived server process when the daemon starts and again whenever the game
@@ -12,7 +12,6 @@
 
 use std::{
     collections::HashSet,
-    fs,
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -24,12 +23,16 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gamehail_control::games::{self, GameModule};
-use log::{debug, info, warn};
+use gamehail_control::{
+    config::BackendConfig,
+    games::{self, GameModule},
+};
+use log::{info, warn};
 use serde_json::{Value, json};
 
 use crate::{
     Stop,
+    mcp::{self, Hosted, field, plain},
     names::{self, Names},
     terminate,
 };
@@ -40,30 +43,20 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(180);
 const POLL: Duration = Duration::from_secs(20);
 /// The archive is touched while the game starts; let that settle.
 const SETTLE: Duration = Duration::from_secs(30);
+/// How long a hosted server may stay silent when asked for its names.
+const HOSTED_TIMEOUT: Duration = Duration::from_secs(60);
+/// The longest a shutdown waits for a pass to end: a local server gets 5 s to.
+const CLOSE_PATIENCE: Duration = Duration::from_secs(6);
 /// How soon a call under way notices the shutdown.
 const STOP_POLL: Duration = Duration::from_millis(250);
 /// Below the game, but not idle-only: the pilot may be about to ask.
 const NICE: i32 = 10;
 
-/// The first server in an `mcp.json` that is started by command. A hosted one keeps its own
-/// cache warm.
-pub fn stdio_server(config: &Path) -> Option<Value> {
-    let read = fs::read(config).map_err(|e| e.to_string());
-    let parsed = read.and_then(|raw| {
-        let document: Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
-        let servers = document["mcpServers"].as_object().cloned();
-        servers.ok_or_else(|| "no mcpServers".to_owned())
-    });
-    match parsed {
-        Ok(servers) => servers
-            .into_iter()
-            .map(|(_, server)| server)
-            .find(|server| server["command"].as_str().is_some_and(|c| !c.is_empty())),
-        Err(e) => {
-            warn!("prewarm: cannot read {}: {e}", config.display());
-            None
-        }
-    }
+/// Whether the assistant may call this tool of this server.
+fn may_use(allowed: &[String], server: &str, tool: &str) -> bool {
+    let whole = format!("mcp__{server}");
+    let one = format!("{whole}__{tool}");
+    allowed.iter().any(|a| *a == whole || *a == one)
 }
 
 /// A server being spoken to over its stdin and stdout.
@@ -130,15 +123,10 @@ impl Session<'_> {
 /// `result` of each that was answered, null for an error reply; the error is a server that
 /// could not be started.
 pub fn run(server: &Value, calls: &[(String, Value)], stop: &Stop) -> io::Result<Vec<Value>> {
-    let texts = |value: &Value| {
-        value
-            .as_str()
-            .map_or_else(|| value.to_string(), str::to_owned)
-    };
-    let mut command = Command::new(texts(&server["command"]));
-    command.args(server["args"].as_array().into_iter().flatten().map(texts));
+    let mut command = Command::new(plain(&server["command"]));
+    command.args(server["args"].as_array().into_iter().flatten().map(plain));
     for (name, value) in server["env"].as_object().into_iter().flatten() {
-        command.env(name, texts(value));
+        command.env(name, plain(value));
     }
     let mut child = command
         .stdin(Stdio::piped())
@@ -236,10 +224,10 @@ pub struct Prewarmer {
 }
 
 impl Prewarmer {
-    /// `active` returns the module in use and the `mcp.json` its `claude` is started with.
-    /// `learned` gets the names the server lists, if the module says it can, after each pass.
+    /// `active` returns the module in use and the settings its `claude` is started with.
+    /// `learned` gets the names a server lists, if the module says one can, after each pass.
     pub fn start(
-        active: impl Fn() -> Option<(GameModule, Option<PathBuf>)> + Send + 'static,
+        active: impl Fn() -> Option<(GameModule, BackendConfig)> + Send + 'static,
         learned: impl Fn(&GameModule, &Names) + Send + 'static,
     ) -> io::Result<Self> {
         let stop = Arc::new(Stop::default());
@@ -247,12 +235,10 @@ impl Prewarmer {
             let stop = Arc::clone(&stop);
             move || {
                 let warm = |module: &GameModule| {
-                    let config = active().and_then(|(_, config)| config);
-                    if let Some(server) = config.as_deref().and_then(stdio_server) {
-                        warm(module, &server, &stop);
-                        if let Some(names) = learn_names(module, &server, &stop) {
-                            learned(module, &names);
-                        }
+                    if let Some((_, backend)) = active()
+                        && let Some(names) = pass(module, &backend, &stop)
+                    {
+                        learned(module, &names);
                     }
                 };
                 let module = || active().map(|(module, _)| module);
@@ -278,41 +264,91 @@ impl Prewarmer {
 impl Drop for Prewarmer {
     fn drop(&mut self) {
         self.stop.set();
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join(); // at most the 5 s a server may take to end
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        // A hosted server that does not answer may hold it for longer; that must not hold up
+        // the shutdown, and it has nothing left to do.
+        let deadline = Instant::now() + CLOSE_PATIENCE;
+        while !thread.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        if thread.is_finished() {
+            let _ = thread.join();
         }
     }
 }
 
-fn warm(module: &GameModule, server: &Value, stop: &Stop) {
+/// Warm each local server with the calls the assistant may make to it, then ask for the
+/// names (`Prewarmer._warm`).
+///
+/// A hosted server keeps its own cache warm and is only asked for names - first, as it is
+/// the likelier one to be up to date.
+pub fn pass(module: &GameModule, backend: &BackendConfig, stop: &Stop) -> Option<Names> {
+    let servers = |config: &Option<PathBuf>| {
+        mcp::servers(config.as_deref()).unwrap_or_else(|e| {
+            let file = config.as_deref().unwrap_or(Path::new("")).display();
+            warn!("prewarm: cannot read {file}: {e}");
+            Vec::new()
+        })
+    };
+    let allowed = &backend.allowed_tools;
+    let mut main = servers(&backend.mcp_config);
+    for (name, server) in main.iter().chain(&servers(&backend.mcp_fallback)) {
+        let calls = module.prewarm.iter();
+        let calls: Vec<_> = calls
+            .filter(|(tool, _)| may_use(allowed, name, tool))
+            .cloned()
+            .collect();
+        if field(server, "command").is_some() && !calls.is_empty() && !stop.is_set() {
+            warm(module, name, server, &calls, stop);
+        }
+    }
+    let tool = &module.names_tool;
+    if tool.is_empty() {
+        return None;
+    }
+    main.sort_by_key(|(_, server)| server.get("url").is_none());
+    main.iter()
+        .filter(|(name, _)| may_use(allowed, name, tool))
+        .find_map(|(_, server)| ask_names(tool, server, stop))
+}
+
+fn warm(module: &GameModule, name: &str, server: &Value, calls: &[(String, Value)], stop: &Stop) {
     let started = Instant::now();
-    match run(server, &module.prewarm, stop) {
+    match run(server, calls, stop) {
         Ok(answers) => info!(
             "prewarm: {} of {} {} lookups ready in {:.0}s",
             answers.len(),
-            module.prewarm.len(),
+            calls.len(),
             module.name,
             started.elapsed().as_secs_f64()
         ),
-        Err(e) => warn!("prewarm could not start the server: {e}"),
+        Err(e) => warn!("prewarm could not start {name}: {e}"),
     }
 }
 
-/// Ask the server for this build's names.
-fn learn_names(module: &GameModule, server: &Value, stop: &Stop) -> Option<Names> {
-    if module.names_tool.is_empty() {
+/// Ask one server for this build's names; `None` when it had none to give.
+fn ask_names(tool: &str, server: &Value, stop: &Stop) -> Option<Names> {
+    if stop.is_set() {
         return None;
     }
-    let call = (module.names_tool.clone(), json!({}));
-    let answers = run(server, &[call], stop).ok()?;
-    let names = answers.first().and_then(names::parse);
-    if names.is_none() {
-        debug!(
-            "the server has no {}; using the module's own names",
-            module.names_tool
-        );
+    let answer = if field(server, "url").is_some() {
+        Hosted::open(server, HOSTED_TIMEOUT)
+            .and_then(|mut session| session.call(tool))
+            .map_err(|e| e.to_string())
+    } else {
+        run(server, &[(tool.to_owned(), json!({}))], stop)
+            .map(|answers| answers.into_iter().next())
+            .map_err(|e| e.to_string())
+    };
+    match answer {
+        Ok(answer) => names::parse(&answer?),
+        Err(e) => {
+            warn!("could not ask the server for names: {e}");
+            None
+        }
     }
-    names
 }
 
 #[cfg(test)]
@@ -361,7 +397,7 @@ for line in sys.stdin:
         }
 
         fn log(&self) -> String {
-            fs::read_to_string(self.dir.path().join("calls")).unwrap()
+            std::fs::read_to_string(self.dir.path().join("calls")).unwrap()
         }
     }
 
@@ -398,34 +434,42 @@ for line in sys.stdin:
     }
 
     #[test]
-    fn a_module_that_says_so_gets_its_names_from_the_server() {
-        let rig = Rig::new();
-        let module = |data: &str| GameModule::from_table(&data.parse().unwrap(), "sc", None);
-        let stop = Stop::default();
-        let learned = learn_names(&module("names_tool = 'guide'"), &rig.server, &stop).unwrap();
-        assert_eq!(
-            (learned.build.as_str(), &learned.ores[..]),
-            ("1", &["Zorbium".to_owned()][..])
-        );
-        assert_eq!(rig.log(), "guide\n");
-        assert_eq!(learn_names(&module(""), &rig.server, &stop), None);
+    fn a_tool_is_allowed_by_itself_or_with_its_whole_server() {
+        let allowed = ["mcp__far".to_owned(), "mcp__near__shops".to_owned()];
+        assert!(may_use(&allowed, "far", "anything"));
+        assert!(may_use(&allowed, "near", "shops"));
+        assert!(!may_use(&allowed, "near", "mines"));
+        assert!(!may_use(&allowed, "fa", "r"));
     }
 
     #[test]
-    fn hosted_servers_are_left_alone() {
+    fn a_server_that_does_not_start_is_an_error() {
+        let missing = json!({"command": "/no/such"});
+        assert!(run(&missing, &[], &Stop::default()).is_err());
+    }
+
+    #[test]
+    fn a_shutdown_does_not_wait_for_a_silent_hosted_server() {
+        // Accepts and never answers.
+        let silent = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/mcp", silent.local_addr().unwrap());
         let dir = tempfile::tempdir().unwrap();
         let config = dir.path().join("mcp.json");
-        let write = |servers: Value| {
-            fs::write(&config, json!({"mcpServers": servers}).to_string()).unwrap();
+        let servers = json!({"mcpServers": {"far": {"url": url}}});
+        std::fs::write(&config, servers.to_string()).unwrap();
+        let data = "id = 'sc'\nnames_tool = 'guide'\nprewarm = [['a', {}]]";
+        let module = GameModule::from_table(&data.parse().unwrap(), "sc", None);
+        let backend = BackendConfig {
+            mcp_config: Some(config),
+            allowed_tools: vec!["mcp__far".to_owned()],
+            ..BackendConfig::default()
         };
-        let hosted = json!({"type": "http", "url": "https://x"});
-        write(json!({"x": hosted}));
-        assert_eq!(stdio_server(&config), None);
-        let local = json!({"command": "codex", "args": ["mcp"]});
-        write(json!({"x": hosted, "y": local}));
-        assert_eq!(stdio_server(&config), Some(local));
-        assert_eq!(stdio_server(&dir.path().join("missing.json")), None);
-        assert!(run(&json!({"command": "/no/such"}), &[], &Stop::default()).is_err());
+        let active = move || Some((module.clone(), backend.clone()));
+        let prewarmer = Prewarmer::start(active, |_, _| panic!("no names")).unwrap();
+        let _asked = silent.accept().unwrap();
+        let started = Instant::now();
+        prewarmer.close();
+        assert!(started.elapsed() < CLOSE_PATIENCE + Duration::from_secs(2));
     }
 
     #[test]

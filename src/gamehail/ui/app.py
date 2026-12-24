@@ -17,6 +17,7 @@ from PyQt6 import QtCore, QtWidgets
 from ..config import Config
 from ..engine_client import EngineClient, EngineError, NoEngine, SocketEngine
 from . import theme
+from .jobs import Jobs
 from .tray import Tray
 
 log = logging.getLogger(__name__)
@@ -41,6 +42,11 @@ class Dispatcher(QtCore.QObject):
         self.cfg = cfg
         self._corner = cfg.overlay.corner if cfg is not None else ""
         self._answer = ""
+        if overlay is not None and engine is not None:
+            # Right-clicked away. Or the deck's Show Last Answer would "hide" what is
+            # already gone. Through Jobs: with a socket in between, this takes a reply.
+            jobs = Jobs(engine, self)
+            overlay.dismissed.connect(lambda: jobs.call(engine.overlay_dismissed))
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self.drain)
         self._timer.start(50)
@@ -185,9 +191,6 @@ def run_ui(cfg: Config, engine: EngineClient) -> int:
 
         overlay = Overlay(cfg.overlay, key_held=engine.key_held, mic_level=engine.mic_level)
         overlay.hide()
-        if pipeline is not None:
-            # Or the deck's Show Last Answer would "hide" what is already gone.
-            overlay.dismissed.connect(lambda: setattr(pipeline, "pinned", False))
 
     tray = None
     if cfg.ui.tray:

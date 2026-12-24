@@ -269,6 +269,10 @@ class EngineClient(abc.ABC):
         """The dispatcher saw `move_overlay`. Only the in-process pipeline needs telling
         (the move box replaces a pinned answer); `gamehaild` knows already."""
 
+    def overlay_dismissed(self) -> None:
+        """The user right-clicked the overlay away. An answer pinned on it is no longer
+        up, so the next :meth:`toggle_last_answer` has to show it, not "hide" it."""
+
     @abc.abstractmethod
     def open_page(self) -> LabPage:
         """Open the lab page for what was just asked about. May block for seconds; the
@@ -436,6 +440,9 @@ class LocalEngine(EngineClient):
         self.events.put(("move_overlay", ""))
 
     def overlay_moved(self) -> None:
+        self.pipeline.pinned = False
+
+    def overlay_dismissed(self) -> None:
         self.pipeline.pinned = False
 
     def open_page(self) -> LabPage:
@@ -982,6 +989,11 @@ class SocketEngine(EngineClient):
         except EngineOffline:
             # Nothing to pin while the engine is away, and the box is this UI's own.
             self.events.put(("move_overlay", ""))
+
+    def overlay_dismissed(self) -> None:
+        # Not show-last: that is a toggle, and would put the answer back up if a question
+        # or another UI had ended the pin meanwhile.
+        self.request({"cmd": "unpin"})
 
     def open_page(self) -> LabPage:
         reply = self.request({"cmd": "open-page"}, timeout=30.0)

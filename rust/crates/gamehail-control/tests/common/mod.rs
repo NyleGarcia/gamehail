@@ -14,7 +14,7 @@ use std::{
 };
 
 use gamehail_control::{
-    protocol::{Action, LabPage, ShowLast, Status},
+    protocol::{Action, LabPage, ShowLast, Status, Warmup},
     server::Engine,
 };
 
@@ -118,6 +118,7 @@ impl Engine for Stub {
             engine: "stub".to_owned(),
             protocol: gamehail_control::protocol::PROTOCOL,
             config: "/etc/gamehail/config.toml".to_owned(),
+            warmup: Warmup::default(),
         }
     }
 }

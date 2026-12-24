@@ -30,6 +30,7 @@
 //! {"cmd": "subscribe", "ui": "overlay" | "tray", "events": ["key", "level", "changed"]}
 //!                        -> {"ok": true, "subscribed": true, "events": ["key", ...], ...Status}
 //! {"cmd": "cancel", "speech_only": true}      -> {"ok": true}       speech stops, overlay stays
+//! {"cmd": "unpin"}       -> {"ok": true}       a pinned answer comes down; else nothing
 //! {"cmd": "reload"}      -> {"ok": true, "restart": ["backend.mode"]}
 //! {"cmd": "quit"}        -> {"ok": true}       then {"kind": "quit", "payload": "user"}
 //! {"cmd": "devices"}     -> {"ok": true, "inputs": [{"id": "...", "name": "..."}]}
@@ -257,6 +258,8 @@ pub enum Command {
     /// `cancel` with `speech_only`: stop speaking and leave the overlay as it is (the
     /// tray's "Stop speaking").
     StopSpeaking,
+    /// Take a pinned answer down, if one is up (the overlay was right-clicked away).
+    Unpin,
     /// Read the config files again and apply what can change live.
     Reload,
     /// Shut the engine down and tell every UI to go with it (the tray's "Quit gamehail").
@@ -373,6 +376,7 @@ impl Command {
                 }
                 Self::Subscribe(SubscribeOptions { ui, events })
             }
+            Some("unpin") => Self::Unpin,
             Some("reload") => Self::Reload,
             Some("quit") => Self::Quit,
             Some("devices") => Self::Devices,
@@ -467,6 +471,7 @@ impl Command {
                 msg
             }
             Self::StopSpeaking => json!({"cmd": "cancel", "speech_only": true}),
+            Self::Unpin => json!({"cmd": "unpin"}),
             Self::Reload => json!({"cmd": "reload"}),
             Self::Quit => json!({"cmd": "quit"}),
             Self::Devices => json!({"cmd": "devices"}),
@@ -585,6 +590,20 @@ pub struct Status {
     /// one a settings window writes). A UI loads the same file and `profile`.
     #[serde(default)]
     pub config: String,
+    /// How loading the speech models went. The socket answers before they are loaded.
+    #[serde(default)]
+    pub warmup: Warmup,
+}
+
+/// Each is `loading`, `ready` or `failed: <why>`, and says how it went at the start only.
+/// `""` when they were not asked to load (`--no-warmup`), or by a daemon that does not say.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Warmup {
+    /// Speech-to-text.
+    pub stt: String,
+    /// Speech. `ready` too when it is off, or no channel has a voice that needs loading.
+    pub tts: String,
 }
 
 /// `show-last`: what toggling the pinned answer did (`Pipeline.toggle_last_answer`).
@@ -792,6 +811,7 @@ mod tests {
                 events: vec![EventKind::Changed],
             }),
             Command::StopSpeaking,
+            Command::Unpin,
             Command::Reload,
             Command::Quit,
             Command::Devices,

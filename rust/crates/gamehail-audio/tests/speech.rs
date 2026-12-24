@@ -309,10 +309,10 @@ fn mute_and_missing_voices_say_why() {
 #[test]
 fn warm_up_loads_kokoro_and_plays_nothing() {
     let mut setup = Setup::new();
-    setup.speaker().warmup();
+    setup.speaker().warmup().unwrap();
     assert!(Setup::said(&setup.kokoro).is_empty(), "piper needs none");
     setup.cfg.voice_model = Some(setup.voice("af_heart.kokoro"));
-    setup.speaker().warmup();
+    setup.speaker().warmup().unwrap();
     assert_eq!(Setup::said(&setup.kokoro), ["Ready."]);
     assert!(!setup.voice("me.rate").exists(), "no player was started");
 }
