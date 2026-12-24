@@ -58,6 +58,7 @@ class GameModule:
     names_tool: str = ""
     mcp: dict[str, Any] = field(default_factory=dict)
     mcp_config: Path | None = None  # an existing mcp.json, instead of inline [mcp.*]
+    mcp_fallback: Path | None = None  # an mcp.json used while mcp_config's server is down
     model: str | None = None
     effort: str | None = None
     # Site whose pages the Open Lab Page key opens (https), for a game `lab.py` knows.
@@ -72,6 +73,7 @@ class GameModule:
     def from_data(cls, data: dict[str, Any], source: Path | None = None) -> "GameModule":
         game = data.get("game", data)
         mcp_config = game.get("mcp_config")
+        fallback = game.get("mcp_fallback")
         # Order preserved, duplicates dropped: a term in both stays where gamedata put
         # it, so a hand-picked entry's position (and any comment above it) is stable
         # across regenerations of the generated half.
@@ -92,6 +94,7 @@ class GameModule:
             names_tool=game.get("names_tool", ""),
             mcp=data.get("mcp", {}),
             mcp_config=Path(os.path.expandvars(mcp_config)).expanduser() if mcp_config else None,
+            mcp_fallback=Path(os.path.expandvars(fallback)).expanduser() if fallback else None,
             model=game.get("model"),
             effort=game.get("effort"),
             lab=game.get("lab", ""),

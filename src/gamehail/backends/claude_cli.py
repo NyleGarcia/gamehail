@@ -11,6 +11,8 @@ Two modes, same argv builder:
 
 from __future__ import annotations
 
+import dataclasses
+import time
 import json
 import logging
 import os
@@ -262,13 +264,33 @@ class OneshotBackend:
                 proc.kill()
 
 
+def reachable(config: Path | None, timeout: float = 4.0) -> bool:
+    """Whether every hosted server in an mcp.json completes the MCP handshake."""
+    from ..prewarm import handshake
+
+    try:
+        servers = json.loads(config.read_text())["mcpServers"].values() if config else []
+        for server in servers:
+            if server.get("url"):
+                handshake(server, timeout)
+    except (OSError, ValueError, KeyError):
+        return False
+    return True
+
+
 class PersistentBackend:
     """One long-lived `claude` process fed over stdin. Warm cache, ~1s follow-ups.
 
     The child keeps its MCP session id for life, so a restarted MCP server can leave it
     failing every tool call. A turn that hits that is replayed once on a fresh child if
     nothing was said yet; otherwise the child is replaced before the next question.
+
+    With `mcp_fallback` set, a server that is really down is swapped for the fallback,
+    and swapped back once it answers again. This is decided here, not by the model: told
+    it might use a second server, it kept to it after a single hiccup.
     """
+
+    RECHECK_S = 60.0
 
     def __init__(self, cfg: BackendConfig):
         self.cfg = cfg
@@ -278,12 +300,17 @@ class PersistentBackend:
         self._lock = threading.Lock()
         self._turns = 0
         self._stale: str | None = None  # why this child must not take another question
+        self._on_fallback = False
+        self._checked_at = 0.0
 
     # -- process lifecycle -------------------------------------------------
     def _ensure(self) -> subprocess.Popen[str]:
         if self._proc and self._proc.poll() is None:
             return self._proc
-        argv = build_argv(self.cfg, streaming_stdin=True)
+        cfg = self.cfg
+        if self._on_fallback and cfg.mcp_fallback:
+            cfg = dataclasses.replace(cfg, mcp_config=cfg.mcp_fallback)
+        argv = build_argv(cfg, streaming_stdin=True)
         log.debug("persistent argv: %s", argv)
         self._proc = subprocess.Popen(
             argv,
@@ -331,7 +358,12 @@ class PersistentBackend:
         with self._lock:
             if self._stale:
                 log.warning("restarting claude session before this question: %s", self._stale)
+                self._pick_server()
                 self.reset()
+            elif self._on_fallback and time.monotonic() - self._checked_at > self.RECHECK_S:
+                self._pick_server()
+                if not self._on_fallback:
+                    self.reset()
             elif self.cfg.max_turns and self._turns >= self.cfg.max_turns:
                 log.info("persistent session hit max_turns=%s, restarting", self.cfg.max_turns)
                 self.reset()
@@ -346,8 +378,19 @@ class PersistentBackend:
                 yield from self._turn(line, may_retry=True)
             except _McpSessionLost as lost:
                 log.warning("restarting claude session and retrying the question: %s", lost)
+                self._pick_server()
                 self.reset()
                 yield from self._turn(line, may_retry=False)
+
+    def _pick_server(self) -> None:
+        """Hosted server or fallback, by whether the hosted one answers right now."""
+        if not self.cfg.mcp_fallback:
+            return
+        was, self._on_fallback = self._on_fallback, not reachable(self.cfg.mcp_config)
+        self._checked_at = time.monotonic()
+        if was != self._on_fallback:
+            log.warning("game data now comes from the %s server",
+                        "fallback" if self._on_fallback else "hosted")
 
     def _turn(self, line: str, *, may_retry: bool) -> Iterator[Chunk]:
         """Send one question and stream its answer.
@@ -367,13 +410,15 @@ class PersistentBackend:
         def on_event(ev: dict[str, Any], streamed: bool) -> None:
             # A server that is down from a child's very first turn is simply down, and
             # the CLI keeps reconnecting on its own: another restart would only add delay.
-            reason = watch.failed_server(ev) if reused else None
+            # With a fallback to turn to, it is worth knowing at once.
+            swappable = bool(self.cfg.mcp_fallback) and not self._on_fallback
+            reason = watch.failed_server(ev) if reused or swappable else None
             reason = reason or watch.tool_failure(ev)
             if reason:
                 self._stale = reason
                 # Only a warm child can hold a dead session; on a new one the server is
                 # simply down, and a second child would fail the same way.
-                if reused and may_retry and not streamed:
+                if (reused or swappable) and may_retry and not streamed:
                     raise _McpSessionLost(reason)
 
         try:

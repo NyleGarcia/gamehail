@@ -101,13 +101,20 @@ mcp_config = "~/.config/gamehail/mcp-starorg-codex.json"
 
 `mcp_config` is passed to the CLI as-is - nothing is copied out of it.
 
-### Two codex servers
+### A fallback for a hosted server
 
-The Star Citizen prompt knows a second server named `codex-local`: used when
-`starorg-codex` is down or has no shop data. Put
-both in the private mcp.json, the local one as `{"command": "starorg-codex", "args":
-["mcp"]}`, and allow both in the user file's `allowed_tools`. Prewarm calls go only to
-servers started by command, and only for tools they are allowed.
+`mcp_fallback` names a second mcp.json, used while the hosted server in `mcp_config`
+cannot be reached. Give the server the same name in both, so the prompt and
+`allowed_tools` fit either:
+
+```json
+{"mcpServers": {"starorg-codex": {"command": "starorg-codex", "args": ["mcp"]}}}
+```
+
+gamehail decides, not the assistant: a failed connection is checked with an MCP
+handshake, a mere hiccup keeps the hosted server, and once on the fallback the hosted one
+is tried again at most once a minute. (Offering the assistant both servers was tried
+first; after one hiccup it kept to the older local one for the rest of the session.)
 
 ### Previously: SCMCP
 

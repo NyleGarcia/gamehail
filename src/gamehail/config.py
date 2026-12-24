@@ -23,6 +23,9 @@ class BackendConfig:
     mode: str = "persistent"  # "persistent" | "oneshot"
     model: str = "sonnet"
     mcp_config: Path | None = None
+    # Used instead of mcp_config while its hosted server cannot be reached. It should give
+    # the server the same name, so the prompt and allowed_tools fit both.
+    mcp_fallback: Path | None = None
     system_prompt: str = (
         "You are a live in-game assistant. The user is playing and cannot read long text. "
         "Answer in at most 3 short sentences, numbers first, no preamble, no markdown. "
@@ -204,6 +207,8 @@ def _coerce(section: str, data: dict[str, Any]) -> dict[str, Any]:
     if section == "backend":
         if "mcp_config" in out:
             out["mcp_config"] = _expand(out["mcp_config"])
+        if "mcp_fallback" in out:
+            out["mcp_fallback"] = _expand(out["mcp_fallback"])
         if "add_dirs" in out:
             out["add_dirs"] = [Path(p).expanduser() for p in out["add_dirs"]]
     if section == "tts":

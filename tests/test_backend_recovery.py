@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from gamehail.backends import claude_cli
+
 from gamehail.backends.claude_cli import PersistentBackend, _McpWatch
 from gamehail.config import BackendConfig
 
@@ -240,3 +242,50 @@ def test_old_childs_end_of_stream_stays_out_of_the_new_queue(fake):
     reader.join(5)
     assert old_queue.get(timeout=5) is None
     assert fake.backend._lines.empty()
+
+
+# -- fallback server -------------------------------------------------------
+@pytest.fixture
+def spare(fake, monkeypatch, tmp_path):
+    """A backend with a fallback; `up` says whether the hosted server answers."""
+    fake.backend.cfg.mcp_config = tmp_path / "hosted.json"
+    fake.backend.cfg.mcp_fallback = tmp_path / "spare.json"
+    fake.up, fake.used = True, []
+    monkeypatch.setattr(claude_cli, "reachable", lambda _c: fake.up)
+    build = claude_cli.build_argv
+    monkeypatch.setattr(claude_cli, "build_argv", lambda cfg, **kw: (
+        fake.used.append(cfg.mcp_config.stem), build(cfg, **kw))[1])
+    return fake
+
+
+def test_a_hiccup_stays_on_the_hosted_server(spare):
+    spare.plan([answer("one"), [init(), *DEAD]], [answer("two")])
+    assert [spare.ask("q1"), spare.ask("q2")] == ["one", "two"]
+    assert spare.used == ["hosted", "hosted"]
+
+
+def test_a_server_that_is_down_is_swapped_out_and_back(spare):
+    spare.plan([answer("one"), [init(), *DEAD]], [answer("two"), answer("three")],
+               [answer("four")])
+    assert spare.ask("q1") == "one"
+    spare.up = False
+    assert [spare.ask("q2"), spare.ask("q3")] == ["two", "three"]
+    spare.up = True
+    spare.backend._checked_at -= spare.backend.RECHECK_S + 1
+    assert spare.ask("q4") == "four"
+    assert spare.used == ["hosted", "spare", "hosted"]
+
+
+def test_a_server_down_at_the_first_question_is_swapped_at_once(spare):
+    spare.up = False
+    spare.plan([[init(), *DEAD, text("service down"), result()]], [answer("from the spare")])
+    assert spare.ask("q1") == "from the spare"
+    assert spare.used == ["hosted", "spare"]
+
+
+def test_a_failing_fallback_is_not_retried_forever(spare):
+    down = [init(), *DEAD, text("service down"), result()]
+    spare.up = False
+    spare.plan([down], [down])
+    assert spare.ask("q1") == "service down"
+    assert spare.used == ["hosted", "spare"]

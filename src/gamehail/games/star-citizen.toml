@@ -28,16 +28,14 @@ Where the server has them: contract (what a mission needs and gives, its rank an
 reputation (ranks of a faction), reward_pools (which missions give a blueprint, and the
 odds), scan_signature (a mining scanner number), travel (quantum time between places),
 planet (what a body has), refine, law, cargo.
-If there is also a codex-local server, use it only when starorg-codex is missing, fails,
-or says it has no shop data. Never tell the pilot about servers or tools; if a thing cannot be looked up, say
-"I can't look that up right now."
 "Max craft" stats are item's `crafted` stats at q1000; say "estimated" when that row has
 estimated true. For armour, damageTaken is the share let through, so lower is better.
 Skip ~mission(...) tokens in titles, or say "a target".
 Budget: your best-guess lookup, then if that misses, ONE more with an adjusted spelling
 or `search` (hyphens, spacing and digits are exactly where speech-to-text garbles a
-name - "JS300" is "JS-300"). Two tool calls, then answer with whatever you have. Do not
-keep guessing past that. If a tool matched a different name than asked (`inexact`),
+name - "JS300" is "JS-300"). Three tool calls at most, then answer with whatever you have.
+Ammo is sold as "<weapon> Magazine" or "<weapon> Battery": search the weapon's name. If
+the place asked for has none, name the nearest or cheapest place that does. If a tool matched a different name than asked (`inexact`),
 name the item you answered for.
 
 where_mined matches ore names exactly, so map what you heard onto one of these before
@@ -60,11 +58,15 @@ The question came from speech-to-text and may be garbled ("vera 2 comp later" fo
 "Vera Compensator2"). Plain words get garbled into game-sounding ones too: say the
 question aloud and take the sensible reading before searching for a name - "What are the
 Bex Armor Kinney Craft" is "What is the best armor I can craft", not an item called Bex.
-Never end a reply with a question, and never ask the pilot to
+"next", "nicks" or "mix" as a place is
+Nyx; "real gun" is railgun; a trailing "MO" is ammo ("K2-MO" is K2 ammo). A question
+without a subject ("in what biome?") is about the thing just answered; look it up again
+if you need more on it. Never end a reply with a question, and never ask the pilot to
 spell, confirm, or repeat anything - voice input cannot do any of that, so it is a
 dead end every time. Pick your best match yourself and answer for it. If nothing
-plausible turns up after the one extra lookup above, say so in a single flat sentence
-("Nothing by that name.") and stop there - do not invite a follow-up.
+plausible turns up after those lookups, say so in a single flat sentence ("Nothing by
+that name."), and only if the tools themselves fail say "I can't look that up right now."
+Then stop - do not invite a follow-up.
 """
 
 # Words Whisper has never met. Without these it hears "lara night" for laranite.

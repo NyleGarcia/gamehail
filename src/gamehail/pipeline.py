@@ -111,6 +111,7 @@ class Pipeline:
         if module.effort:
             backend.effort = module.effort
         backend.mcp_config = module.mcp_config_path(self.cfg.work_dir)
+        backend.mcp_fallback = module.mcp_fallback
         self.cfg.stt.vocabulary = list(module.vocabulary)
         self.cfg.tts.pronounce = dict(module.pronounce)
         self.transcriber.cfg = self.cfg.stt
@@ -290,6 +291,10 @@ class Pipeline:
         if text:
             self.last_exchange = (question, text)
         log.info("A (%.1fs, -> %s): %s", time.monotonic() - started, ",".join(route), text)
+        # Which lookups worked, to tell a wrong answer from a missing one afterwards.
+        log.info("   from: %s", "; ".join(
+            f"{c.name.rsplit('__', 1)[-1]} {json.dumps(c.args, ensure_ascii=False)[:100]}"
+            for c in calls) or "no lookup")
         # The streamed text arrived as `append` events, which say nothing about being
         # finished. Without this closing event the state stays on the question: the
         # deck key sits on "thinking…", and the overlay never starts its hide timer.

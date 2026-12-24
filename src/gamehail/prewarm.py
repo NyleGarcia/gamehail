@@ -21,6 +21,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -45,8 +46,8 @@ def may_use(allowed: list[str], server: str, tool: str) -> bool:
     return f"mcp__{server}" in allowed or f"mcp__{server}__{tool}" in allowed
 
 
-def call_hosted(server: dict[str, Any], tool: str, timeout: float = 60.0) -> dict | None:
-    """One tool call over streamable HTTP; its `result`, or None for an error reply.
+def handshake(server: dict[str, Any], timeout: float) -> Callable[[dict[str, Any]], dict]:
+    """Open a session on a streamable-HTTP server; returns a function that posts to it.
 
     Raises OSError or ValueError when the server cannot be reached or understood.
     """
@@ -63,10 +64,18 @@ def call_hosted(server: dict[str, Any], tool: str, timeout: float = 60.0) -> dic
         replies = [json.loads(e) for e in events] if events else [json.loads(body)] if body.strip() else []
         return next((r for r in replies if r.get("id") == message.get("id")), {})
 
-    post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+    opened = post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
         "protocolVersion": "2025-03-26", "capabilities": {},
         "clientInfo": {"name": "gamehail", "version": "1"}}})
+    if "result" not in opened:
+        raise ValueError("the server refused the handshake")
     post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    return post
+
+
+def call_hosted(server: dict[str, Any], tool: str, timeout: float = 60.0) -> dict | None:
+    """One tool call; its `result`, or None for an error reply. Raises as handshake does."""
+    post = handshake(server, timeout)
     return post({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                  "params": {"name": tool, "arguments": {}}}).get("result")
 
@@ -192,8 +201,9 @@ class Prewarmer:
         it is the likelier one to be up to date.
         """
         allowed = self._pipeline.cfg.backend.allowed_tools
-        servers = _servers(self._pipeline.cfg.backend.mcp_config)
-        for name, server in servers.items():
+        backend = self._pipeline.cfg.backend
+        servers = _servers(backend.mcp_config)
+        for name, server in [*servers.items(), *_servers(backend.mcp_fallback).items()]:
             calls = [c for c in module.prewarm if may_use(allowed, name, c[0])]
             if not server.get("command") or not calls or self._stop.is_set():
                 continue

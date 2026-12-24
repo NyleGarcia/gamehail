@@ -56,7 +56,8 @@ def warmer(tmp_path, servers, allowed):
     config.write_text(json.dumps({"mcpServers": servers}))
     learned = []
     pipe = SimpleNamespace(
-        cfg=SimpleNamespace(backend=SimpleNamespace(mcp_config=config, allowed_tools=allowed)),
+        cfg=SimpleNamespace(backend=SimpleNamespace(
+            mcp_config=config, mcp_fallback=None, allowed_tools=allowed)),
         names_learned=learned.append)
     return prewarm.Prewarmer(pipe), learned
 
