@@ -103,8 +103,8 @@ mcp_config = "~/.config/gamehail/mcp-starorg-codex.json"
 
 ### Two codex servers
 
-The Star Citizen prompt knows a second server named `codex-local`: used for item shops
-(a hosted codex has no shop data) and for everything when `starorg-codex` is down. Put
+The Star Citizen prompt knows a second server named `codex-local`: used when
+`starorg-codex` is down or has no shop data. Put
 both in the private mcp.json, the local one as `{"command": "starorg-codex", "args":
 ["mcp"]}`, and allow both in the user file's `allowed_tools`. Prewarm calls go only to
 servers started by command, and only for tools they are allowed.
