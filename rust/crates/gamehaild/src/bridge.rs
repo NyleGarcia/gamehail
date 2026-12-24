@@ -6,7 +6,8 @@
 //! that keeps a process per session then keeps one for every child there ever was. So the
 //! child gets `gamehaild mcp-bridge` as a local server in place of the hosted one. That is a
 //! program of its own, started by `claude`: it passes messages on, and ends the session when
-//! its input ends or it is told to stop, also when `claude` or the daemon was killed.
+//! its input ends or it is told to stop, also when `claude` or the daemon was killed. A
+//! session the server has dropped meanwhile is replaced here, unseen by `claude`.
 
 use std::{
     io::{self, BufRead, Write},
@@ -78,6 +79,8 @@ struct Bridge<'a> {
     opening: Mutex<()>,
     /// The protocol version the handshake settled on.
     version: OnceLock<String>,
+    /// `claude`'s own `initialize`, to shake hands again with.
+    hello: OnceLock<Value>,
 }
 
 /// Serve the entry `name` of the `mcp.json` at `config` on stdin and stdout, until stdin ends
@@ -91,6 +94,7 @@ pub fn run(config: &Path, name: &str) -> Result<(), String> {
         hosted: Hosted::unopened(server, TIMEOUT).map_err(|e| e.to_string())?,
         opening: Mutex::default(),
         version: OnceLock::new(),
+        hello: OnceLock::new(),
     };
     let bridge = &bridge;
     thread::scope(|scope| {
@@ -105,6 +109,7 @@ pub fn run(config: &Path, name: &str) -> Result<(), String> {
             };
             let request = message.get("id").is_some() && message.get("method").is_some();
             if message["method"] == "initialize" {
+                let _ = bridge.hello.set(message.clone());
                 let _opening = lock(&bridge.opening);
                 bridge.pass_on(&message, false);
             } else if bridge.version.get().is_none() {
@@ -129,20 +134,28 @@ impl Bridge<'_> {
             .get("id")
             .filter(|_| message.get("method").is_some());
         let mut answered = false;
-        let version = self.version.get().map(String::as_str);
-        let sent = self
-            .hosted
-            .pass_on(message, version, patient, &mut |reply| {
-                if id.is_some() && reply.get("id") == id && reply.get("method").is_none() {
-                    answered = true;
-                    if message["method"] == "initialize"
-                        && let Some(version) = reply["result"]["protocolVersion"].as_str()
-                    {
-                        let _ = self.version.set(version.to_owned());
+        let session = self.hosted.session();
+        let mut send = || {
+            let version = self.version.get().map(String::as_str);
+            self.hosted
+                .pass_on(message, version, patient, &mut |reply| {
+                    if id.is_some() && reply.get("id") == id && reply.get("method").is_none() {
+                        answered = true;
+                        if message["method"] == "initialize"
+                            && let Some(version) = reply["result"]["protocolVersion"].as_str()
+                        {
+                            let _ = self.version.set(version.to_owned());
+                        }
                     }
-                }
-                say(&reply);
-            });
+                    say(&reply);
+                })
+        };
+        let mut sent = send();
+        // Gateways drop a session after some idle minutes, and all of them when they
+        // restart. Nothing was done with the message, so it can go out again.
+        if sent == Err(HostedError::Status(404)) && session.is_some() && self.reopen(session) {
+            sent = send();
+        }
         if id.is_none() || answered {
             if let Err(e) = sent {
                 debug!("not passed on: {e}");
@@ -153,6 +166,35 @@ impl Bridge<'_> {
         // `claude`'s own words for it, by which `mcp_dead` knows a lost connection.
         let why = format!("Error POSTing to endpoint: {why}");
         say(&error(message, -32000, &why));
+    }
+
+    /// Shake hands again in place of the session `lost`, unless another request already
+    /// has. Whether there is a session to go on with.
+    fn reopen(&self, lost: Option<String>) -> bool {
+        let _opening = lock(&self.opening);
+        if self.hosted.session() != lost {
+            return true;
+        }
+        let Some(hello) = self.hello.get() else {
+            return false;
+        };
+        self.hosted.forget();
+        let mut agreed = false;
+        let opened = self.hosted.pass_on(hello, None, false, &mut |reply| {
+            agreed |= reply.get("id") == hello.get("id") && reply.get("result").is_some();
+        });
+        let ready = json!({"jsonrpc": "2.0", "method": "notifications/initialized"});
+        let version = self.version.get().map(String::as_str);
+        let opened = opened.and_then(|()| {
+            if !agreed {
+                return Err(HostedError::Refused);
+            }
+            self.hosted.pass_on(&ready, version, false, &mut |_| {})
+        });
+        if let Err(e) = &opened {
+            debug!("no new session: {e}");
+        }
+        opened.is_ok()
     }
 
     /// End the session, and with it this process.

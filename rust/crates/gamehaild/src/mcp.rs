@@ -6,7 +6,7 @@ use std::{
     fs,
     io::{BufRead, BufReader},
     path::Path,
-    sync::OnceLock,
+    sync::Mutex,
     time::Duration,
 };
 
@@ -16,6 +16,8 @@ use ureq::{
     Agent, RequestBuilder,
     tls::{RootCerts, TlsConfig, TlsProvider},
 };
+
+use crate::lock;
 
 /// The most an answer may weigh; a gateway's list of names is about 30 kB.
 const ANSWER_BYTES: u64 = 10 << 20;
@@ -88,7 +90,7 @@ pub struct Hosted<'a> {
     agent: Agent,
     url: &'a str,
     headers: Vec<(&'a str, String)>,
-    session: OnceLock<String>,
+    session: Mutex<Option<String>>,
     /// Whether the handshake went through, session id or not.
     open: bool,
 }
@@ -133,16 +135,26 @@ impl<'a> Hosted<'a> {
                 .filter(|(name, _)| !ours.contains(&&*name.to_lowercase()))
                 .map(|(name, value)| (name.as_str(), plain(value)))
                 .collect(),
-            session: OnceLock::new(),
+            session: Mutex::default(),
             open: false,
         })
+    }
+
+    /// The id of the session, if the server gave one.
+    pub(crate) fn session(&self) -> Option<String> {
+        lock(&self.session).clone()
+    }
+
+    /// The server no longer knows the session: the next handshake opens another.
+    pub(crate) fn forget(&self) {
+        *lock(&self.session) = None;
     }
 
     fn dressed<B>(&self, mut request: RequestBuilder<B>) -> RequestBuilder<B> {
         for (name, value) in &self.headers {
             request = request.header(*name, value);
         }
-        if let Some(session) = self.session.get() {
+        if let Some(session) = self.session() {
             request = request.header("Mcp-Session-Id", session);
         }
         request
@@ -184,7 +196,7 @@ impl<'a> Hosted<'a> {
 
     /// End the session on the server, if there is one.
     pub(crate) fn end(&self) {
-        if !self.open && self.session.get().is_none() {
+        if !self.open && self.session().is_none() {
             return;
         }
         if let Err(e) = self.dressed(self.agent.delete(self.url)).call() {
@@ -212,7 +224,7 @@ impl Drop for Hosted<'_> {
 fn exchange(
     request: RequestBuilder<ureq::typestate::WithBody>,
     message: &Value,
-    session: &OnceLock<String>,
+    session: &Mutex<Option<String>>,
     each: &mut dyn FnMut(Value),
 ) -> Result<(), HostedError> {
     let mut response = request.send(message.to_string())?;
@@ -221,7 +233,8 @@ fn exchange(
     }
     let id = response.headers().get("Mcp-Session-Id");
     if let Some(id) = id.and_then(|id| id.to_str().ok()) {
-        let _ = session.set(id.to_owned()); // a server gives one, with the handshake
+        // A server gives one, with the handshake. A late answer may still carry an old one.
+        lock(session).get_or_insert_with(|| id.to_owned());
     }
     let body = response.body_mut().with_config().limit(ANSWER_BYTES);
     replies(BufReader::new(body.reader()), each)

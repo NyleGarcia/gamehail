@@ -8,7 +8,10 @@ use std::{
     io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -163,6 +166,8 @@ pub fn python() -> PathBuf {
 pub struct Gateway {
     pub url: String,
     seen: Arc<Mutex<Vec<Value>>>,
+    /// The number in the only session id it knows.
+    session: Arc<AtomicUsize>,
 }
 
 fn guide(ore: &str) -> Value {
@@ -176,12 +181,20 @@ impl Gateway {
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = Arc::clone(&seen);
+        let session = Arc::new(AtomicUsize::new(1));
+        let known = Arc::clone(&session);
         std::thread::spawn(move || {
             for stream in listener.incoming() {
-                serve(stream.unwrap(), &log);
+                serve(stream.unwrap(), &log, known.load(Ordering::SeqCst));
             }
         });
-        Self { url, seen }
+        Self { url, seen, session }
+    }
+
+    /// Forget the open session, as an idle one is or after a restart.
+    #[allow(dead_code)]
+    pub fn expire(&self) {
+        self.session.fetch_add(1, Ordering::SeqCst);
     }
 
     pub fn server(&self, path: &str) -> Value {
@@ -194,7 +207,7 @@ impl Gateway {
     }
 }
 
-fn serve(mut stream: TcpStream, seen: &Mutex<Vec<Value>>) {
+fn serve(mut stream: TcpStream, seen: &Mutex<Vec<Value>>, session: usize) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut line = || {
         let mut line = String::new();
@@ -234,7 +247,12 @@ fn serve(mut stream: TcpStream, seen: &Mutex<Vec<Value>>) {
         _ => Value::Null,
     };
     let reply = json!({"jsonrpc": "2.0", "id": message["id"], "result": result});
+    let known = format!("s{session}");
+    let lost = headers
+        .get("mcp-session-id")
+        .is_some_and(|id| *id != json!(known));
     let status = match path.as_str() {
+        _ if lost => "404 Not Found",
         "/locked/" => "401 Unauthorized",
         "/moved/" => "307 Temporary Redirect\r\nLocation: /names/",
         _ if message.get("id").is_none() => "202 Accepted",
@@ -248,8 +266,8 @@ fn serve(mut stream: TcpStream, seen: &Mutex<Vec<Value>>) {
         _ => format!("event: message\ndata: {{\"method\": \"note\"}}\n\ndata: {reply}\n\n"),
     };
     let session = match path.as_str() {
-        "/web/" => "",
-        _ => "Mcp-Session-Id: s1\r\n",
+        "/web/" => String::new(),
+        _ => format!("Mcp-Session-Id: {known}\r\n"),
     };
     let length = body.len();
     let _ = write!(

@@ -146,6 +146,56 @@ fn told_to_stop_it_ends_the_session_too() {
     }
 }
 
+#[test]
+fn a_session_the_server_dropped_is_replaced_unseen() {
+    let gateway = Gateway::start();
+    let mut bridge = Bridge::to(&gateway.server("names"));
+    bridge.open();
+    bridge.ask(2, "tools/call");
+    gateway.take();
+    gateway.expire();
+    let answer = bridge.ask(3, "tools/call");
+    let answer = answer["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(answer.contains("Farium"), "{answer}");
+    drop(bridge.stdin.take());
+    bridge.ended();
+    assert_eq!(
+        requests(&gateway),
+        [
+            pair("POST s1", "tools/call"),
+            pair("POST -", "initialize"),
+            pair("POST s2", "notifications/initialized"),
+            pair("POST s2", "tools/call"),
+            pair("DELETE s2", "-"),
+        ]
+    );
+}
+
+/// Two lookups at once must not open a session each.
+#[test]
+fn lookups_that_lose_the_session_together_share_the_new_one() {
+    let gateway = Gateway::start();
+    let mut bridge = Bridge::to(&gateway.server("names"));
+    bridge.open();
+    bridge.ask(2, "tools/list");
+    gateway.take();
+    gateway.expire();
+    let call = |id| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call"});
+    bridge.send(&call(3));
+    bridge.send(&call(4));
+    let mut left = vec![3, 4];
+    while !left.is_empty() {
+        let mut line = String::new();
+        assert!(bridge.stdout.read_line(&mut line).unwrap() > 0, "it ended");
+        let reply: Value = serde_json::from_str(&line).unwrap();
+        assert!(reply.get("error").is_none(), "{reply}");
+        left.retain(|id| reply["id"] != *id);
+    }
+    let opened = requests(&gateway);
+    let opened = opened.iter().filter(|(_, m)| m == "initialize");
+    assert_eq!(opened.count(), 1);
+}
+
 /// The recovery rules go by these words.
 #[test]
 fn a_lost_server_is_reported_as_one() {
