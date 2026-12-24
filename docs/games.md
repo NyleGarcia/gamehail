@@ -115,6 +115,15 @@ again after every game launch, because launching touches the archive. A module's
 startup and about 30-50 s after the game process appears. Only servers started by command
 are warmed; a hosted one looks after its own cache. The log says how long it took.
 
+## Names the server teaches
+
+With `names_tool` set (`voice_guide` for Star Citizen, in starorg-codex versions after
+1.13.0), gamehail asks the server for this build's names after each prewarm and keeps
+them in `~/.cache/gamehail/names-<id>.json`. Only names the module does not mention are
+added: ores to the recogniser and the prompt, plants and pickups to the prompt, spoken
+forms under the module's own `pronounce`. An answer in progress is never cut off for it.
+Without the tool the module file stands alone, so the hand-written names stay in place.
+
 ## Switching
 
 `[games] auto_switch` (on by default) picks the module whose `detect` list matches a

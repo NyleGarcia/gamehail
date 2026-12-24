@@ -91,6 +91,10 @@ vocabulary_static = [
   "Hornet", "titanium", "diamond", "gold", "medical supplies",
 ]
 
+# The codex tool that lists this build's ores, plants and spoken forms. What it adds to
+# the hand-written names here is worked out in names.py; older versions lack it.
+names_tool = "voice_guide"
+
 # Lookups made in the background at startup and when the game starts, one per slow
 # dataset, so the first real question does not wait for it (see prewarm.py). A tool or
 # item the server does not know costs nothing.

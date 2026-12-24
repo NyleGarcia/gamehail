@@ -15,7 +15,7 @@ from .backends.base import ToolCall
 from .capture.audio import Recorder
 from .capture.screen import Screenshotter
 from .config import Config
-from . import gamemodules
+from . import gamemodules, names
 from .hotkeys import HotkeyListener
 from .ipc import ControlServer
 from .lab import Lab, LabError
@@ -99,6 +99,8 @@ class Pipeline:
         previous = self.module.id if self.module else None
         self.module = module
         self.last_calls = ()  # the other game's records
+        # self.module stays the file as written; what the server taught is laid on top.
+        module = names.extend(module, names.load(module.id))
         backend = self.cfg.backend
         if module.system_prompt:
             backend.system_prompt = module.system_prompt.strip()
@@ -114,10 +116,21 @@ class Pipeline:
         self.transcriber.cfg = self.cfg.stt
         if previous is not None:
             # The warm session carries the old game's prompt and tools; start a new one.
-            log.info("game module %s -> %s, restarting the session", previous, module.id)
+            log.info("game module %s, restarting the session", module.id
+                     if previous == module.id else f"{previous} -> {module.id}")
             self.reset_backend()
         else:
             log.info("game module: %s (%s)", module.name, module.id)
+
+    def names_learned(self, module_id: str) -> None:
+        """New names are on disk: use them, but never by cutting off an answer."""
+        idle = self._busy.acquire(timeout=120)
+        try:
+            if self.module and self.module.id == module_id:
+                self.apply_module(self.module)
+        finally:
+            if idle:
+                self._busy.release()
 
     def status(self) -> dict:
         """Everything a control surface needs to label its keys."""

@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import gamemodules
+from . import gamemodules, names
 
 log = logging.getLogger(__name__)
 
@@ -41,8 +41,12 @@ def stdio_server(config: Path | None) -> dict[str, Any] | None:
     return next((s for s in servers.values() if s.get("command")), None)
 
 
-def run(server: dict[str, Any], calls: list[list], stop: threading.Event) -> int:
-    """Make the calls in order; returns how many were answered."""
+def run(server: dict[str, Any], calls: list[list], stop: threading.Event,
+        results: list[dict | None] | None = None) -> int:
+    """Make the calls in order; returns how many were answered.
+
+    `results`, if given, collects each answer's `result` (None for an error reply).
+    """
     proc = subprocess.Popen(
         [server["command"], *server.get("args", [])],
         env={**os.environ, **server.get("env", {})},
@@ -81,6 +85,8 @@ def run(server: dict[str, Any], calls: list[list], stop: threading.Event) -> int
             if reply is None:
                 return False
             if reply.get("id") == ident:
+                if results is not None and method == "tools/call":
+                    results.append(reply.get("result"))
                 return True
         return True
 
@@ -160,3 +166,19 @@ class Prewarmer:
             return
         log.info("prewarm: %d of %d %s lookups ready in %.0fs", done, len(module.prewarm),
                  module.name, time.monotonic() - started)
+        if module.names_tool:
+            self._learn_names(server, module)
+
+    def _learn_names(self, server: dict[str, Any], module) -> None:
+        answers: list[dict | None] = []
+        try:
+            run(server, [[module.names_tool, {}]], self._stop, answers)
+        except OSError:
+            return
+        learned = names.parse(answers[0]) if answers else None
+        if learned is None:
+            log.debug("the server has no %s; using the module's own names", module.names_tool)
+        elif names.save(module.id, learned):
+            log.info("learned %d ores and %d plants and pickups of build %s", len(learned["ores"]),
+                     len(learned["harvestables"]), learned["build"])
+            self._pipeline.names_learned(module.id)

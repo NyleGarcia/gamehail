@@ -54,6 +54,8 @@ class GameModule:
     pronounce: dict[str, str] = field(default_factory=dict)
     # [tool, arguments] calls that make the MCP server read its slow data early.
     prewarm: list[list[Any]] = field(default_factory=list)
+    # MCP tool that lists the current build's names, see names.py.
+    names_tool: str = ""
     mcp: dict[str, Any] = field(default_factory=dict)
     mcp_config: Path | None = None  # an existing mcp.json, instead of inline [mcp.*]
     model: str | None = None
@@ -87,6 +89,7 @@ class GameModule:
             vocabulary=list(seen),
             pronounce=dict(game.get("pronounce", {})),
             prewarm=[list(c) for c in game.get("prewarm", [])],
+            names_tool=game.get("names_tool", ""),
             mcp=data.get("mcp", {}),
             mcp_config=Path(os.path.expandvars(mcp_config)).expanduser() if mcp_config else None,
             model=game.get("model"),
