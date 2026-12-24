@@ -85,3 +85,39 @@ def test_warms_at_startup_and_when_the_game_starts_but_not_the_launcher_twice(mo
 def test_star_citizen_lists_wellformed_calls():
     calls = gamemodules.discover()["star-citizen"].prewarm
     assert calls and all(isinstance(t, str) and isinstance(a, dict) for t, a in calls)
+
+
+@pytest.fixture
+def hosted():
+    """A streamable-HTTP MCP server that insists on its session and token."""
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            m = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            ok = self.headers["Authorization"] == "Bearer t" and (
+                m["method"] == "initialize" or self.headers["Mcp-Session-Id"] == "s1")
+            self.send_response(200 if ok else 401)
+            self.send_header("Mcp-Session-Id", "s1")
+            self.end_headers()
+            if ok and "id" in m:
+                reply = {"id": m["id"], "result": {"tool": m["params"].get("name")}}
+                self.wfile.write(f"event: message\ndata: {json.dumps(reply)}\n\n".encode())
+
+        def log_message(self, *_):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_port}/mcp/"
+    server.shutdown()
+
+
+def test_a_hosted_server_is_asked_over_http(hosted):
+    entry = {"url": hosted, "headers": {"Authorization": "Bearer t"}}
+    assert prewarm.call_hosted(entry, "voice_guide") == {"tool": "voice_guide"}
+
+
+def test_a_refused_token_is_an_oserror(hosted):
+    with pytest.raises(OSError):
+        prewarm.call_hosted({"url": hosted, "headers": {"Authorization": "Bearer no"}}, "x")

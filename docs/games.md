@@ -110,10 +110,10 @@ answering no longer depends on it.
 ## Slow game data
 
 starorg-codex reads each dataset from the game's archive on first use, 10-30 s each, and
-again after every game launch, because launching touches the archive. A module's
+again after every game patch, even a small one under the same version number. A module's
 `prewarm` list names one cheap call per dataset; gamehail makes them in the background at
 startup and about 30-50 s after the game process appears. Only servers started by command
-are warmed; a hosted one looks after its own cache. The log says how long it took.
+are warmed; a hosted one looks after its own cache and is only asked for its names. The log says how long it took.
 
 ## Names the server teaches
 

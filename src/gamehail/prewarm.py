@@ -1,8 +1,9 @@
 """Have a game's MCP server read its slow data before the pilot asks for it.
 
 starorg-codex extracts datasets from the game's archive the first time a tool needs
-them, 10-30 s each, and keeps them on disk until the archive changes. Launching Star
-Citizen touches the archive, so every launch made the first question of each kind wait -
+them, 10-30 s each, and keeps them on disk until the archive changes. A game
+patch changes it, sometimes under the same version number, and then the first question of
+each kind waited -
 72 s for "where can I buy a P8-AR" (four datasets in a row).
 
 A module lists cheap calls that between them touch every dataset (`prewarm`). They run
@@ -19,6 +20,7 @@ import queue
 import subprocess
 import threading
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any
 
@@ -31,14 +33,47 @@ POLL_S = 20.0
 SETTLE_S = 30.0
 
 
-def stdio_server(config: Path | None) -> dict[str, Any] | None:
-    """The first server started by command. A hosted one keeps its own cache warm."""
+def _servers(config: Path | None) -> list[dict[str, Any]]:
     try:
-        servers = json.loads(config.read_text())["mcpServers"] if config else {}
+        return list(json.loads(config.read_text())["mcpServers"].values()) if config else []
     except (OSError, ValueError, KeyError) as exc:
         log.warning("prewarm: cannot read %s: %s", config, exc)
-        return None
-    return next((s for s in servers.values() if s.get("command")), None)
+        return []
+
+
+def stdio_server(config: Path | None) -> dict[str, Any] | None:
+    """The first server started by command. A hosted one keeps its own cache warm."""
+    return next((s for s in _servers(config) if s.get("command")), None)
+
+
+def hosted_server(config: Path | None) -> dict[str, Any] | None:
+    return next((s for s in _servers(config) if s.get("url")), None)
+
+
+def call_hosted(server: dict[str, Any], tool: str, timeout: float = 60.0) -> dict | None:
+    """One tool call over streamable HTTP; its `result`, or None for an error reply.
+
+    Raises OSError or ValueError when the server cannot be reached or understood.
+    """
+    headers = {**server.get("headers", {}), "Content-Type": "application/json",
+               "Accept": "application/json, text/event-stream"}
+
+    def post(message: dict[str, Any]) -> dict:
+        request = urllib.request.Request(server["url"], json.dumps(message).encode(), headers)
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            if session := response.headers.get("Mcp-Session-Id"):
+                headers["Mcp-Session-Id"] = session
+            body = response.read().decode()
+        events = [line[5:] for line in body.splitlines() if line.startswith("data:")]
+        replies = [json.loads(e) for e in events] if events else [json.loads(body)] if body.strip() else []
+        return next((r for r in replies if r.get("id") == message.get("id")), {})
+
+    post({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-03-26", "capabilities": {},
+        "clientInfo": {"name": "gamehail", "version": "1"}}})
+    post({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    return post({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                 "params": {"name": tool, "arguments": {}}}).get("result")
 
 
 def run(server: dict[str, Any], calls: list[list], stop: threading.Event,
@@ -142,7 +177,8 @@ class Prewarmer:
                 started = running - seen
                 if module.id != warmed_id or started:
                     if warmed_id is not None and started:
-                        # The archive is touched while the game starts; let that settle.
+                        # The launcher patches just before it starts the game: a pass
+                        # now finds the new archive. Let the game load first.
                         self._stop.wait(SETTLE_S)
                     self._warm(module)
                     warmed_id = module.id
@@ -155,8 +191,15 @@ class Prewarmer:
         return {d for d in module.detect if any(d.lower() in n for n in names)}
 
     def _warm(self, module) -> None:
-        server = stdio_server(self._pipeline.cfg.backend.mcp_config)
+        config = self._pipeline.cfg.backend.mcp_config
+        server = stdio_server(config)
         if server is None:
+            if module.names_tool and (hosted := hosted_server(config)):
+                try:
+                    self._keep_names(module, call_hosted(hosted, module.names_tool))
+                except (OSError, ValueError) as exc:
+                    # The type only: a URL error can carry the address and its query.
+                    log.warning("could not ask the server for names: %s", type(exc).__name__)
             return
         started = time.monotonic()
         try:
@@ -175,7 +218,10 @@ class Prewarmer:
             run(server, [[module.names_tool, {}]], self._stop, answers)
         except OSError:
             return
-        learned = names.parse(answers[0]) if answers else None
+        self._keep_names(module, answers[0] if answers else None)
+
+    def _keep_names(self, module, answer: dict | None) -> None:
+        learned = names.parse(answer)
         if learned is None:
             log.debug("the server has no %s; using the module's own names", module.names_tool)
         elif names.save(module.id, learned):
