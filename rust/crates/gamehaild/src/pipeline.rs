@@ -56,9 +56,12 @@ use crate::{
 
 /// The warm-up question (`Pipeline.warmup_backend`). It must make the model call a tool:
 /// Claude Code defers loading MCP tool schemas until searched for, which costs the first
-/// tool call of a session several seconds; a tool-free reply would warm nothing.
-pub const WARMUP_PROMPT: &str = "Use one of your MCP tools to fetch the current sell price \
-    for Laranite, then reply with just the number. This is a warmup call, not a real question.";
+/// tool call of a session several seconds; a tool-free reply would warm nothing. It names
+/// no item: one about Laranite made the model hear "caranite" as Laranite, and answer
+/// later price questions from the warm-up.
+pub const WARMUP_PROMPT: &str = "Startup check, not a question from the player. Load the MCP \
+    tools you will need most, for prices, items and where things are found, call the one that \
+    reports the server's status, and reply only: ready.";
 
 /// How often the process table is re-scanned for a game switch, at most.
 const MODULE_RECHECK: Duration = Duration::from_secs(5);

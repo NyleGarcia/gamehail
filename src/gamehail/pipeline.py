@@ -357,11 +357,15 @@ class Pipeline:
         the second. The warmup question must actually call a tool (a trivial one) to pay
         that cost; a tool-free reply would warm nothing. Runs the backend directly,
         bypassing ask()'s UI events - nothing should flash on the overlay or be spoken.
+
+        It names no item: a warmup about Laranite made the model hear "caranite" as
+        Laranite, and answer later price questions from the warmup.
         """
         try:
             for chunk in self.backend.ask(
-                "Use one of your MCP tools to fetch the current sell price for Laranite, then "
-                "reply with just the number. This is a warmup call, not a real question."
+                "Startup check, not a question from the player. Load the MCP tools you will "
+                "need most, for prices, items and where things are found, call the one that "
+                "reports the server's status, and reply only: ready."
             ):
                 if chunk.final:
                     break
