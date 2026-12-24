@@ -53,6 +53,28 @@
       "States": [ { "Image": "icons/cancel", "Title": "" } ]
     },
     {
+      "Name": "Show Last Answer",
+      "UUID": "dev.gamehail.showlast",
+      "Icon": "icons/showlast",
+      "Tooltip": "Put the last answer back on the overlay and keep it there. Press again to hide it.",
+      "Controllers": ["Keypad"],
+      "SupportedInMultiActions": true,
+      "DisableAutomaticStates": true,
+      "States": [
+        { "Image": "icons/showlast", "Title": "" },
+        { "Image": "icons/showlast_on", "Title": "" }
+      ]
+    },
+    {
+      "Name": "Open Lab Page",
+      "UUID": "dev.gamehail.openpage",
+      "Icon": "icons/openpage",
+      "Tooltip": "Open the lab.starorg.tools page for what you just asked about, in a small window.",
+      "Controllers": ["Keypad"],
+      "SupportedInMultiActions": true,
+      "States": [ { "Image": "icons/openpage", "Title": "" } ]
+    },
+    {
       "Name": "Status",
       "UUID": "dev.gamehail.status",
       "Icon": "icons/status",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import signal
 from queue import Empty, Queue
@@ -9,6 +10,7 @@ from queue import Empty, Queue
 from PyQt6 import QtCore, QtWidgets
 
 from ..config import Config
+from . import theme
 from .tray import Tray
 
 log = logging.getLogger(__name__)
@@ -17,11 +19,13 @@ log = logging.getLogger(__name__)
 class Dispatcher(QtCore.QObject):
     """Single consumer of the pipeline event queue, running on the Qt thread."""
 
-    def __init__(self, events: Queue, overlay=None, tray: Tray | None = None, parent=None):
+    def __init__(self, events: Queue, overlay=None, tray: Tray | None = None, parent=None,
+                 pipeline=None):
         super().__init__(parent)
         self.events = events
         self.overlay = overlay
         self.tray = tray
+        self.pipeline = pipeline
         self._answer = ""
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self.drain)
@@ -40,6 +44,11 @@ class Dispatcher(QtCore.QObject):
                 self._answer = payload
             elif kind == "append":
                 self._answer += payload
+            elif kind == "move_overlay" and self.pipeline is not None:
+                # The move box replaces a pinned answer, so the next show-last has to
+                # show it again rather than "hide" it. Done here because both the tray
+                # and the control socket queue this event.
+                self.pipeline.pinned = False
             if self.overlay is not None:
                 self.overlay.handle(kind, payload)
             if self.tray is not None:
@@ -51,18 +60,28 @@ class Dispatcher(QtCore.QObject):
                         self.tray.notify("gamehail", payload)
                 elif kind == "hide":
                     self.tray.set_status("idle")
+                elif kind == "show_last" and self.overlay is None:
+                    # No overlay to pin it on: a notification is the next best place.
+                    last = json.loads(payload) if payload else {}
+                    self.tray.notify(last.get("question") or "gamehail",
+                                     last.get("answer") or "No answer yet.")
 
 
 def run_ui(cfg: Config, events: Queue, pipeline=None) -> int:
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     app.setApplicationName("gamehail")
+    theme.apply(app)
     app.setQuitOnLastWindowClosed(False)  # closing settings must not kill the daemon
 
     overlay = None
     if cfg.overlay.enabled:
         from ..overlay import Overlay
 
-        overlay = Overlay(cfg.overlay)
+        # Not recorder.active: that lags behind the "listening" event while the
+        # microphone opens.
+        overlay = Overlay(
+            cfg.overlay, key_held=lambda: bool(pipeline is not None and pipeline._press_at),
+            mic_level=(lambda: pipeline.recorder.level) if pipeline is not None else None)
         overlay.hide()
 
     tray = None
@@ -76,7 +95,7 @@ def run_ui(cfg: Config, events: Queue, pipeline=None) -> int:
     # collected as soon as this line returns, and its QTimer goes with it. That leaves
     # the event queue unpolled - no overlay, no tray updates - and, because nothing
     # Python-side ever runs during app.exec(), no signal handling either.
-    dispatcher = Dispatcher(events, overlay, tray, parent=app)
+    dispatcher = Dispatcher(events, overlay, tray, parent=app, pipeline=pipeline)
     assert dispatcher.parent() is app
 
     # Python only runs signal handlers when it has the interpreter, which inside
@@ -97,6 +116,7 @@ def run_settings(cfg: Config) -> int:
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     app.setApplicationName("gamehail")
+    theme.apply(app)
     window = SettingsWindow(cfg)
     window.show()
     return app.exec()

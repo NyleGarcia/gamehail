@@ -40,3 +40,13 @@ def test_missing_daemon_raises_not_running(tmp_path, monkeypatch):
     monkeypatch.setenv("GAMEHAIL_SOCKET", str(tmp_path / "absent.sock"))
     with pytest.raises(client.NotRunning):
         client.status()
+
+
+def test_show_last_round_trip(running):
+    assert client.show_last()["pinned"] is True
+    assert client.status()["pinned"] is True
+    assert client.show_last()["pinned"] is False
+
+
+def test_open_page_round_trip(running):
+    assert client.open_page()["url"].startswith("https://")

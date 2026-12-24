@@ -92,3 +92,23 @@ and downloads on a worker thread. `tts.length_scale` is the pace — below 1.0 i
 
 See [[architecture]] for where speech sits in the pipeline, and [[deck]] for triggering
 an answer from a deck key.
+
+## Kokoro voices
+
+`gamehail get-kokoro` downloads one model (~120 MB with its voice data) and adds 28
+US/UK English voices to the same picker as piper's: `af_`/`am_` American female/male,
+`bf_`/`bm_` British. It runs on the CPU only, so it takes nothing from the game's GPU.
+
+| for a ~4 s answer | wait | CPU time |
+|---|---|---|
+| piper, medium voice | 0.72-0.82 s | 5.5-8.3 s across 8-10 cores |
+| Kokoro int8, 4 threads | 0.46 s | 1.1 s |
+| Kokoro int8, 2 threads | 0.60 s | 1.0 s |
+
+Measured on a 32-thread desktop with onnxruntime 1.32. Versions 1.29 and 1.30 take about
+2.4 s for the same sentence, hence the minimum in `pyproject.toml`. It holds ~390 MB of RAM and uses no CPU between
+answers. `[tts] kokoro_threads` and `kokoro_model` (`int8` or `full`) tune it. If Kokoro
+fails, the sentence is spoken by `fallback_voice`, or the first piper voice installed.
+
+Names a voice gets wrong are respelled by the game module's `pronounce` table
+(`"aUEC" = "Ay U E C"`), for both engines. The overlay still shows the written form.

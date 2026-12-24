@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 
 import numpy as np
 
 log = logging.getLogger(__name__)
+
+# How fast the level falls after a peak, and how long the last block counts as live.
+LEVEL_HALF_LIFE_S = 0.06
+LEVEL_STALE_S = 0.5
 
 
 class Recorder:
@@ -25,6 +30,8 @@ class Recorder:
         self._frames: list[np.ndarray] = []
         self._lock = threading.Lock()
         self._stream = None
+        self._level = 0.0
+        self._level_at = 0.0  # monotonic time of the block it came from
 
     def start(self) -> None:
         import sounddevice as sd
@@ -33,18 +40,28 @@ class Recorder:
             return
         with self._lock:
             self._frames = []
-
-        def cb(indata, _frames, _time, status):  # pragma: no cover - realtime callback
-            if status:
-                log.debug("audio status: %s", status)
-            with self._lock:
-                self._frames.append(indata.copy())
+        self._level = self._level_at = 0.0
 
         self._stream = sd.InputStream(
-            samplerate=self.samplerate, channels=1, dtype="float32", callback=cb,
-            device=self.device,
+            samplerate=self.samplerate, channels=1, dtype="float32",
+            callback=self._on_audio, device=self.device,
         )
         self._stream.start()
+
+    def _on_audio(self, indata, _frames, _time, status) -> None:
+        """Realtime callback: keep the block, note how loud it was, get out."""
+        if status:
+            log.debug("audio status: %s", status)
+        with self._lock:
+            self._frames.append(indata.copy())
+        # An exception here would end the recording, and the meter is not worth that.
+        try:
+            peak = max(float(indata.max()), -float(indata.min()))
+            fall = 0.5 ** (len(indata) / self.samplerate / LEVEL_HALF_LIFE_S)
+            self._level = max(peak, self._level * fall)
+            self._level_at = time.monotonic()
+        except Exception:  # noqa: BLE001
+            self._level = 0.0
 
     def stop(self) -> np.ndarray:
         """Stop recording and return the captured mono waveform (may be empty)."""
@@ -63,6 +80,19 @@ class Recorder:
     @property
     def active(self) -> bool:
         return self._stream is not None
+
+    @property
+    def level(self) -> float | None:
+        """How loud the microphone is right now, 0..1; None while not recording.
+
+        The peak of the latest audio, falling off quickly, so a reader polling slower
+        than the audio arrives does not miss a syllable. Zero when no audio arrives.
+        """
+        if not self.active:
+            return None
+        if time.monotonic() - self._level_at > LEVEL_STALE_S:
+            return 0.0
+        return min(1.0, self._level)
 
 
 def input_devices() -> list[str]:

@@ -192,3 +192,149 @@ def test_preset_key_sends_its_text(daemon):
         proc.terminate()
         proc.wait(timeout=5)
         host.close()
+
+
+def test_show_last_key_reflects_the_pin(daemon):
+    pipe, socket_path = daemon
+    host = MockOpenDeck()
+    threading.Thread(target=host.accept, daemon=True).start()
+
+    env = {**os.environ, "GAMEHAIL_SOCKET": str(socket_path)}
+    proc = subprocess.Popen(
+        [sys.executable, str(PLUGIN_DIR / "plugin.py"),
+         "-port", str(host.port), "-pluginUUID", "dev.gamehail",
+         "-registerEvent", "registerPlugin", "-info", "{}"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+
+    def send_event(event):
+        host.received.clear()
+        _send_text(host.conn, {"event": event, "action": "dev.gamehail.showlast",
+                               "context": "ctx-3", "payload": {"settings": {}}})
+        host.pump(1.5)
+        return [m["payload"]["state"] for m in host.received
+                if m.get("event") == "setState"]
+
+    try:
+        assert host.registered.wait(15)
+        assert send_event("willAppear")[-1] == 0
+        assert send_event("keyDown")[-1] == 1
+        assert pipe.pinned is True
+
+        # A new question unpins on the daemon's side; the poll has to notice.
+        pipe.pinned = False
+        assert send_event("keyUp")[-1] == 0
+
+        pipe.has_answer = False
+        assert send_event("keyDown")[-1] == 0
+        assert any(m.get("event") == "showAlert" for m in host.received)
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+        host.close()
+
+
+def test_open_page_key_confirms_or_alerts(daemon):
+    pipe, socket_path = daemon
+    host = MockOpenDeck()
+    threading.Thread(target=host.accept, daemon=True).start()
+
+    env = {**os.environ, "GAMEHAIL_SOCKET": str(socket_path)}
+    proc = subprocess.Popen(
+        [sys.executable, str(PLUGIN_DIR / "plugin.py"),
+         "-port", str(host.port), "-pluginUUID", "dev.gamehail",
+         "-registerEvent", "registerPlugin", "-info", "{}"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+
+    def press():
+        host.received.clear()
+        _send_text(host.conn, {"event": "keyDown", "action": "dev.gamehail.openpage",
+                               "context": "ctx-4", "payload": {"settings": {}}})
+        host.pump(1.0)
+        return [m["event"] for m in host.received if m["event"] in ("showOk", "showAlert")]
+
+    try:
+        assert host.registered.wait(15)
+        assert press() == ["showOk"]
+        pipe.page = None  # nothing asked about has a page
+        assert press() == ["showAlert"]
+        socket_path.unlink()  # daemon gone
+        assert press() == ["showAlert"]
+        assert proc.poll() is None
+    finally:
+        proc.terminate()
+        proc.wait(timeout=5)
+        host.close()
+
+
+def test_push_to_talk_works_while_a_page_is_opening(daemon):
+    """The lab site can keep the daemon waiting; the deck's other keys must not wait too."""
+    pipe, socket_path = daemon
+    calls, release, page = [], threading.Event(), pipe.page
+
+    def slow():
+        calls.append(1)
+        release.wait(20)
+        return page
+
+    pipe.open_page = slow
+    host = MockOpenDeck()
+    threading.Thread(target=host.accept, daemon=True).start()
+    env = {**os.environ, "GAMEHAIL_SOCKET": str(socket_path)}
+    proc = subprocess.Popen(
+        [sys.executable, str(PLUGIN_DIR / "plugin.py"),
+         "-port", str(host.port), "-pluginUUID", "dev.gamehail",
+         "-registerEvent", "registerPlugin", "-info", "{}"],
+        env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+
+    def press(action):
+        _send_text(host.conn, {"event": "keyDown", "action": f"dev.gamehail.{action}",
+                               "context": action, "payload": {"settings": {}}})
+
+    def wait_for(done):
+        deadline = time.monotonic() + 5
+        while not done() and time.monotonic() < deadline:
+            host.pump(0.1)
+        return done()
+
+    try:
+        assert host.registered.wait(15)
+        press("openpage")
+        assert wait_for(lambda: calls)
+        press("openpage")  # impatience does not queue a second window
+        press("ask")
+        assert wait_for(lambda: pipe.triggers == [("ask_voice", True)])
+        assert not any(m["event"] in ("showOk", "showAlert") for m in host.received)
+        release.set()
+        assert wait_for(lambda: any(m["event"] == "showOk" and m["context"] == "openpage"
+                                    for m in host.received))
+        assert calls == [1]
+    finally:
+        release.set()
+        proc.terminate()
+        proc.wait(timeout=5)
+        host.close()
+
+
+def test_frames_that_arrive_together_are_all_seen(monkeypatch):
+    """select() cannot see a frame that came along with the one before it."""
+    monkeypatch.syspath_prepend(str(PLUGIN_DIR))
+    from ghdeck.ws import WebSocket
+
+    host = MockOpenDeck()
+    threading.Thread(target=host.accept, daemon=True).start()
+    ws = WebSocket(host.port, timeout=5)
+    try:
+        ws.send_json({"event": "registerPlugin"})
+        assert host.registered.wait(5)
+        assert not ws.buffered()
+        frame = bytes([0x81, 2]) + b"{}"
+        host.conn.sendall(frame * 2)
+        time.sleep(0.1)
+        assert ws.receive() == "{}" and ws.buffered()
+        assert ws.receive() == "{}" and not ws.buffered()
+    finally:
+        ws.close()
+        host.close()

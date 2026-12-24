@@ -18,6 +18,7 @@ import logging
 import os
 import select
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -51,6 +52,8 @@ PRESET = "dev.gamehail.preset"
 MUTE = "dev.gamehail.mute"
 CANCEL = "dev.gamehail.cancel"
 STATUS = "dev.gamehail.status"
+SHOW_LAST = "dev.gamehail.showlast"
+OPEN_PAGE = "dev.gamehail.openpage"
 
 ROUTE_LABEL = {
     "ask_voice": "Ask",
@@ -67,6 +70,7 @@ class Plugin:
         self.contexts = {}   # context -> {"action": uuid, "settings": {...}}
         self._last_poll = 0.0
         self._last_state = None
+        self._opening = False  # an Open Lab Page press is still being answered
 
     # -- protocol helpers --------------------------------------------------
     def _send(self, payload):
@@ -113,9 +117,41 @@ class Plugin:
             muted = bool(client.status().get("muted"))
             client.mute(not muted)
             self.set_state(context, 1 if not muted else 0)
+        elif action == SHOW_LAST:
+            try:
+                reply = client.show_last()
+            except client.NotRunning as exc:
+                log.info("show-last: %s", exc)
+                reply = {}
+            self.set_state(context, 1 if reply.get("pinned") else 0)
+            if not reply.get("has_answer"):
+                # Daemon offline, or nothing asked yet (the overlay says which).
+                self.alert(context)
+        elif action == OPEN_PAGE:
+            # The daemon may wait on the lab site for seconds, and this loop is also what
+            # delivers push-to-talk. Presses made meanwhile are about the same page.
+            if not self._opening:
+                self._opening = True
+                threading.Thread(target=self._open_page, args=(context,),
+                                 daemon=True).start()
         elif action == STATUS:
             # A press is a cheap way to force a refresh when curious.
             self.refresh_status(force=True)
+
+    def _open_page(self, context):
+        try:
+            reply = client.open_page()
+            if reply.get("ok"):
+                self.ok(context)
+            else:
+                # No page for what was asked; the log says why.
+                log.info("open-page: %s", reply.get("error"))
+                self.alert(context)
+        except Exception as exc:  # noqa: BLE001 - daemon offline, or a reply we cannot read
+            log.info("open-page: %s", exc)
+            self.alert(context)
+        finally:
+            self._opening = False
 
     def on_key_up(self, action, context, settings):
         if action == ASK:
@@ -131,7 +167,7 @@ class Plugin:
         self._last_poll = now
 
         watchers = [c for c, meta in self.contexts.items()
-                    if meta["action"] in (STATUS, ASK, MUTE)]
+                    if meta["action"] in (STATUS, ASK, MUTE, SHOW_LAST)]
         if not watchers:
             return
         try:
@@ -143,6 +179,8 @@ class Plugin:
                     self.set_title(context, "offline")
                 elif meta["action"] == ASK:
                     self.set_title(context, "offline")
+                elif meta["action"] == SHOW_LAST:
+                    self.set_state(context, 0)
             self._last_state = None
             return
         except (OSError, ValueError) as exc:
@@ -158,6 +196,8 @@ class Plugin:
                 self.set_title(context, ROUTE_LABEL.get(route, "Ask"))
             elif meta["action"] == MUTE:
                 self.set_state(context, 1 if state.get("muted") else 0)
+            elif meta["action"] == SHOW_LAST:
+                self.set_state(context, 1 if state.get("pinned") else 0)
         self._last_state = label
 
     @staticmethod
@@ -236,8 +276,7 @@ def main():
     plugin = Plugin(ws, uuid)
     while True:
         try:
-            ready, _, _ = select.select([ws], [], [], POLL_SECONDS)
-            if ready:
+            if ws.buffered() or select.select([ws], [], [], POLL_SECONDS)[0]:
                 raw = ws.receive()
                 if raw:
                     try:

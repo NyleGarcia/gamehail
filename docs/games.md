@@ -1,7 +1,7 @@
 ---
 title: Game modules
 tags: [games, mcp, modules]
-updated: 2026-09-05
+updated: 2026-12-23
 ---
 
 # Game modules
@@ -20,7 +20,7 @@ src/gamehail/games/*.toml        shipped with gamehail
 
 | module | MCP server | status |
 |---|---|---|
-| `star-citizen` | [SCMCP](https://github.com/) — live prices, terminals, trade routes, ships | wired up |
+| `star-citizen` | starorg-codex — game data from the install (items, ships, shops, mining, missions) plus UEX prices, terminals and trade routes | wired up |
 | `world-of-warcraft` | none yet | placeholder: detection + vocabulary only |
 | `elite-dangerous` | none yet | placeholder: detection + vocabulary only |
 | `minecraft` | none yet | placeholder: detection + vocabulary only |
@@ -40,62 +40,72 @@ Star Citizen is the first fully-wired module, and the shape every other one foll
 id = "star-citizen"
 name = "Star Citizen"
 detect = ["StarCitizen.exe", "RSI Launcher"]   # matched against running processes
-allowed_tools = ["Read", "mcp__scmcp"]
+allowed_tools = ["Read", "mcp__starorg-codex"]
 system_prompt = """Answer in at most 3 short sentences…"""
 vocabulary = ["laranite", "quantanium", "microTech", …]
 
-[mcp.scmcp]
-command = "sh"
-args = ["-c", ". $HOME/.secrets/scmcp.env && exec node $HOME/git/SCMCP/dist/index.js"]
+[mcp.starorg-codex]
+type = "http"
+url = "https://your-gateway.example/servers/starorg-codex/mcp/"
 ```
 
 ## Where a game's MCP server runs is your choice, not the module's
 
-A shipped module says a game needs `mcp.scmcp` in `allowed_tools` - it does not say
-where that server runs. Baking a local stdio path into a module that ships in the repo
-only works on the machine it was written on. Point it at your own setup in
+A shipped module says a game needs `mcp__starorg-codex` in `allowed_tools` - it does
+not say where that server runs. Point it at your own setup in
 `~/.config/gamehail/games/<id>.toml`:
 
 ```toml
 # Gateway - a hosted server reachable over HTTP, nothing to run locally
-[mcp.scmcp]
+[mcp.starorg-codex]
 type = "http"
-url = "https://your-gateway.example/servers/scmcp/mcp/"
+url = "https://your-gateway.example/servers/starorg-codex/mcp/"
 ```
 
 ```toml
-# Local - a checkout on this machine, spoken to over stdio
-[mcp.scmcp]
+# Local - any server spoken to over stdio; $HOME and other env vars are expanded
+[mcp.starorg-codex]
 command = "sh"
-args = ["-c", ". $HOME/.secrets/scmcp.env && exec node $HOME/git/SCMCP/dist/index.js"]
+args = ["-c", "exec $HOME/path/to/server"]
 ```
 
 A user file **merges** onto the bundled module of the same id rather than replacing it
-- `[game]` and `[mcp]` merge key-by-key - so adding just `[mcp.scmcp]` is enough; the
-bundled `system_prompt`, `detect` and vocabulary are still inherited. Override any other
-field (`model`, `effort`, ...) the same way, in the same file.
+- `[game]` and `[mcp]` merge key-by-key - so adding just the `[mcp.*]` block is enough;
+the bundled `system_prompt`, `detect` and vocabulary are still inherited. Override any
+other field (`model`, `effort`, ...) the same way, in the same file.
 
-### Optional: scoping which tools SCMCP advertises
+The server's name is what `allowed_tools` matches on (`starorg-codex` ->
+`mcp__starorg-codex`), so a server under any other name is configured but never
+callable.
 
-SCMCP >= 1.5.0 reads `SCMCP_TOOLS` (comma-separated tool names) and only advertises
-those. This is a latency optimization, not a capability change: Claude Code searches
-for a tool before its first use in a session, and that search is measurably slower
-against SCMCP's full 25+ tools than a scoped handful - a real ~3s difference on a
-session's first question. Set it in the same shell wrapper as the stdio command:
+### A gateway behind a bearer token
+
+Inline `[mcp.*]` tables are written out to the work dir (`/tmp/gamehail/mcp-<id>.json`),
+which is no place for a token. Put the server in an `mcp.json` only you can read and
+point the module at it instead:
 
 ```bash
-export SCMCP_TOOLS='uex_get_commodity_prices,uex_get_commodities,uex_get_commodity_averages,uex_get_terminals,uex_get_terminal_inventory,uex_get_trade_routes,uex_get_ship_prices,uex_search_marketplace,scw_get_item,scw_get_vehicle,scw_list_vehicles,scw_search,scw_search_ships_by_vendor,sc_get_vocabulary'
+chmod 600 ~/.config/gamehail/mcp-starorg-codex.json
 ```
 
-**Keep this list in sync with what the system prompt asks for.** It's a real footgun:
-an earlier version of this list left out `uex_search_marketplace` and `scw_search`,
-which silently broke marketplace listings and fuzzy name matching - the assistant
-simply couldn't see those tools existed, and there was no error, just a wrong-looking
-answer that took a `sc_get_vocabulary`-style investigation to trace back to a scoping
-list, not a prompt or model problem. If a capability that should work doesn't,
-check this list before anything else. Leave `SCMCP_TOOLS` unset to advertise
-everything - correct by default, just a few seconds slower on a session's first
-question.
+```json
+{"mcpServers": {"starorg-codex": {"type": "http",
+  "url": "https://your-gateway.example/servers/starorg-codex/mcp/",
+  "headers": {"Authorization": "Bearer …"}}}}
+```
+
+```toml
+[game]
+mcp_config = "~/.config/gamehail/mcp-starorg-codex.json"
+```
+
+`mcp_config` is passed to the CLI as-is - nothing is copied out of it.
+
+### Previously: SCMCP
+
+Star Citizen used SCMCP (a local stdio checkout) until 2026-12-23. The vocabulary
+builder (`scripts/vocab/star-citizen.py`) still calls SCMCP's `sc_get_vocabulary`;
+answering no longer depends on it.
 
 ## Switching
 
@@ -119,11 +129,44 @@ questions in a row does not rescan the process table three times.
 | `mcp` / `mcp_config` | the MCP servers themselves — inline tables are written out as a real `mcp.json` |
 | `vocabulary` | Whisper's initial prompt, so game jargon transcribes correctly |
 | `model`, `effort` | optional per-game overrides |
+| `lab` | the site the Open Lab Page key opens (below); without it the key has no links |
 
 `$HOME` and other environment variables are expanded in `command` and `args`, so a
 module stays portable between machines.
 
+## Lab pages
+
+`lab = "https://lab.starorg.tools"` in the Star Citizen module gives the
+[Open Lab Page](deck.md) key somewhere to go. The model is not asked for a link: the MCP
+calls of the last answer already carry the record it came from, and `lab.py` turns the last
+one that found something into a page.
+
+| asked | page |
+|---|---|
+| where an ore is mined | map, ore finder, in a system that has it; the mineral's record if it is on no map |
+| about a ship | loadout |
+| about an item | FPS kit for a weapon or armour, else its blueprint, resource or trade map |
+| how to get or craft it, where it drops | blueprint, else resource, trade map, FPS kit |
+| where to buy it | trade map in a system that sells it, else resource, blueprint, FPS kit |
+| a mission | that mission, or the mission search |
+
+Every id is checked against the JSON the site itself loads (kept for an hour, and longer while
+the site is down), so a record
+the lab does not have is reported instead of opening an empty page. Links are always for LIVE
+data, https, and on exactly the module's `lab` host.
+
+The table is `PAGES` in `lab.py`. It knows starorg-codex's results and that site's pages, so
+`lab` on another game's module does nothing useful without code for it.
+
 ## Vocabulary: two tiers, regenerated from the game's own MCP server
+
+**Only the front of the list is heard.** Whisper's prompt window is ~220 tokens and
+faster-whisper keeps the *last* 223 of whatever it is given, so a whole vocabulary
+joined together reaches the recogniser as its tail and nothing else. `stt.fit_vocabulary`
+now sends the leading terms that fit (about 60 for Star Citizen; `gamehail run` logs the
+count). Order `vocabulary_static` by priority: misheard words that tools match exactly
+first. Names past the window are corrected by the assistant from the garbled text - the
+Star Citizen prompt lists the exact ore and harvestable names for that reason.
 
 `vocabulary_static` is hand-picked and always present - ships, locations, jargon that
 isn't a tradeable item and so nothing can generate it. `vocabulary_generated` is filled

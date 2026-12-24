@@ -50,10 +50,14 @@ class GameModule:
     # in the file, so gamedata is always the fallback - there is no runtime dependency
     # on the API being up.
     vocabulary: list[str] = field(default_factory=list)
+    # Written form -> spoken form, for names a voice would mangle ("aUEC").
+    pronounce: dict[str, str] = field(default_factory=dict)
     mcp: dict[str, Any] = field(default_factory=dict)
     mcp_config: Path | None = None  # an existing mcp.json, instead of inline [mcp.*]
     model: str | None = None
     effort: str | None = None
+    # Site whose pages the Open Lab Page key opens (https), for a game `lab.py` knows.
+    lab: str = ""
     source: Path | None = None
 
     @classmethod
@@ -79,10 +83,12 @@ class GameModule:
             system_prompt=game.get("system_prompt", ""),
             allowed_tools=list(game.get("allowed_tools", [])),
             vocabulary=list(seen),
+            pronounce=dict(game.get("pronounce", {})),
             mcp=data.get("mcp", {}),
             mcp_config=Path(os.path.expandvars(mcp_config)).expanduser() if mcp_config else None,
             model=game.get("model"),
             effort=game.get("effort"),
+            lab=game.get("lab", ""),
             source=source,
         )
 

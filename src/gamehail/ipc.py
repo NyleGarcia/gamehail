@@ -12,6 +12,11 @@ Protocol: one JSON object per line in, one JSON object per line out.
     {"cmd": "ask",     "text": "...", "channels": ["me"]}
     {"cmd": "cancel"} | {"cmd": "reset"} | {"cmd": "status"}
     {"cmd": "mute",    "on": true}
+    {"cmd": "move-overlay"}                         show the overlay so it can be dragged
+    {"cmd": "show-last"}   pin the last answer on the overlay; again to hide it
+                           -> {"ok": true, "pinned": bool, "has_answer": bool, "state": ...}
+    {"cmd": "open-page"}   open the lab page for what was just asked about
+                           -> {"ok": true, "url": ..., "name": ...}
 """
 
 from __future__ import annotations
@@ -23,6 +28,8 @@ import socket
 import threading
 from pathlib import Path
 from typing import Any
+
+from .lab import LabError
 
 log = logging.getLogger(__name__)
 
@@ -63,6 +70,8 @@ class ControlServer:
                 channels = msg.get("channels") or pipe.route_for(
                     msg.get("route", "ask_voice")
                 )
+                # A preset key speaks no question, so show which one is being answered.
+                pipe.events.put(("status", f"» {text}"))
                 # Answer on a worker so the caller's key is not held open for it.
                 threading.Thread(
                     target=pipe.ask, args=(text, None, channels),
@@ -85,10 +94,23 @@ class ControlServer:
                     pipe.speaker.cancel()
                 return {"ok": True, "muted": on}
 
+            if cmd == "move-overlay":
+                # Shows the overlay with nothing to say so it can be dragged.
+                pipe.events.put(("move_overlay", ""))
+                return {"ok": True}
+
+            if cmd == "show-last":
+                return {"ok": True, **pipe.toggle_last_answer()}
+
+            if cmd == "open-page":
+                return {"ok": True, **pipe.open_page()}
+
             if cmd == "status":
                 return {"ok": True, **pipe.status()}
 
             return {"ok": False, "error": f"unknown cmd {cmd!r}"}
+        except LabError as exc:  # nothing to open is an answer, not a fault
+            return {"ok": False, "error": str(exc)}
         except Exception as exc:  # noqa: BLE001 - a bad command must not kill the daemon
             log.exception("control command failed: %s", msg)
             return {"ok": False, "error": str(exc)}

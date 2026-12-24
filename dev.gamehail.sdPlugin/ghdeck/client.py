@@ -65,5 +65,15 @@ def mute(on):
     return send({"cmd": "mute", "on": bool(on)})
 
 
+def show_last():
+    """Pin the last answer on the overlay, or hide it if it is already pinned."""
+    return send({"cmd": "show-last"})
+
+
+def open_page():
+    """Open the lab page for what was just asked about."""
+    return send({"cmd": "open-page"})
+
+
 def status(timeout=3.0):
     return send({"cmd": "status"}, timeout=timeout)

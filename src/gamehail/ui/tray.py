@@ -8,32 +8,33 @@ from queue import Queue
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from ..config import Config
-from .settings import SettingsWindow
+from ..overlay import draw_glyph
+from . import theme
+from .settings import ACTIONS, SettingsWindow
 
 log = logging.getLogger(__name__)
 
-_IDLE = QtGui.QColor("#7fc7ff")
-_BUSY = QtGui.QColor("#ffd166")
-_TALK = QtGui.QColor("#8ce99a")
 
-
-def make_icon(colour: QtGui.QColor) -> QtGui.QIcon:
-    """Draw the tray glyph rather than shipping a theme-dependent asset."""
+def make_icon(state: str) -> QtGui.QIcon:
+    """The state's glyph on a small dark dial, readable on a light panel and a dark one."""
     size = 64
+    colour = theme.STATES.get(state, theme.ACCENT)
     pix = QtGui.QPixmap(size, size)
     pix.fill(QtCore.Qt.GlobalColor.transparent)
-    painter = QtGui.QPainter(pix)
-    painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
-    painter.setBrush(QtGui.QBrush(colour))
-    painter.setPen(QtCore.Qt.PenStyle.NoPen)
-    painter.drawEllipse(6, 6, size - 12, size - 12)
-    painter.setPen(QtGui.QPen(QtGui.QColor("#10141a")))
-    font = painter.font()
-    font.setPixelSize(34)
-    font.setBold(True)
-    painter.setFont(font)
-    painter.drawText(pix.rect(), QtCore.Qt.AlignmentFlag.AlignCenter, "G")
-    painter.end()
+    p = QtGui.QPainter(pix)
+    p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+    p.setBrush(QtGui.QColor(theme.PANEL))
+    p.setPen(QtGui.QPen(QtGui.QColor(colour), 4))
+    p.drawEllipse(QtCore.QRectF(5, 5, size - 10, size - 10))
+    if state == "ready":  # nothing going on: the dial is an orbit, with a moon on it
+        p.setBrush(QtGui.QColor(colour))
+        p.setPen(QtCore.Qt.PenStyle.NoPen)
+        p.drawEllipse(QtCore.QPointF(32, 32), 11, 11)
+        p.setPen(QtGui.QPen(QtGui.QColor(theme.PANEL), 3))
+        p.drawEllipse(QtCore.QPointF(51, 13), 9, 9)
+    else:
+        draw_glyph(p, state, QtCore.QRectF(16, 16, size - 32, size - 32), colour)
+    p.end()
     return QtGui.QIcon(pix)
 
 
@@ -51,8 +52,8 @@ class Tray(QtCore.QObject):
         self.pipeline = pipeline
         self._settings: SettingsWindow | None = None
 
-        self.icon = QtWidgets.QSystemTrayIcon(make_icon(_IDLE))
-        self.icon.setToolTip("gamehail — idle")
+        self.icon = QtWidgets.QSystemTrayIcon(make_icon("ready"))
+        self.icon.setToolTip("gamehail: Ready")
         self.icon.activated.connect(self._on_activated)
         self.icon.setContextMenu(self._menu())
         self.icon.show()
@@ -61,32 +62,43 @@ class Tray(QtCore.QObject):
     def _menu(self) -> QtWidgets.QMenu:
         menu = QtWidgets.QMenu()
 
-        self.status_action = menu.addAction("idle")
+        self.status_action = menu.addAction("Ready")
         self.status_action.setEnabled(False)
+        # Display only: where answers go is edited in settings.
+        self.route_actions = {}
+        for name in ("ask_voice", "ask_broadcast"):
+            self.route_actions[name] = menu.addAction("")
+            self.route_actions[name].setEnabled(False)
         menu.addSeparator()
 
-        route_menu = menu.addMenu("Default answer route")
-        group = QtGui.QActionGroup(route_menu)
-        group.setExclusive(True)
-        for action_name in ("ask_voice", "ask_broadcast"):
-            names = self.cfg.tts.routes.get(action_name, [])
-            item = route_menu.addAction(f"{action_name}: {', '.join(names) or '—'}")
-            item.setCheckable(True)
-            item.setChecked(action_name == "ask_voice")
-            item.setEnabled(False)  # display only; edit routes in settings
-            group.addAction(item)
-
+        self.show_last_action = menu.addAction("Show last answer", self._on_show_last)
+        self.show_last_action.setEnabled(self.pipeline is not None)
+        menu.addAction("Stop speaking", self._on_stop_speaking)
         self.mute_action = menu.addAction("Mute speech")
         self.mute_action.setCheckable(True)
         self.mute_action.toggled.connect(self._on_mute)
-
-        menu.addAction("Stop speaking", self._on_stop_speaking)
-        menu.addSeparator()
-        menu.addAction("Settings…", self.open_settings)
         menu.addAction("New context", self._on_reset)
         menu.addSeparator()
-        menu.addAction("Quit", lambda: self.events.put(("quit", "")))
+        if self.cfg.overlay.enabled:
+            menu.addAction("Move overlay…", lambda: self.events.put(("move_overlay", "")))
+        menu.addAction("Settings…", self.open_settings)
+        menu.addSeparator()
+        menu.addAction("Quit gamehail", lambda: self.events.put(("quit", "")))
+        menu.aboutToShow.connect(self._refresh_menu)
+        self._refresh_menu()
         return menu
+
+    def _refresh_menu(self) -> None:
+        """Settings, deck keys and the control socket change these behind the menu's back."""
+        for name, action in self.route_actions.items():
+            on = {ch.name for ch in self.cfg.tts.channels if ch.enabled}
+            channels = [c for c in self.cfg.tts.routes.get(name, []) if c in on]
+            action.setText(f"{ACTIONS[name]}: spoken on {', '.join(channels) or 'nothing'}")
+        self.mute_action.blockSignals(True)  # reflecting the state, not changing it
+        self.mute_action.setChecked(not self.cfg.tts.enabled)
+        self.mute_action.blockSignals(False)
+        pinned = bool(self.pipeline and self.pipeline.pinned)
+        self.show_last_action.setText("Hide last answer" if pinned else "Show last answer")
 
     # -- slots -------------------------------------------------------------
     def _on_activated(self, reason) -> None:
@@ -98,6 +110,10 @@ class Tray(QtCore.QObject):
             self.pipeline.speaker.cfg.enabled = not muted
             if muted:
                 self.pipeline.speaker.cancel()
+
+    def _on_show_last(self) -> None:
+        if self.pipeline:
+            self.pipeline.toggle_last_answer()
 
     def _on_stop_speaking(self) -> None:
         if self.pipeline:
@@ -117,16 +133,22 @@ class Tray(QtCore.QObject):
 
     # -- state -------------------------------------------------------------
     def set_status(self, text: str) -> None:
-        short = text if len(text) < 60 else text[:57] + "…"
-        self.status_action.setText(short or "idle")
-        self.icon.setToolTip(f"gamehail — {short}" if short else "gamehail")
-        colour = _IDLE
-        if text.startswith("listening"):
-            colour = _TALK
+        if text.startswith("»"):
+            shown = f"Thinking: {text[1:].strip()}"
+        elif text in ("", "idle"):
+            shown = "Ready"
+        else:
+            shown = text[:1].upper() + text[1:]
+        short = shown if len(shown) < 60 else shown[:57] + "…"
+        self.status_action.setText(short)
+        self.icon.setToolTip(f"gamehail: {short}")
+        state = "ready"
+        if text.startswith(("listening", "transcribing")):
+            state = text.split()[0]
         elif text and not text.startswith("idle"):
-            colour = _BUSY
-        self.icon.setIcon(make_icon(colour))
+            state = "thinking"
+        self.icon.setIcon(make_icon(state))
 
     def notify(self, title: str, body: str) -> None:
         if self.cfg.ui.show_answers_in_tray and body:
-            self.icon.showMessage(title, body, make_icon(_IDLE), 6000)
+            self.icon.showMessage(title, body, make_icon("ready"), 6000)

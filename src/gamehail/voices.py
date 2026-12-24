@@ -1,4 +1,4 @@
-"""Finding, listing and fetching piper voices.
+"""Finding, listing and fetching voices: piper's here, Kokoro's in kokoro.py.
 
 The catalogue is piper's own `voices.json` from Hugging Face, cached on disk, so the
 voice list is whatever piper actually publishes rather than a list guessed here. With
@@ -26,14 +26,15 @@ def voices_dir() -> Path:
 
 
 def installed() -> list[Path]:
-    """Every usable voice on disk (an .onnx with its sidecar json beside it)."""
+    """Every usable voice on disk: Kokoro's, then each piper .onnx with its sidecar."""
     directory = voices_dir()
     if not directory.is_dir():
         return []
-    return sorted(
+    piper = sorted(
         p for p in directory.glob("*.onnx")
         if p.with_suffix(p.suffix + ".json").is_file()
     )
+    return sorted(directory.glob("*.kokoro")) + piper
 
 
 def _cache_path() -> Path:

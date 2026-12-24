@@ -2,7 +2,7 @@
 
 Voice assistant for games on Linux. Hold a key, ask a question out loud, get a spoken
 answer plus an on-screen overlay — answered by Claude Code running headless against a
-game's MCP server (e.g. [SCMCP](https://github.com/) for Star Citizen).
+game's MCP server (e.g. starorg-codex for Star Citizen).
 
 No API key, no per-token bill: it drives the `claude` CLI, so it runs on your existing
 Claude Code subscription.
@@ -25,7 +25,7 @@ gamehail games                    # what is installed, what is running, what is 
 gamehail --game star-citizen ask "best price for laranite"
 ```
 
-**Star Citizen ships fully wired** ([SCMCP](https://github.com/) for live prices,
+**Star Citizen ships fully wired** (starorg-codex for game data, live prices,
 terminals, trade routes and ships, plus 710 vocabulary terms - commodities, ships,
 weapons, weapon attachments, ship components - so Whisper stops hearing "lara night"
 for laranite or missing "250-E Laser Pointer" entirely). World of Warcraft, Elite Dangerous, Minecraft and Elden Ring ship as
@@ -50,8 +50,9 @@ Measured on this machine with `--model sonnet`. Persistent mode restarts itself 
 git clone <this repo> ~/git/gamehail && cd ~/git/gamehail
 ./scripts/install-deps.sh          # pacman deps + adds you to the `input` group
 uv sync
-./scripts/fetch-voice.sh           # piper voice (en_US-amy-medium)
-./scripts/install-kwin-rule.sh     # keeps the overlay above the game (KWin)
+./scripts/fetch-voice.sh           # piper voice (en_US-amy-medium), also the fallback
+uv run gamehail get-kokoro         # optional: better local voices, ~120 MB, CPU only
+./scripts/install-kwin-rule.sh     # keeps the overlay above the game and remembers where you drag it (KWin)
 
 mkdir -p ~/.config/gamehail/games
 cp config/config.example.toml ~/.config/gamehail/config.toml
@@ -59,9 +60,10 @@ cp config/config.example.toml ~/.config/gamehail/config.toml
 
 Each game module says which MCP server it needs but not where it runs - that choice is
 yours. Copy the module you want (`src/gamehail/games/star-citizen.toml`) into
-`~/.config/gamehail/games/`, and add an `[mcp.scmcp]` block: a gateway URL if you run
-SCMCP hosted somewhere, or a local command if you run it as a stdio checkout. Both
-shapes are documented at the bottom of the module file itself.
+`~/.config/gamehail/games/`, and add an `[mcp.starorg-codex]` block (a gateway URL), or
+an `mcp_config` pointing at a private mcp.json if the gateway needs a token. Both
+shapes are documented at the bottom of the module file itself and in
+[docs/games.md](docs/games.md).
 
 Then `make deck-install` and restart OpenDeck. Nothing here needs a group change or a
 relogin — that is only for the optional keyboard hotkeys.
@@ -196,7 +198,8 @@ src/gamehail/
   capture/audio.py         push-to-talk recorder
   capture/screen.py        spectacle grab + ffmpeg downscale
   stt.py                   faster-whisper (CUDA, falls back to CPU)
-  tts.py                   piper, sentence-by-sentence, fanned out to N audio channels
+  tts.py                   Kokoro or piper, sentence-by-sentence, fanned out to N audio channels
+  kokoro.py                the Kokoro engine: loaded once, CPU only, capped threads
   overlay.py               frameless Qt overlay
   ui/tray.py               tray icon, status colour, quick actions
   ui/settings.py           mic picker, channel routing, backend options

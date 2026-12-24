@@ -1,5 +1,2 @@
-from .app import Dispatcher, run_settings, run_ui
-from .settings import SettingsWindow
-from .tray import Tray, make_icon
-
-__all__ = ["Dispatcher", "SettingsWindow", "Tray", "make_icon", "run_settings", "run_ui"]
+"""Windows, tray and theme. Import the modules directly: the overlay needs `ui.theme`,
+and the settings window needs the overlay, so nothing may be pulled in from here."""

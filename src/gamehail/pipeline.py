@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
+from concurrent.futures import Future
 from pathlib import Path
 from queue import Queue
 
 from .backends import make_backend
+from .backends.base import ToolCall
 from .capture.audio import Recorder
 from .capture.screen import Screenshotter
 from .config import Config
 from . import gamemodules
 from .hotkeys import HotkeyListener
 from .ipc import ControlServer
+from .lab import Lab, LabError
 from .stt import Transcriber
 from .tts import Speaker
 
@@ -32,13 +36,27 @@ class Pipeline:
         self.shots = Screenshotter(cfg.screen, cfg.work_dir)
         self.hotkeys = HotkeyListener(cfg.hotkeys, self.trigger)
         self.control = ControlServer(self)
+        self.lab = Lab(cfg.lab)
 
         self._busy = threading.Lock()
         self._press_at: dict[str, float] = {}
-        self._pending_shot: Path | None = None
+        self._pending_shot: Future[Path | None] | None = None
+        self._shot_lock = threading.Lock()
         self.state = "idle"
         self.last_question = ""
         self.last_answer = ""
+        # The last *finished* exchange, kept as a pair: last_question moves as soon as
+        # a new question is heard, which would put it beside the previous answer.
+        self.last_exchange: tuple[str, str] | None = None
+        # Whether the overlay is holding the last answer up (the deck's Show Last Answer
+        # key). Any new activity on the overlay ends it, see _emit. The lock keeps the
+        # flag in step with the order events are queued in: a key press can land in the
+        # middle of a streaming answer.
+        self.pinned = False
+        self._pin_lock = threading.Lock()
+        # What the last question looked up, for Open Lab Page. None while one is being
+        # answered: the previous question's page would be the wrong one.
+        self.last_calls: tuple[ToolCall, ...] | None = ()
         self.module: gamemodules.GameModule | None = None
         self._module_checked = 0.0
         self.refresh_module(force=True)
@@ -51,7 +69,10 @@ class Pipeline:
             self.state = "idle"
         elif kind == "hide":
             self.state = "idle"
-        self.events.put((kind, payload))
+        with self._pin_lock:
+            # A new question (or a cancel) takes the overlay over from a pinned answer.
+            self.pinned = False
+            self.events.put((kind, payload))
 
     # -- game modules ------------------------------------------------------
     def refresh_module(self, force: bool = False) -> gamemodules.GameModule | None:
@@ -75,6 +96,7 @@ class Pipeline:
         """Point the backend and the recogniser at one game."""
         previous = self.module.id if self.module else None
         self.module = module
+        self.last_calls = ()  # the other game's records
         backend = self.cfg.backend
         if module.system_prompt:
             backend.system_prompt = module.system_prompt.strip()
@@ -86,6 +108,7 @@ class Pipeline:
             backend.effort = module.effort
         backend.mcp_config = module.mcp_config_path(self.cfg.work_dir)
         self.cfg.stt.vocabulary = list(module.vocabulary)
+        self.cfg.tts.pronounce = dict(module.pronounce)
         self.transcriber.cfg = self.cfg.stt
         if previous is not None:
             # The warm session carries the old game's prompt and tools; start a new one.
@@ -108,6 +131,7 @@ class Pipeline:
             "model": self.cfg.backend.model,
             "question": self.last_question,
             "answer": self.last_answer,
+            "pinned": self.pinned,
             "channels": [c.name for c in self.cfg.tts.channels if c.enabled],
             "routes": self.cfg.tts.routes,
         }
@@ -129,36 +153,60 @@ class Pipeline:
         if pressed:
             self._press_at[action] = now
             if action == "ask_screen":
-                # Grab the frame at press time - the moment the user asked about.
-                self._pending_shot = self.shots.capture()
-                self._emit("status", "listening (screenshot captured)")
+                self._emit("status", "listening")
             elif action == "ask_broadcast":
                 self._emit("status", "listening (answer goes to the squad)")
             else:
                 self._emit("status", "listening")
             self.speaker.cancel()
             self.recorder.start()
+            if action == "ask_screen":
+                # The frame is still grabbed at press time - the moment the user asked
+                # about - but beside the recording: saving it takes long enough to lose
+                # the first words if the microphone has to wait for it.
+                self._start_shot()
             return
 
         held_ms = (now - self._press_at.pop(action, now)) * 1000
         audio = self.recorder.stop()
+        with self._shot_lock:
+            shot, self._pending_shot = self._pending_shot, None
         if held_ms < self.cfg.hotkeys.min_hold_ms:
             self._emit("hide")
-            self._pending_shot = None
             return
 
-        shot = self._pending_shot
-        self._pending_shot = None
         threading.Thread(
             target=self._handle, args=(audio, shot, action), name="query", daemon=True
         ).start()
+
+    def _start_shot(self) -> None:
+        pending: Future[Path | None] = Future()
+        with self._shot_lock:
+            self._pending_shot = pending
+
+        def grab() -> None:
+            shot = None
+            try:
+                shot = self.shots.capture()
+            except Exception as exc:  # noqa: BLE001 - ask without it, never hang
+                log.error("screenshot failed: %s", exc)
+            finally:
+                pending.set_result(shot)
+            # Say so only if there is a picture, and only while this key is still held:
+            # after the release the overlay has moved on to transcribing.
+            with self._shot_lock:
+                if shot and self._pending_shot is pending:
+                    self._emit("status", "listening (screenshot captured)")
+
+        threading.Thread(target=grab, name="screenshot", daemon=True).start()
 
     # -- query --------------------------------------------------------------
     def route_for(self, action: str) -> list[str]:
         """Which audio channels an answer to this hotkey is spoken on."""
         return self.cfg.tts.routes.get(action, ["me"])
 
-    def _handle(self, audio, shot: Path | None, action: str = "ask_voice") -> None:
+    def _handle(self, audio, pending: Future[Path | None] | None,
+                action: str = "ask_voice") -> None:
         if not self._busy.acquire(blocking=False):
             log.info("dropping query: one already in flight")
             return
@@ -188,6 +236,9 @@ class Pipeline:
             self.last_question = question
             route = self.route_for(action)
             self._emit("status", f"» {question}")
+            shot = pending.result() if pending else None
+            if pending and not shot:
+                log.warning("no screenshot was taken; asking without one")
             self.ask(question, [shot] if shot else None, channels=route)
         finally:
             self._busy.release()
@@ -206,21 +257,65 @@ class Pipeline:
         self.speaker.begin(route)
         self._emit("answer", "")
         started = time.monotonic()
-        for chunk in self.backend.ask(question, images):
-            if chunk.text:
-                answer.append(chunk.text)
-                self._emit("append", chunk.text)
-                self.speaker.feed(chunk.text)
-            if chunk.final:
-                self.speaker.flush()
+        calls: tuple[ToolCall, ...] = ()
+        self.last_calls = None
+        try:
+            for chunk in self.backend.ask(question, images):
+                if chunk.text:
+                    answer.append(chunk.text)
+                    self._emit("append", chunk.text)
+                    self.speaker.feed(chunk.text)
+                if chunk.final:
+                    calls = getattr(chunk, "calls", ())
+                    self.speaker.flush()
+        finally:
+            self.last_calls = calls
         text = "".join(answer).strip()
         self.last_answer = text
+        if text:
+            self.last_exchange = (question, text)
         log.info("A (%.1fs, -> %s): %s", time.monotonic() - started, ",".join(route), text)
         # The streamed text arrived as `append` events, which say nothing about being
         # finished. Without this closing event the state stays on the question: the
         # deck key sits on "thinking…", and the overlay never starts its hide timer.
         self._emit("answer", text or "no answer")
         return text
+
+    def toggle_last_answer(self) -> dict:
+        """Pin the last finished answer on the overlay, or take it down again.
+
+        Returns what the control socket replies: whether it is now pinned and whether
+        there was anything to show. With nothing asked yet the overlay says so briefly
+        and nothing is pinned. With the overlay switched off the answer goes out as a
+        tray notification, which cannot be pinned, so every press shows it again.
+        """
+        with self._pin_lock:
+            if self.pinned:
+                # Not _emit: that would report idle while a question is still running.
+                self.pinned = False
+                self.events.put(("hide", ""))
+                return {"pinned": False, "has_answer": True, "state": "hidden"}
+            if self.last_exchange is None:
+                self.events.put(("show_last", ""))
+                return {"pinned": False, "has_answer": False, "state": "no answer yet"}
+            question, answer = self.last_exchange
+            self.events.put(
+                ("show_last", json.dumps({"question": question, "answer": answer})))
+            self.pinned = self.cfg.overlay.enabled
+            return {"pinned": self.pinned, "has_answer": True,
+                    "state": "pinned" if self.pinned else "shown in the tray"}
+
+    def open_page(self) -> dict:
+        """Open the game's lab page for what was just asked about: {url, name}.
+
+        Raises LabError, in words, when there is nothing to open.
+        """
+        module, calls = self.module, self.last_calls
+        if module is None or not module.lab:
+            raise LabError(f"no lab pages for {module.name if module else 'this game'}")
+        if calls is None:
+            raise LabError("still answering the last question")
+        return self.lab.open(module.lab, calls)
 
     # -- lifecycle ---------------------------------------------------------
     def reset_backend(self) -> None:
@@ -245,7 +340,7 @@ class Pipeline:
         """
         try:
             for chunk in self.backend.ask(
-                "Use a scmcp tool to fetch the current sell price for Laranite, then "
+                "Use one of your MCP tools to fetch the current sell price for Laranite, then "
                 "reply with just the number. This is a warmup call, not a real question."
             ):
                 if chunk.final:

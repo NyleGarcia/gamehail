@@ -1,29 +1,35 @@
 #!/usr/bin/env bash
-# Ask KWin to keep the gamehail overlay above other windows.
-# Wayland ignores client-side stay-on-top, so the rule has to live in KWin.
+# Ask KWin to keep the gamehail overlay above other windows, and to remember where it
+# was dragged to.
+#
+# Wayland ignores client-side stay-on-top and client-side positioning alike, so both
+# have to live in a KWin rule. Safe to re-run: it rewrites the one rule it owns.
 set -euo pipefail
 
-RULES="${XDG_CONFIG_HOME:-$HOME/.config}/kwinrulesrc"
-if grep -q "gamehail-overlay" "$RULES" 2>/dev/null; then
-  echo "rule already present in $RULES"; exit 0
-fi
+RULE="gamehail-overlay"
+w() { kwriteconfig6 --file kwinrulesrc --group "$RULE" --key "$1" "$2"; }
 
-n=$(kreadconfig6 --file kwinrulesrc --group General --key count 2>/dev/null || echo 0)
-idx=$((n + 1))
-w() { kwriteconfig6 --file kwinrulesrc --group "$idx" --key "$1" "$2"; }
-w Description "gamehail overlay"
+w Description "gamehail overlay (managed by scripts/install-kwin-rule.sh)"
 w title "gamehail-overlay"
-w titlematch 1
+w titlematch 1            # exact
 w above true
-w aboverule 3
+w aboverule 2             # force
+w positionrule 4          # remember: wherever it was last dragged to
 w skiptaskbar true
-w skiptaskbarrule 3
+w skiptaskbarrule 2
 w skipswitcher true
-w skipswitcherrule 3
+w skipswitcherrule 2
 w skippager true
-w skippagerrule 3
-w focus 0
-w focusrule 3
-kwriteconfig6 --file kwinrulesrc --group General --key count "$idx"
+w skippagerrule 2
+w acceptfocus false       # never take the keyboard away from the game
+w acceptfocusrule 2
+
+# KWin (Plasma 6) only applies rules named in [General] Order.
+order=$(kreadconfig6 --file kwinrulesrc --group General --key Order 2>/dev/null || true)
+case ",$order," in
+  *",$RULE,"*) ;;
+  *) kwriteconfig6 --file kwinrulesrc --group General --key Order "${order:+$order,}$RULE" ;;
+esac
+
 qdbus6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
-echo "installed KWin rule #$idx - run the game in borderless-window mode for the overlay to show"
+echo "installed KWin rule [$RULE] - run the game in borderless-window mode for the overlay to show"

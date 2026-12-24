@@ -1,0 +1,846 @@
+{
+ "resources": {
+  "minerals": [
+   {
+    "id": "Hadanite",
+    "name": "Hadanite",
+    "ores": [
+     "minableelement_fps_hadanite"
+    ],
+    "map": [
+     "hadanite"
+    ]
+   },
+   {
+    "id": "Raw_Quantainium",
+    "name": "Quantainium (Raw)",
+    "ores": [
+     "quantainium_raw"
+    ],
+    "map": [
+     "quantainium"
+    ]
+   },
+   {
+    "id": "Ore_Saldynium",
+    "name": "Saldynium (Ore)",
+    "ores": [
+     "minableelement_fps_saldynium"
+    ],
+    "map": [
+     "saldynium"
+    ]
+   }
+  ],
+  "resources": [
+   {
+    "id": "Hadanite",
+    "name": "Hadanite"
+   },
+   {
+    "id": "Quantanium",
+    "name": "Quantainium"
+   },
+   {
+    "id": "Raw_Quantainium",
+    "name": "Quantainium (Raw)"
+   },
+   {
+    "id": "DecariPod",
+    "name": "Decari Pod"
+   }
+  ]
+ },
+ "map": {
+  "mining": {
+   "ores": {
+    "quantainium": {
+     "n": "Quantainium",
+     "full": "Quantainium (Raw)"
+    },
+    "hadanite": {
+     "n": "Hadanite",
+     "full": "Hadanite"
+    }
+   },
+   "providers": [
+    {
+     "key": "AaronHalo",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "AsteroidCluster_Low_Yield",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "AsteroidCluster_Medium_Yield",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Pyro1",
+     "s": "Pyro",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Pyro2",
+     "s": "Pyro",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Pyro4",
+     "s": "Pyro",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Pyro5a",
+     "s": "Pyro",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Pyro5b",
+     "s": "Pyro",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Pyro5c",
+     "s": "Pyro",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Pyro5d",
+     "s": "Pyro",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Pyro5f",
+     "s": "Pyro",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton1",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      },
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton1a",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      },
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton1b",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      },
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton1c",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      },
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton1d",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      },
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton2a",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      },
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton2b",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      },
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton2c",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      },
+      {
+       "ores": [
+        [
+         "hadanite",
+         50,
+         100
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton3a",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton3b",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton4",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton4a",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton4b",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    },
+    {
+     "key": "Stanton4c",
+     "s": "Stanton",
+     "rows": [
+      {
+       "ores": [
+        [
+         "quantainium",
+         5.7,
+         78.3
+        ]
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "uex": {
+   "terminals": [
+    {
+     "id": 437,
+     "n": "Checkmate Station",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Checkmate",
+     "at": "Pyro2"
+    },
+    {
+     "id": 438,
+     "n": "Checkmate Station",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Sharp Shooters - Checkmate",
+     "at": "Pyro2"
+    },
+    {
+     "id": 446,
+     "n": "Orbituary",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Sharp Shooters - Orbituary",
+     "at": "RR_P3_LEO"
+    },
+    {
+     "id": 452,
+     "n": "Starlight Service Station",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Starlight Service",
+     "at": "RR_P3_L1"
+    },
+    {
+     "id": 454,
+     "n": "Patch City",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Patch City",
+     "at": "RR_P3_L3"
+    },
+    {
+     "id": 468,
+     "n": "Ruin Station",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Sharp Shooters - Ruin Station",
+     "at": "RR_P6_LEO"
+    },
+    {
+     "id": 474,
+     "n": "The Yard",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Shop Terminal - The Yard",
+     "at": "pyro3_outpost_col_s_frm_otlw_002"
+    },
+    {
+     "id": 481,
+     "n": "Megumi Refueling",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Megumi Refueling",
+     "at": "RR_P6_L5"
+    },
+    {
+     "id": 484,
+     "n": "Endgame",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Endgame",
+     "at": "RR_P6_L3"
+    },
+    {
+     "id": 488,
+     "n": "Rod's Fuel 'N Supplies",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Rod's Fuel 'N Supplies",
+     "at": "RR_P5_L4"
+    },
+    {
+     "id": 502,
+     "n": "Orbituary",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Orbituary",
+     "at": "RR_P3_LEO"
+    },
+    {
+     "id": 512,
+     "n": "Gaslight",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Gaslight",
+     "at": "RR_P5_L2"
+    },
+    {
+     "id": 524,
+     "n": "Rat's Nest",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Rat's Nest",
+     "at": "RR_P5_L5"
+    },
+    {
+     "id": 537,
+     "n": "Ruin Station",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Ruin Station",
+     "at": "RR_P6_LEO"
+    },
+    {
+     "id": 548,
+     "n": "Dudley & Daughters",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Guns - Dudley & Daughters",
+     "at": "RR_P6_L4"
+    },
+    {
+     "id": 556,
+     "n": "Shepherd's Rest",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Shop Terminal - Shepherd's Rest",
+     "at": "Pyro3_Outpost_col_m_frm_indy_001"
+    },
+    {
+     "id": 820,
+     "n": "Shop Terminal - Bullock's Reach",
+     "t": "item",
+     "s": "Pyro",
+     "at": "Pyro6_Outpost_col_s_frm_indy_001"
+    },
+    {
+     "id": 821,
+     "n": "Kinder Plots",
+     "t": "item",
+     "s": "Pyro",
+     "shop": "Shop Terminal - Kinder Plots",
+     "at": "Pyro6_Outpost_col_s_frm_otlw_001"
+    }
+   ]
+  }
+ },
+ "map-uex": {
+  "items": [
+   [
+    "Decari Pod",
+    [
+     [
+      474,
+      450
+     ],
+     [
+      556,
+      450
+     ],
+     [
+      820,
+      450
+     ],
+     [
+      821,
+      450
+     ]
+    ]
+   ],
+   [
+    "FS-9 LMG",
+    [
+     [
+      437,
+      6509
+     ],
+     [
+      502,
+      7029
+     ],
+     [
+      537,
+      7029
+     ],
+     [
+      452,
+      7029
+     ],
+     [
+      454,
+      7029
+     ],
+     [
+      488,
+      7029
+     ],
+     [
+      484,
+      7029
+     ],
+     [
+      512,
+      7029
+     ],
+     [
+      524,
+      7029
+     ],
+     [
+      548,
+      7029
+     ],
+     [
+      481,
+      7029
+     ],
+     [
+      468,
+      7752
+     ],
+     [
+      438,
+      7752
+     ],
+     [
+      446,
+      7752
+     ]
+    ]
+   ]
+  ]
+ },
+ "loadout": {
+  "ships": [
+   {
+    "id": "AEGS_Gladius",
+    "name": "Aegis Gladius"
+   },
+   {
+    "id": "ANVL_Arrow",
+    "name": "Anvil Arrow"
+   }
+  ]
+ },
+ "blueprints": {
+  "rows": [
+   {
+    "id": "87db0bbb-ff12-4a7e-8044-72dddb8ddf36",
+    "k": "BP_CRAFT_gmni_lmg_ballistic_01",
+    "n": "F55 LMG"
+   },
+   {
+    "id": "6748a7c7-5e6f-463e-87c2-05b20a7bd3ae",
+    "k": "BP_CRAFT_SHLD_GODI_S02_FR76_SCItem",
+    "n": "FR-76"
+   },
+   {
+    "id": "b627e348-29b5-44c8-a836-258df60bcd08",
+    "k": "BP_CRAFT_behr_lmg_ballistic_01",
+    "n": "FS-9 LMG"
+   }
+  ]
+ },
+ "kit": {
+  "armor": [
+   [
+    "basl_combat_light_flightsuit_02_01_01",
+    "Ace Interceptor Racing Flight Suit",
+    "undersuit",
+    "Light",
+    "MRAI",
+    1,
+    0,
+    -70,
+    100,
+    26800,
+    145.8,
+    null
+   ],
+   [
+    "basl_undersuit_02_01_01",
+    "Advocacy Interceptor Racing Flight Suit",
+    "undersuit",
+    null,
+    null,
+    2,
+    9,
+    -30,
+    60,
+    15200,
+    81,
+    null
+   ]
+  ],
+  "weapons": [
+   {
+    "id": "gmni_lmg_ballistic_01",
+    "name": "F55 LMG"
+   },
+   {
+    "id": "behr_lmg_ballistic_01",
+    "name": "FS-9 LMG"
+   }
+  ]
+ },
+ "missions": {
+  "titles": [
+   "Adagio Holdings in Need of Salvagers"
+  ],
+  "rows": [
+   {
+    "id": "63550989-f035-4dc6-a8f6-c6f5c8482c33",
+    "k": "Adagio_Salvage_Nyx_Intro",
+    "s": "c",
+    "t": 0
+   },
+   {
+    "id": "73cf6254-785a-41c1-b7a9-bdce2f6380e0",
+    "k": "Adagio_Salvage_Pyro_Intro",
+    "s": "c",
+    "t": 0
+   },
+   {
+    "id": "76ed5ffe-32b6-473a-9605-19f82c5d879e",
+    "k": "Adagio_Salvage_Stanton_Intro",
+    "s": "c",
+    "t": 0
+   }
+  ]
+ }
+}

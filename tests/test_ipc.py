@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from queue import Queue
 
 import pytest
 
 from gamehail.ipc import ControlServer, send
+from gamehail.lab import LabError
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "dev.gamehail.sdPlugin"))
 
@@ -37,6 +39,10 @@ class StubPipeline:
         self.asked: list[tuple] = []
         self.speaker = StubSpeaker()
         self.backend = StubBackend()
+        self.events = Queue()
+        self.pinned = False
+        self.has_answer = True
+        self.page = {"url": "https://lab.example/x.html", "name": "Thing"}
 
     def trigger(self, action, pressed):
         self.triggers.append((action, pressed))
@@ -51,8 +57,19 @@ class StubPipeline:
     def route_for(self, action):
         return {"ask_broadcast": ["me", "squad"]}.get(action, ["me"])
 
+    def toggle_last_answer(self):
+        self.pinned = self.has_answer and not self.pinned
+        return {"pinned": self.pinned, "has_answer": self.has_answer,
+                "state": "pinned" if self.pinned else "hidden"}
+
+    def open_page(self):
+        if not self.page:
+            raise LabError("no page for that")
+        return self.page
+
     def status(self):
-        return {"state": "idle", "muted": not self.speaker.cfg.enabled}
+        return {"state": "idle", "pinned": self.pinned,
+                "muted": not self.speaker.cfg.enabled}
 
 
 @pytest.fixture
@@ -127,3 +144,45 @@ def test_bad_json_does_not_kill_the_server(server):
 def test_unknown_command_is_reported(server):
     srv, _ = server
     assert send({"cmd": "explode"}, srv.path)["ok"] is False
+
+
+def test_show_last_toggles_and_reports(server):
+    srv, _ = server
+    assert send({"cmd": "show-last"}, srv.path) == {
+        "ok": True, "pinned": True, "has_answer": True, "state": "pinned"}
+    assert send({"cmd": "status"}, srv.path)["pinned"] is True
+    assert send({"cmd": "show-last"}, srv.path)["pinned"] is False
+
+
+def test_ctl_show_last_prints_the_state(server, capsys):
+    from gamehail.cli import main
+
+    srv, _ = server
+    assert main(["ctl", "--socket", str(srv.path), "show-last"]) == 0
+    assert capsys.readouterr().out.strip() == "pinned"
+
+
+def test_move_overlay_is_queued_for_the_ui(server):
+    srv, pipe = server
+    assert send({"cmd": "move-overlay"}, srv.path)["ok"]
+    assert pipe.events.get_nowait() == ("move_overlay", "")
+
+
+def test_open_page_replies_with_the_link_or_the_reason(server):
+    srv, pipe = server
+    assert send({"cmd": "open-page"}, srv.path) == {
+        "ok": True, "url": "https://lab.example/x.html", "name": "Thing"}
+    pipe.page = None
+    assert send({"cmd": "open-page"}, srv.path) == {"ok": False, "error": "no page for that"}
+
+
+def test_ctl_open_page_prints_the_link_or_the_reason(server, capsys):
+    from gamehail.cli import main
+
+    srv, pipe = server
+    argv = ["ctl", "open-page", "--socket", str(srv.path)]
+    assert main(argv) == 0
+    assert capsys.readouterr().out.strip() == "https://lab.example/x.html"
+    pipe.page = None
+    assert main(argv) == 1
+    assert capsys.readouterr().out.strip() == "no page for that"

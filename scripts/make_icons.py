@@ -127,6 +127,48 @@ def glyph_status(painter, s):
     painter.drawEllipse(QtCore.QRectF(s * 0.44, s * 0.44, s * 0.12, s * 0.12))
 
 
+def answer_box(painter, s, colour, filled):
+    """A speech bubble with two lines of text: outlined when hidden, solid when pinned."""
+    pen(painter, colour, s * 0.06)
+    if filled:
+        painter.setBrush(QtGui.QBrush(colour))
+    bubble = QtGui.QPainterPath()
+    bubble.addRoundedRect(QtCore.QRectF(s * 0.20, s * 0.24, s * 0.60, s * 0.40),
+                          s * 0.08, s * 0.08)
+    tail = QtGui.QPainterPath()
+    tail.addPolygon(QtGui.QPolygonF([
+        QtCore.QPointF(s * 0.32, s * 0.62), QtCore.QPointF(s * 0.32, s * 0.79),
+        QtCore.QPointF(s * 0.50, s * 0.62),
+    ]))
+    tail.closeSubpath()
+    painter.drawPath(bubble.united(tail))
+    pen(painter, BG if filled else colour, s * 0.055)
+    for y, right in ((0.38, 0.68), (0.50, 0.56)):
+        painter.drawLine(QtCore.QPointF(s * 0.32, s * y), QtCore.QPointF(s * right, s * y))
+
+
+def glyph_showlast(painter, s):
+    answer_box(painter, s, ACCENT, filled=False)
+
+
+def glyph_showlast_on(painter, s):
+    answer_box(painter, s, GREEN, filled=True)
+
+
+def glyph_openpage(painter, s):
+    """A page window with an arrow leaving its corner."""
+    pen(painter, ACCENT, s * 0.06)
+    frame = QtGui.QPainterPath(QtCore.QPointF(s * 0.50, s * 0.28))
+    for x, y in ((0.24, 0.28), (0.24, 0.76), (0.72, 0.76), (0.72, 0.50)):
+        frame.lineTo(s * x, s * y)
+    painter.drawPath(frame)
+    painter.drawLine(QtCore.QPointF(s * 0.24, s * 0.42), QtCore.QPointF(s * 0.44, s * 0.42))
+    pen(painter, WARM, s * 0.07)
+    painter.drawLine(QtCore.QPointF(s * 0.48, s * 0.52), QtCore.QPointF(s * 0.78, s * 0.22))
+    painter.drawLine(QtCore.QPointF(s * 0.62, s * 0.22), QtCore.QPointF(s * 0.78, s * 0.22))
+    painter.drawLine(QtCore.QPointF(s * 0.78, s * 0.38), QtCore.QPointF(s * 0.78, s * 0.22))
+
+
 def main() -> int:
     # QPixmap needs a live QGuiApplication even when nothing is shown.
     app = QApplication.instance() or QApplication([])
@@ -135,7 +177,8 @@ def main() -> int:
     for name, glyph in (
         ("plugin", glyph_plugin), ("ask", glyph_ask), ("preset", glyph_preset),
         ("speaking", glyph_speaking), ("mute", glyph_mute), ("cancel", glyph_cancel),
-        ("status", glyph_status),
+        ("status", glyph_status), ("showlast", glyph_showlast),
+        ("showlast_on", glyph_showlast_on), ("openpage", glyph_openpage),
     ):
         draw(name, glyph)
     print(f"wrote {len(list(OUT.glob('*.png')))} icons to {OUT}")

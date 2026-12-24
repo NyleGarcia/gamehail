@@ -22,9 +22,9 @@ def test_bundled_modules_load():
     assert "star-citizen" in modules and "generic" in modules
     sc = modules["star-citizen"]
     assert "StarCitizen.exe" in sc.detect
-    assert "mcp__scmcp" in sc.allowed_tools
-    assert "laranite" in sc.vocabulary
-    assert "scmcp" in sc.mcp
+    assert "mcp__starorg-codex" in sc.allowed_tools
+    assert "Laranite" in sc.vocabulary
+    assert sc.mcp or sc.mcp_config
 
 
 def test_user_module_overrides_a_bundled_one(tmp_path, monkeypatch):
@@ -99,8 +99,8 @@ def test_switching_module_reconfigures_the_pipeline(tmp_path, monkeypatch):
         assert cfg.stt.vocabulary == []
 
         pipe.apply_module(gamemodules.discover()["star-citizen"])
-        assert cfg.backend.allowed_tools == ["Read", "mcp__scmcp"]
-        assert "laranite" in cfg.stt.vocabulary
+        assert cfg.backend.allowed_tools == ["Read", "mcp__starorg-codex"]
+        assert "Laranite" in cfg.stt.vocabulary
         assert cfg.backend.mcp_config and cfg.backend.mcp_config.exists()
         assert "Star Citizen" in cfg.backend.system_prompt
     finally:
@@ -113,14 +113,14 @@ def test_user_module_merges_onto_bundled_one_instead_of_replacing_it(tmp_path, m
     duplicating (and thus forking) the bundled system_prompt and vocabulary."""
     monkeypatch.setattr(gamemodules, "user_dir", lambda: tmp_path)
     write(tmp_path, "star-citizen", '''
-[mcp.scmcp]
+[mcp.starorg-codex]
 type = "http"
-url = "https://gateway.example/servers/scmcp/mcp/"
+url = "https://gateway.example/servers/starorg-codex/mcp/"
 ''')
     sc = gamemodules.discover()["star-citizen"]
-    assert sc.mcp == {"scmcp": {"type": "http", "url": "https://gateway.example/servers/scmcp/mcp/"}}
+    assert sc.mcp == {"starorg-codex": {"type": "http", "url": "https://gateway.example/servers/starorg-codex/mcp/"}}
     assert "Star Citizen" in sc.system_prompt      # inherited, not dropped
-    assert "laranite" in sc.vocabulary             # inherited, not dropped
+    assert "Laranite" in sc.vocabulary             # inherited, not dropped
     assert sc.detect == ["StarCitizen.exe", "RSI Launcher", "StarCitizen_Launcher"]
 
 

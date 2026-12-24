@@ -1,4 +1,4 @@
-"""Streaming text-to-speech through piper, fanned out to one or more audio channels.
+"""Streaming text-to-speech through Kokoro or piper, fanned out to one or more audio channels.
 
 A channel is a PipeWire sink plus the `application.name` the stream carries. That is
 what makes the two-destination setup work: the private channel goes to what you are
@@ -24,6 +24,7 @@ from queue import Empty, Queue
 
 import numpy as np
 
+from . import kokoro
 from .config import TtsChannel, TtsConfig
 
 log = logging.getLogger(__name__)
@@ -34,6 +35,18 @@ _MARKUP = re.compile(r"[*_`#>]|\[[^\]]*\]\([^)]*\)")
 
 def strip_markup(text: str) -> str:
     return _MARKUP.sub("", text).strip()
+
+
+def respell(text: str, table: dict[str, str]) -> str:
+    """Swap written names for spoken ones: "aUEC" would otherwise come out as "a yook".
+
+    Whole words, case-sensitive, longest entry first so "Nyx III" is not read as
+    "Nyx I" plus leftovers.
+    """
+    if not table:
+        return text
+    names = "|".join(re.escape(k) for k in sorted(table, key=len, reverse=True))
+    return re.sub(rf"(?<!\w)(?:{names})(?!\w)", lambda m: table[m.group(0)], text)
 
 
 def piper_binary() -> str | None:
@@ -72,6 +85,7 @@ class Speaker:
         self._stop = threading.Event()
         self._buffer = ""
         self._route: tuple[str, ...] = ()
+        self._kokoro: kokoro.KokoroEngine | None = None
 
     # -- channels ----------------------------------------------------------
     def channel(self, name: str) -> TtsChannel | None:
@@ -127,6 +141,40 @@ class Speaker:
             self._say(text, route)
 
     # -- synthesis + playback ----------------------------------------------
+    def warmup(self) -> None:
+        """Load Kokoro before the first answer needs it, if any channel uses it."""
+        for ch in self.cfg.channels:
+            voice = self.voice_for(ch)
+            if self.cfg.enabled and ch.enabled and kokoro.is_kokoro(voice):
+                self._render("Ready.", Path(voice))
+                return
+
+    def _fallback_voice(self) -> Path | None:
+        from . import voices
+
+        chosen = self.cfg.fallback_voice
+        if chosen and chosen.exists() and not kokoro.is_kokoro(chosen):
+            return chosen
+        return next((v for v in voices.installed() if not kokoro.is_kokoro(v)), None)
+
+    def _render(self, text: str, voice: Path) -> tuple[bytes, int]:
+        """PCM and its sample rate. A Kokoro failure is spoken by piper, not skipped."""
+        if kokoro.is_kokoro(voice):
+            wanted = (self.cfg.kokoro_model, self.cfg.kokoro_threads)
+            if self._kokoro is None or (self._kokoro.precision, self._kokoro.threads) != wanted:
+                self._kokoro = kokoro.KokoroEngine(*wanted)
+            try:
+                pcm = self._kokoro.synth(text, voice.stem, self.cfg.length_scale)
+                return pcm, kokoro.SAMPLE_RATE
+            except Exception as exc:  # noqa: BLE001 - never go silent mid-flight
+                fallback = self._fallback_voice()
+                log.warning("kokoro failed (%s); speaking with %s", exc,
+                            fallback.stem if fallback else "nothing: no piper voice")
+                if fallback is None:
+                    return b"", kokoro.SAMPLE_RATE
+                voice = fallback
+        return self._synth(text, voice), voice_samplerate(voice)
+
     def _synth(self, text: str, voice: Path) -> bytes:
         piper = piper_binary()
         if not piper:
@@ -193,6 +241,7 @@ class Speaker:
         channels = self.resolve(route)
         if not channels:
             return
+        text = respell(text, self.cfg.pronounce)
         # One synthesis per distinct voice, then fan the PCM out to every channel
         # using it so the destinations stay in sync.
         by_voice: dict[Path, list[TtsChannel]] = {}
@@ -206,14 +255,13 @@ class Speaker:
 
         for voice, chans in by_voice.items():
             try:
-                pcm = self._synth(text, voice)
+                pcm, rate = self._render(text, voice)
             except (OSError, subprocess.SubprocessError) as exc:
                 log.error("piper failed: %s", exc)
                 continue
             if not pcm:
                 continue
             pcm = self._limit(pcm)
-            rate = voice_samplerate(voice)
             players: list[subprocess.Popen] = []
             for ch in chans:
                 try:

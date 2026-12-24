@@ -1,32 +1,161 @@
 ---
 title: Tray and settings UI
 tags: [ui, qt]
-updated: 2026-09-05
+updated: 2026-12-23
 ---
 
 # Tray and settings UI
 
-`gamehail run` puts an icon in the system tray. The icon colour is the state — blue
-idle, green listening, amber working — and its tooltip carries the current status, so a
-glance says whether it heard you. The menu offers mute, stop speaking, a fresh context
-(restarts the warm `claude` session), settings, and quit. `gamehail settings` opens the
-same window without the daemon.
+`gamehail run` puts an icon in the system tray. The icon is the state — a moon on its orbit
+in blue when ready, a microphone in green while listening, sound bars or three dots in
+amber while working — and its tooltip carries the current status, so a
+glance says whether it heard you. The menu shows which channels a question is answered on,
+and offers show/hide last answer, stop speaking, mute, a fresh context (restarts the warm
+`claude` session), move overlay, settings, and quit. `gamehail settings` opens the same
+window without the daemon.
+
+## The look
+
+Always dark, whatever the desktop's theme: a spacecraft instrument panel at night.
+Near-black blue surfaces, thin edges, one cool accent, and a colour per state that never
+appears without its glyph or word. The space part is quiet: the windows have a fixed star
+field over the lit edge of a planet, drawn once per window size, and the overlay has a
+satellite on its top edge with the arc it has just come round. It is an original look; it
+borrows nothing from any game's interface. Fonts and text sizes are the desktop's own.
+
+`ui/theme.py` holds every colour and measure, and the overlay, the windows and the tray use
+nothing else. `theme.apply` sets the Fusion style, a palette and a stylesheet covering each
+control in each state; sizes in it follow the application font. The few arrows and ticks
+are SVGs in `ui/icons/`.
+
+| Token | Value | For |
+|---|---|---|
+| `VOID` | `#060a14` | window background, text on the accent |
+| `WELL` | `#070c17` | fields, lists |
+| `PANEL` | `#080d18` | the overlay, tray icon, planet |
+| `CARD` | `#0e1626` | groups of settings, menus |
+| `RAISED`, `RAISED_HOVER` | `#18243a`, `#21314d` | buttons, popups, tooltips |
+| `SELECTED` | `#1b3f63` | current tab, row or menu entry |
+| `LINE` | `#24324a` | decorative edges |
+| `EDGE` | `#5d7596` | outlines of controls |
+| `TEXT` | `#eef3fb` | text |
+| `QUIET` | `#b9c6da` | labels, notes, the question |
+| `OFF` | `#7a8aa3` | disabled |
+| `ACCENT` | `#7cc8ff` | answers, focus, the main button |
+| `AMBER` | `#ffc45c` | working |
+| `GREEN` | `#7fe3a1` | listening |
+| `RED` | `#ff9a90` | faults |
+| `XS S M L XL` | 4 8 12 16 24 px | spacing |
+| `RADIUS_CONTROL`, `RADIUS_PANEL` | 4, 8 px | corners |
+| `NOTE_SCALE` | 0.9 × the desktop font | notes, column headings |
+| `OVERLAY_LABEL_STEP`, `_MIN` | `font_size` − 2, at least 11 px | the question, tags |
+| `MIN_OPACITY` | 0.8 | least background opacity the settings offer |
+
+`tests/test_ui_theme.py` computes the contrast. Overlay on its panel at the default
+opacity, over a white scene (the worst case): text 14.6:1, question 9.4:1, state colours
+8.0 to 10.4:1. At 80% opacity: 9.8, 6.3 and 5.3 to 6.9:1. The slider used to go down to
+70%, where the labels fall to 3.6:1; a lower value set in the config is still kept. In the
+windows, text is at least 9.7:1, labels 5.3:1, control outlines and disabled text 3:1.
+
+Two things are drawn by the desktop and keep its colours: title bars, and on Plasma the
+tray menu, which the panel renders itself from the entries it is sent.
+
+## The overlay
+
+Read top to bottom: a glyph for the state, the question *as it was heard*, the answer.
+The question is there because a misheard question is the commonest reason for a wrong
+answer. Each state has its own glyph and colour:
+
+| State | Glyph | Colour | Text |
+|---|---|---|---|
+| listening | microphone | green | "Listening", with the live microphone level |
+| no sound | struck-through microphone | red | "No sound from the mic", key still held |
+| transcribing | sound bars | amber | "Transcribing" |
+| thinking | three dots | amber | question, then "Thinking…", after 2 s with the seconds |
+| answer | speech bubble | blue | question, then the answer as it streams |
+| last answer | pin | blue | whole question, answer, "last answer" |
+| problem | warning triangle | red | what went wrong, or the question and the backend's error |
+
+A note on the right says "to squad" or "with screenshot" from the key press until the
+answer is gone. A question longer than two lines is cut short, except in the last-answer
+view. A preset question arrives without its text, so its answer has no heading.
+
+Pressing the key does not stop an answer that is still streaming. "Listening" keeps the
+box while the key is down and the old answer collects behind it. If that answer is still
+running when the key goes up, the new question is dropped, and the old answer comes back
+within a second.
+
+The box is as tall as its text and resizes with every streamed chunk, up to two thirds of
+the screen. `Panel.fit` in `overlay.py` measures and places the labels itself: a `QLayout`
+sizes a wrapped label for its preferred width, not the real one, and only after the next
+event-loop pass, so the window was always one text behind.
+
+`opacity` fades only the background; the text stays solid.
+
+Two things move, each on a timer that runs only for as long as its state is up. An idle
+overlay, or one showing an answer, has no timer but the one that hides it.
+
+- *The level* (`LevelBars`, every 45 ms while listening). `Recorder.level` is the peak of
+  the latest audio block, falling off with a 60 ms half-life; the audio callback computes it
+  and the overlay reads it, with no lock between them. The bars show it in decibels, a
+  second of it. They use what room the line has and are left out when it has none. Under
+  0.0001 of full scale (-80 dB) for 2.5 s is a muted or wrong device, and is said in words;
+  so is a microphone that has not opened after 2.5 s. A quiet room is well above that, but a
+  noise gate that cuts to nothing is not, which is what the 2.5 s are for: time to think
+  before speaking. Once a voice (0.01) has come through, that recording is never called
+  silent. A gated microphone held longer without a word still is, until the first one.
+- *The seconds* (once a second while thinking), counted from the question.
 
 ## Settings window
 
 **Audio tab**
 
 - *Microphone* — every capture device PortAudio can see. **Test** records 3 seconds and
-  shows the peak level and what Whisper actually heard, which separates "wrong device"
-  from "model mis-heard me".
-- *Output channels* — one row per channel: on/off, target sink (a combo box populated
-  from the live sink list), volume, and the `application.name` the stream carries.
-  **Test** speaks through that row's settings before you save them.
-- *Which hotkey speaks where* — the route grid. Tick `squad` on `ask_broadcast` and that
-  key answers over voice comms; leave it clear on `ask_voice` and that key stays private.
+  shows the level and what Whisper actually heard, which separates "wrong device" from
+  "model mis-heard me".
+- *Where answers are spoken* — one row per channel: on/off, output (by its desktop name;
+  the PipeWire node name is what is saved, and can be typed), volume, voice, and *Name in
+  mixer*, the `application.name` the stream carries. **Test** speaks through that row's
+  settings before you save them. The voice opens the voice list.
+- *Which channels each way of asking uses* — the route grid: *Ask* is `ask_voice`, *Ask
+  with a screenshot* is `ask_screen`, *Ask for the squad* is `ask_broadcast`. Tick `squad`
+  and that key answers over voice comms. The bound keys are listed only while hotkeys are
+  on.
+- *Speech* — default voice, speed (saved as `length_scale`, its inverse) and loudness
+  limit. The window says so when every channel has its own voice and the default is never
+  heard. **Get voices…** downloads the Kokoro set (same as `gamehail get-kokoro`) or single
+  piper voices.
 
-**Assistant tab** — backend mode and model, effort, screenshot and overlay toggles, and
-the current hotkey bindings (rebound in the config file; `gamehail keys` prints names).
+**The voice list** (`ui/voicepicker.py`) opens from the default voice and from each
+channel. It shows name, accent and gender for every Kokoro and piper voice, in two groups,
+and searches all of them ("british male"). The play button, or Space, plays a sample;
+another one stops the first, and so does closing the list. Enter chooses. piper's files do
+not say who is speaking, so the gender comes from a short table in the module and stays
+empty for a voice it does not know.
+
+Samples and **Preview** play on the user's own channel, at its volume, even when choosing
+for the squad. `own_output` picks the channel: not one that plays on the chat mix, is named
+`squad` or is only used by *Ask for the squad*, and not one that shares an output with such
+a channel. With none left it takes the desktop's default output, and if that is what voice
+chat hears it plays nothing and says so. What it cannot see is routing done elsewhere, such
+as a mixer that sends your own mix on to the voice app. A channel's **Test** button is the
+exception on purpose: it proves that channel works, so the squad hears that one. While the
+daemon runs, samples use the Kokoro model it has loaded.
+
+**Assistant tab** — game, model, effort, session mode, screenshots and hotkeys. A game
+module can set its own `model` and `effort`, and those win: the window names the values and
+the file to change them in, and disables the two boxes when that game is picked by name.
+They always show *your* values, never the module's, so saving does not copy a module's
+effort into your config.
+
+**Overlay tab** — on/off, text size, width, background opacity and hide delay (0 is
+never), with a preview of the real overlay over a bright and a dark scene. The corner is offered on X11 only,
+see [Moving the overlay](#moving-the-overlay).
+
+Audio and overlay changes apply on save, model and effort with the next context. Overlay
+on/off, hotkeys on/off and the session mode are read at startup, and the window asks for a
+restart when one of them changed. A configured microphone or voice that is missing right
+now stays selected and marked, so saving does not replace it.
 
 ## Where settings are written
 
@@ -40,3 +169,23 @@ Delete `config.local.toml` to fall back to the file you wrote by hand.
 Widgets only ever move on the Qt thread. Worker threads put `(kind, payload)` tuples on
 a queue; a single `Dispatcher` polls it every 50ms and feeds both the overlay and the
 tray. See [[architecture]].
+
+## Showing the last answer again
+
+The overlay hides `[overlay] hide_after_s` seconds after an answer. The deck's **Show
+Last Answer** key, or `gamehail ctl show-last`, brings the last finished answer back with
+no hide timer, under the whole question. The same command hides
+it. A new question, a cancel or **Move overlay…** also ends the pin. Before the first
+answer it says there is none yet and hides itself after 4 seconds. See [the deck
+notes](deck.md) for the reply format.
+
+## Moving the overlay
+
+Drag it with the left mouse button. To get it on screen without asking a question:
+tray -> **Move overlay…**, the button in the Overlay tab, or `gamehail ctl move-overlay` (shows it for 45s).
+
+A Wayland client cannot place its own window or read where it ended up, so the drag is
+handed to the compositor and the KWin rule from `scripts/install-kwin-rule.sh`
+(`positionrule=4`, remember) is what keeps the spot between shows and restarts. Without
+that rule KWin re-places the overlay every time it appears. `[overlay] corner` and
+`margin` only take effect on X11, and only until the overlay is dragged.

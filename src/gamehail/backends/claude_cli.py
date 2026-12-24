@@ -15,15 +15,16 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import subprocess
 import threading
 import uuid
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Callable, Iterator
 
 from ..config import BackendConfig
-from .base import Chunk
+from .base import Chunk, ToolCall
 
 log = logging.getLogger(__name__)
 
@@ -74,13 +75,126 @@ def _compose(prompt: str, images: list[Path] | None) -> str:
     )
 
 
-def _events_to_chunks(lines: Iterator[str]) -> Iterator[Chunk]:
+# What a dead MCP connection looks like in a failed tool_result. The first three groups
+# are the CLI's own wording (captured from 2.1.346 against a server that answered 400,
+# 503, 404 and then nothing at all); the HTTP status is usually *not* in the text, only
+# the response body after "Error POSTing to endpoint:". The rest covers gateways that
+# answer the call themselves and report the lost upstream as a tool error.
+_MCP_DEAD = re.compile(
+    r"error posting to endpoint"
+    r"|\bE(?:CONN\w+|HOSTUNREACH|NETUNREACH|NOTFOUND|TIMEDOUT|PIPE)\b"
+    r"|mcp server .{0,80}not connected"
+    r"|(?:invalid|unknown|expired|no valid) session"
+    r"|session (?:id )?(?:was |is |has )?(?:not found|invalid|expired|terminated)"
+    r"|connection (?:refused|reset|closed)"
+    r"|(?:http|status|status code|error)[\s:=(/]{1,3}50[234]\b"
+    r"|\b50[234] (?:bad gateway|service (?:temporarily )?unavailable|gateway time-?out)",
+    re.IGNORECASE,
+)
+
+
+def _blocks(ev: dict[str, Any]) -> list[dict[str, Any]]:
+    content = (ev.get("message") or {}).get("content")
+    return [b for b in content if isinstance(b, dict)] if isinstance(content, list) else []
+
+
+def _result_text(block: dict[str, Any], sep: str = "") -> str:
+    text = block.get("content") or ""
+    if isinstance(text, list):
+        text = sep.join(str(t.get("text", "")) for t in text if isinstance(t, dict))
+    return str(text)
+
+
+class _CallLog:
+    """Keeps a turn's successful MCP calls. Results stay unparsed: this runs mid-stream."""
+
+    def __init__(self) -> None:
+        self._open: dict[str, dict[str, Any]] = {}
+        self.calls: list[ToolCall] = []
+
+    def see(self, ev: dict[str, Any]) -> None:
+        if ev.get("type") not in ("assistant", "user"):
+            return
+        for b in _blocks(ev):
+            if b.get("type") == "tool_use" and str(b.get("name")).startswith("mcp__"):
+                self._open[b.get("id", "")] = b
+            elif b.get("type") == "tool_result":
+                use = self._open.pop(b.get("tool_use_id", ""), None)
+                if use and not b.get("is_error"):
+                    args = use.get("input")
+                    self.calls.append(ToolCall(use["name"], args if isinstance(args, dict) else {},
+                                               _result_text(b)))
+
+
+class _McpWatch:
+    """Spots a dead MCP connection in one turn's events.
+
+    An ordinary tool error ("unknown commodity") has the same shape and even the same
+    `mcp_error_source` ("downstream_error") as a rejected session, so the text decides.
+    """
+
+    def __init__(self) -> None:
+        self._mcp_calls: dict[str, str] = {}  # tool_use id -> tool name
+
+    def tool_failure(self, ev: dict[str, Any]) -> str | None:
+        """Reason, if this event is an MCP tool call failing on its connection."""
+        kind = ev.get("type")
+        if kind not in ("assistant", "user"):
+            return None
+        blocks = _blocks(ev)
+        if kind == "assistant":
+            for b in blocks:
+                if b.get("type") == "tool_use" and str(b.get("name")).startswith("mcp__"):
+                    self._mcp_calls[b.get("id", "")] = b["name"]
+            return None
+        unreachable = {
+            m.get("id") for m in ev.get("tool_result_meta") or []
+            if m.get("mcp_error_source") == "downstream_unreachable"
+        }
+        for b in blocks:
+            if b.get("type") != "tool_result" or not b.get("is_error"):
+                continue
+            name = self._mcp_calls.get(b.get("tool_use_id", ""))
+            if name is None:
+                continue
+            text = _result_text(b, " ")
+            if b["tool_use_id"] in unreachable or _MCP_DEAD.search(text):
+                return f"{name}: {' '.join(text.split())[:200]}"
+        return None
+
+    @staticmethod
+    def failed_server(ev: dict[str, Any]) -> str | None:
+        """Reason, if the turn's init event says one of *our* servers is down.
+
+        "dynamic" is --mcp-config; the account's claude.ai connectors are listed too and
+        are none of our business.
+        """
+        if ev.get("type") != "system" or ev.get("subtype") != "init":
+            return None
+        for srv in ev.get("mcp_servers") or []:
+            if srv.get("source", "dynamic") == "dynamic" and srv.get("status") == "failed":
+                return f"MCP server {srv.get('name')} not connected"
+        return None
+
+
+class _McpSessionLost(Exception):
+    """Abandon the current turn: its MCP connection is dead and nothing was said yet."""
+
+
+def _events_to_chunks(
+    lines: Iterator[str],
+    on_event: Callable[[dict[str, Any], bool], None] | None = None,
+) -> Iterator[Chunk]:
     """Translate a claude stream-json event stream into text chunks.
 
     Prefers `content_block_delta` partials so speech can start before the answer is
     complete, and falls back to the terminal `result` payload when no partials arrived.
+
+    `on_event(event, streamed)` sees every event first, with whether any text has been
+    yielded yet; an exception it raises ends the turn.
     """
     streamed = False
+    call_log = _CallLog()
     for line in lines:
         line = line.strip()
         if not line:
@@ -91,6 +205,9 @@ def _events_to_chunks(lines: Iterator[str]) -> Iterator[Chunk]:
             log.debug("non-json line from claude: %.120s", line)
             continue
 
+        if on_event:
+            on_event(ev, streamed)
+        call_log.see(ev)
         kind = ev.get("type")
         if kind == "stream_event":
             inner = ev.get("event", {})
@@ -101,14 +218,15 @@ def _events_to_chunks(lines: Iterator[str]) -> Iterator[Chunk]:
                     yield Chunk(delta["text"])
         elif kind == "result":
             text = ev.get("result") or ""
+            calls = tuple(call_log.calls)
             if ev.get("is_error"):
-                yield Chunk(f"[backend error] {text}".strip(), final=True)
+                yield Chunk(f"[backend error] {text}".strip(), final=True, calls=calls)
             elif streamed:
-                yield Chunk("", final=True)
+                yield Chunk("", final=True, calls=calls)
             else:
-                yield Chunk(text, final=True)
+                yield Chunk(text, final=True, calls=calls)
             return
-    yield Chunk("", final=True)
+    yield Chunk("", final=True, calls=tuple(call_log.calls))
 
 
 class OneshotBackend:
@@ -145,7 +263,12 @@ class OneshotBackend:
 
 
 class PersistentBackend:
-    """One long-lived `claude` process fed over stdin. Warm cache, ~1s follow-ups."""
+    """One long-lived `claude` process fed over stdin. Warm cache, ~1s follow-ups.
+
+    The child keeps its MCP session id for life, so a restarted MCP server can leave it
+    failing every tool call. A turn that hits that is replayed once on a fresh child if
+    nothing was said yet; otherwise the child is replaced before the next question.
+    """
 
     def __init__(self, cfg: BackendConfig):
         self.cfg = cfg
@@ -154,6 +277,7 @@ class PersistentBackend:
         self._reader: threading.Thread | None = None
         self._lock = threading.Lock()
         self._turns = 0
+        self._stale: str | None = None  # why this child must not take another question
 
     # -- process lifecycle -------------------------------------------------
     def _ensure(self) -> subprocess.Popen[str]:
@@ -171,55 +295,93 @@ class PersistentBackend:
         )
         self._lines = queue.Queue()
         self._turns = 0
+        self._stale = None
         self._reader = threading.Thread(
-            target=self._pump, args=(self._proc,), name="claude-stdout", daemon=True
+            target=self._pump, args=(self._proc, self._lines), name="claude-stdout", daemon=True
         )
         self._reader.start()
         return self._proc
 
-    def _pump(self, proc: subprocess.Popen[str]) -> None:
+    @staticmethod
+    def _pump(proc: subprocess.Popen[str], lines: queue.Queue[str | None]) -> None:
+        # Bound to its own queue: a replaced child's late output, and above all its
+        # end-of-stream None, must not land in the next child's turn.
         assert proc.stdout is not None
         for line in proc.stdout:
-            self._lines.put(line)
-        self._lines.put(None)  # process exited
+            lines.put(line)
+        lines.put(None)  # process exited
 
     def _drain(self) -> Iterator[str]:
         """Yield stdout lines until the current turn's `result` event is consumed."""
+        lines = self._lines
         while True:
-            item = self._lines.get(timeout=self.cfg.timeout_s)
+            item = lines.get(timeout=self.cfg.timeout_s)
             if item is None:
                 return
             yield item
 
+    def _send(self, line: str) -> None:
+        proc = self._ensure()
+        assert proc.stdin is not None
+        proc.stdin.write(line)
+        proc.stdin.flush()
+
     # -- Backend protocol --------------------------------------------------
     def ask(self, prompt: str, images: list[Path] | None = None) -> Iterator[Chunk]:
         with self._lock:
-            if self.cfg.max_turns and self._turns >= self.cfg.max_turns:
+            if self._stale:
+                log.warning("restarting claude session before this question: %s", self._stale)
+                self.reset()
+            elif self.cfg.max_turns and self._turns >= self.cfg.max_turns:
                 log.info("persistent session hit max_turns=%s, restarting", self.cfg.max_turns)
                 self.reset()
-            proc = self._ensure()
-            assert proc.stdin is not None
-            msg = {
+            line = json.dumps({
                 "type": "user",
                 "message": {
                     "role": "user",
                     "content": [{"type": "text", "text": _compose(prompt, images)}],
                 },
-            }
+            }) + "\n"
             try:
-                proc.stdin.write(json.dumps(msg) + "\n")
-                proc.stdin.flush()
-            except (BrokenPipeError, ValueError):
+                yield from self._turn(line, may_retry=True)
+            except _McpSessionLost as lost:
+                log.warning("restarting claude session and retrying the question: %s", lost)
                 self.reset()
-                proc = self._ensure()
-                assert proc.stdin is not None
-                proc.stdin.write(json.dumps(msg) + "\n")
-                proc.stdin.flush()
-            self._turns += 1
-            try:
-                yield from _events_to_chunks(self._drain())
-            except queue.Empty:
-                yield Chunk("[backend timeout]", final=True)
+                yield from self._turn(line, may_retry=False)
+
+    def _turn(self, line: str, *, may_retry: bool) -> Iterator[Chunk]:
+        """Send one question and stream its answer.
+
+        Raises _McpSessionLost, only if `may_retry` and before the first chunk, when the
+        MCP connection turns out to be dead.
+        """
+        try:
+            self._send(line)
+        except (BrokenPipeError, ValueError):
+            self.reset()
+            self._send(line)
+        reused = self._turns > 0
+        self._turns += 1
+        watch = _McpWatch()
+
+        def on_event(ev: dict[str, Any], streamed: bool) -> None:
+            # A server that is down from a child's very first turn is simply down, and
+            # the CLI keeps reconnecting on its own: another restart would only add delay.
+            reason = watch.failed_server(ev) if reused else None
+            reason = reason or watch.tool_failure(ev)
+            if reason:
+                self._stale = reason
+                # Only a warm child can hold a dead session; on a new one the server is
+                # simply down, and a second child would fail the same way.
+                if reused and may_retry and not streamed:
+                    raise _McpSessionLost(reason)
+
+        try:
+            yield from _events_to_chunks(self._drain(), on_event)
+        except queue.Empty:
+            # Still mid-turn: the late answer would be read as the next question's.
+            self._stale = "turn timed out"
+            yield Chunk("[backend timeout]", final=True)
 
     def reset(self) -> None:
         self.close()

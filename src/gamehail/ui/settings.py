@@ -1,404 +1,821 @@
-"""Settings window: microphone, output channels, routes and backend.
+"""Settings window: microphone, output channels, routes, assistant and overlay.
 
 Edits are written back into the config file with `config.save_patch`, which merges into
-whatever else is in the file. Channel and mic changes apply to the running pipeline
-immediately; backend changes take effect on the next context.
+whatever else is in the file. Audio and overlay changes apply to the running pipeline
+immediately; model and effort take effect on the next context; a few need a restart, and
+the window says which after saving.
+
+How it looks is decided in `theme`, and voices are chosen and heard in `voicepicker`.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 import threading
+from pathlib import Path
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .. import config as cfgmod
+from .. import gamemodules, kokoro
 from .. import voices as voicelib
 from ..capture.audio import input_devices
-from ..config import Config, TtsChannel
+from ..config import BackendConfig, Config, OverlayConfig, TtsChannel
+from ..overlay import Panel
+from . import theme
+from .voicepicker import (Sampler, VoiceButton, VoicePicker, default_sink, own_output,
+                          voice_info, voice_label)
 
 log = logging.getLogger(__name__)
 
-ACTIONS = ("ask_voice", "ask_screen", "ask_broadcast")
+# Config name -> what the user is choosing. The wording follows the deck plugin's.
+ACTIONS = {
+    "ask_voice": "Ask",
+    "ask_screen": "Ask with a screenshot",
+    "ask_broadcast": "Ask for the squad",
+}
+MODES = {
+    "persistent": "Keep one session running (fast follow-ups)",
+    "oneshot": "Start fresh for every question",
+}
+CORNERS = {
+    "top-right": "Top right",
+    "top-left": "Top left",
+    "bottom-right": "Bottom right",
+    "bottom-left": "Bottom left",
+}
 
 
-def pipewire_sinks() -> list[str]:
+# -- names people can read ---------------------------------------------------------
+
+
+def key_label(code: str) -> str:
+    """KEY_F13 -> "F13"; BTN_TRIGGER_HAPPY5 -> "Trigger Happy5"."""
+    if code.startswith("BTN_"):
+        return code[4:].replace("_", " ").title()
+    return code.removeprefix("KEY_").replace("_", " ").capitalize() if code else "not set"
+
+
+def pipewire_sinks() -> dict[str, str]:
+    """Sink node name -> the description the desktop's volume control shows."""
     try:
         out = subprocess.run(
-            ["pactl", "list", "short", "sinks"], capture_output=True, text=True, timeout=10
+            ["pactl", "-f", "json", "list", "sinks"],
+            capture_output=True, text=True, timeout=10,
         ).stdout
-        return [line.split("\t")[1] for line in out.splitlines() if "\t" in line]
-    except (OSError, subprocess.SubprocessError, IndexError) as exc:
+        return {s["name"]: s.get("description") or s["name"] for s in json.loads(out)}
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
         log.warning("could not list sinks: %s", exc)
-        return []
+        return {}
 
 
-class ChannelRow(QtWidgets.QWidget):
-    """One output channel: where it goes, how loud, and a button to prove it works."""
+# -- widget helpers ----------------------------------------------------------------
 
-    def __init__(self, channel: TtsChannel, sinks: list[str], on_test,
-                 installed: list | None = None, parent=None):
-        super().__init__(parent)
+
+def select(combo: QtWidgets.QComboBox, value: str, missing: str = "{}") -> None:
+    """Select the entry whose data is `value`, adding it if it is not listed.
+
+    A configured value that is not available right now (an unplugged microphone, a
+    deleted voice) has to stay selected, or Save would silently replace it.
+    """
+    index = combo.findData(value)
+    if index < 0:
+        combo.addItem(missing.format(value), value)
+        index = combo.count() - 1
+    combo.setCurrentIndex(index)
+
+
+def show_voice(button: VoiceButton, installed: list[Path], value: str,
+               first: str = "") -> None:
+    """Show `value` on the button; `first` is what an empty one means."""
+    if not value:
+        button.show_voice("", first)
+    elif any(str(path) == value for path in installed):
+        button.show_voice(value, voice_label(value))
+    else:
+        button.show_voice(value, f"{voice_label(value)} (missing)")
+
+
+def shrinkable(combo: QtWidgets.QComboBox, chars: int = 14) -> QtWidgets.QComboBox:
+    """Let a combo box be narrower than its longest entry, so the window can be too."""
+    combo.setSizeAdjustPolicy(
+        QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+    combo.setMinimumContentsLength(chars)
+    return combo
+
+
+def hint(text: str = "") -> QtWidgets.QLabel:
+    """Explanatory text: quieter, and one step smaller."""
+    label = QtWidgets.QLabel(text)
+    label.setFont(theme.note_font(label.font()))
+    theme.tint(label, theme.QUIET)
+    label.setWordWrap(True)
+    label.setVisible(bool(text))
+    return label
+
+
+def say(label: QtWidgets.QLabel, text: str) -> None:
+    """Set a label that takes no room while it has nothing to say."""
+    label.setText(text)
+    label.setVisible(bool(text))
+
+
+def row_of(*widgets, stretch: int | None = 0) -> QtWidgets.QHBoxLayout:
+    row = QtWidgets.QHBoxLayout()
+    row.setContentsMargins(0, 0, 0, 0)
+    row.setSpacing(theme.S)
+    for index, widget in enumerate(widgets):
+        row.addWidget(widget, 1 if index == stretch else 0)
+    if stretch is None:
+        row.addStretch(1)
+    return row
+
+
+class Form(QtWidgets.QGridLayout):
+    """Label and field rows. QFormLayout reserves the height a wrapped label would need
+    at a narrower width, which leaves gaps around every note."""
+
+    def __init__(self, parent=None):
+        super().__init__(*([parent] if parent is not None else []))
+        self.setColumnStretch(1, 1)
+        self.setHorizontalSpacing(theme.L)
+        self.setVerticalSpacing(theme.S)
+
+    def add(self, text: str, field: QtWidgets.QWidget | QtWidgets.QLayout) -> None:
+        row = self.rowCount()
+        if text:
+            label = QtWidgets.QLabel(text)
+            self.addWidget(label, row, 0)
+            target = field if isinstance(field, QtWidgets.QWidget) else field.itemAt(0).widget()
+            label.setBuddy(target)
+            target.setAccessibleName(text)
+        if isinstance(field, QtWidgets.QWidget):
+            self.addWidget(field, row, 1)
+        else:
+            self.addLayout(field, row, 1)
+
+
+def readout(text: str) -> QtWidgets.QLabel:
+    """A number beside its control, right-aligned so the digits stay in place."""
+    label = QtWidgets.QLabel(text)
+    label.setFont(theme.tabular(label.font()))
+    label.setAlignment(QtCore.Qt.AlignmentFlag.AlignRight
+                       | QtCore.Qt.AlignmentFlag.AlignVCenter)
+    return label
+
+
+def percent_slider(value: int, low: int, high: int) -> tuple[QtWidgets.QSlider,
+                                                             QtWidgets.QLabel]:
+    slider = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
+    slider.setRange(min(low, value), max(high, value))
+    slider.setValue(value)
+    label = readout(f"{value}%")
+    label.setMinimumWidth(label.fontMetrics().horizontalAdvance("100%") + 4)
+    slider.valueChanged.connect(lambda v: label.setText(f"{v}%"))
+    return slider, label
+
+
+def spin(value: int, low: int, high: int, suffix: str, step: int = 1) -> QtWidgets.QSpinBox:
+    """A spin box whose range always admits the configured value."""
+    box = QtWidgets.QSpinBox()
+    box.setRange(min(low, value), max(high, value))
+    box.setSingleStep(step)
+    box.setSuffix(suffix)
+    box.setValue(value)
+    return box
+
+
+class ChannelRow:
+    """One output channel: where it goes, how loud, and a button to prove it works.
+
+    Its widgets are cells of the shared grid, so the column headers line up.
+    """
+
+    HEADERS = ("Channel", "Plays on", "Volume", "", "Voice", "Name in mixer", "")
+
+    def __init__(self, channel: TtsChannel, sinks: dict[str, str], on_test,
+                 on_choose_voice, installed: list[Path]):
         self.channel = channel
-        self._on_test = on_test
 
         self.enabled = QtWidgets.QCheckBox(channel.name)
         self.enabled.setChecked(channel.enabled)
-        self.enabled.setMinimumWidth(90)
 
-        self.target = QtWidgets.QComboBox()
+        self.target = shrinkable(QtWidgets.QComboBox(), 12)
         self.target.setEditable(True)
-        self.target.addItem("default")
-        self.target.addItems(sinks)
-        self.target.setCurrentText(channel.target)
-        self.target.setMinimumWidth(240)
+        self.target.setInsertPolicy(QtWidgets.QComboBox.InsertPolicy.NoInsert)
+        self.target.addItem("Default output", "default")
+        for name, description in sinks.items():
+            self.target.addItem(description, name)
+            self.target.setItemData(self.target.count() - 1, name,
+                                    QtCore.Qt.ItemDataRole.ToolTipRole)
+        select(self.target, channel.target)
+        self.target.lineEdit().setCursorPosition(0)  # show the start of a long name
+        self.target.setToolTip("Pick an output, or type a PipeWire node name.")
 
-        self.volume = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
-        self.volume.setRange(0, 100)
-        self.volume.setValue(int(channel.volume * 100))
-        self.volume.setFixedWidth(110)
-        self.vol_label = QtWidgets.QLabel(f"{int(channel.volume * 100)}%")
-        self.vol_label.setFixedWidth(42)
-        self.volume.valueChanged.connect(lambda v: self.vol_label.setText(f"{v}%"))
+        self.volume, self.vol_label = percent_slider(round(channel.volume * 100), 0, 100)
+        self.volume.setMinimumWidth(70)
+
+        self.voice = VoiceButton()
+        self.voice.set_note("Give the squad's channel a different voice and you can tell "
+                            "the two apart.")
+        self.voice.setAccessibleName(f"Voice of {channel.name}")
+        self.refresh_voices(installed, str(channel.voice_model or ""))
+        self.voice.clicked.connect(lambda: on_choose_voice(self))
 
         self.app_name = QtWidgets.QLineEdit(channel.app_name)
-        self.app_name.setPlaceholderText("application.name")
-        self.app_name.setFixedWidth(150)
+        self.app_name.setMinimumWidth(110)
+        self.app_name.setCursorPosition(0)
         self.app_name.setToolTip(
-            "The PipeWire application.name this channel's audio carries.\n"
-            "OpenWave binds an app source row to this name."
-        )
+            "What this channel is called in OpenWave and the volume mixer\n"
+            "(the PipeWire application.name of its audio).")
 
-        self.voice = QtWidgets.QComboBox()
-        self.voice.addItem("default voice", "")
-        for path in installed or []:
-            self.voice.addItem(path.stem, str(path))
-        if channel.voice_model:
-            index = self.voice.findData(str(channel.voice_model))
-            if index < 0:
-                self.voice.addItem(channel.voice_model.stem, str(channel.voice_model))
-                index = self.voice.count() - 1
-            self.voice.setCurrentIndex(index)
-        self.voice.setMinimumWidth(170)
-        self.voice.setToolTip("Give the broadcast channel a different voice and the "
-                              "squad can tell it apart from you.")
+        self.test = QtWidgets.QPushButton("Test")
+        self.test.setToolTip("Speaks a test phrase here now. If others can hear this "
+                             "output, they hear the test too.")
+        self.test.clicked.connect(lambda: on_test(self.values()))
 
-        test = QtWidgets.QPushButton("Test")
-        test.clicked.connect(lambda: self._on_test(self.values()))
+    def add_to(self, grid: QtWidgets.QGridLayout, row: int) -> None:
+        for column, widget in enumerate((self.enabled, self.target, self.volume,
+                                         self.vol_label, self.voice, self.app_name,
+                                         self.test)):
+            grid.addWidget(widget, row, column)
 
-        row = QtWidgets.QHBoxLayout(self)
-        row.setContentsMargins(0, 0, 0, 0)
-        for widget in (self.enabled, self.target, self.volume, self.vol_label,
-                       self.app_name, self.voice, test):
-            row.addWidget(widget)
-        row.addStretch(1)
+    def target_name(self) -> str:
+        text = self.target.currentText().strip()
+        index = self.target.currentIndex()
+        if index >= 0 and text == self.target.itemText(index):
+            return self.target.itemData(index)
+        index = self.target.findText(text)
+        return self.target.itemData(index) if index >= 0 else text or "default"
 
     def values(self) -> dict:
-        chosen = self.voice.currentData() or ""
+        chosen = self.voice.value
         return {
             "name": self.channel.name,
-            "target": self.target.currentText().strip() or "default",
+            "target": self.target_name(),
             "app_name": self.app_name.text().strip() or "gamehail",
             "volume": round(self.volume.value() / 100, 2),
             "enabled": self.enabled.isChecked(),
             **({"voice_model": chosen} if chosen else {}),
         }
 
-    def refresh_voices(self, installed: list) -> None:
-        current = self.voice.currentData()
-        self.voice.clear()
-        self.voice.addItem("default voice", "")
-        for path in installed:
-            self.voice.addItem(path.stem, str(path))
-        index = self.voice.findData(current)
-        self.voice.setCurrentIndex(max(index, 0))
+    def refresh_voices(self, installed: list[Path], current: str | None = None) -> None:
+        show_voice(self.voice, installed, self.voice.value if current is None else current,
+                   first="Default voice")
 
 
-class SettingsWindow(QtWidgets.QWidget):
+class OverlayPreview(QtWidgets.QWidget):
+    """The real overlay panel over a scene that is half bright, half dark."""
+
+    MARGIN = 14
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._image = QtGui.QPixmap()
+        self.setMinimumHeight(110)
+        self.setAccessibleName("Overlay preview")
+
+    def show_config(self, cfg: OverlayConfig) -> None:
+        panel = Panel(cfg)
+        panel.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
+        panel.set_content("answer", "where can I sell laranite",
+                          "Area18 pays the most right now, 3,120 aUEC per unit. "
+                          "Lorville is closer and pays 2,980.")
+        panel.resize(cfg.width, panel.fit(cfg.width))
+        ratio = self.devicePixelRatioF()
+        self._image = QtGui.QPixmap(panel.size() * ratio)
+        self._image.setDevicePixelRatio(ratio)
+        self._image.fill(QtCore.Qt.GlobalColor.transparent)
+        panel.render(self._image, flags=QtWidgets.QWidget.RenderFlag.DrawChildren)
+        self.setFixedHeight(min(260, max(110, panel.height() + 2 * self.MARGIN)))
+        self.update()
+
+    def scale(self) -> float:
+        size = self._image.deviceIndependentSize()
+        if size.isEmpty():
+            return 1.0
+        return min(1.0, (self.width() - 2 * self.MARGIN) / size.width(),
+                   (self.height() - 2 * self.MARGIN) / size.height())
+
+    def paintEvent(self, _event) -> None:
+        p = QtGui.QPainter(self)
+        p.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        p.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
+        frame = QtGui.QPainterPath()
+        frame.addRoundedRect(QtCore.QRectF(self.rect()), theme.RADIUS_CONTROL,
+                             theme.RADIUS_CONTROL)
+        p.setClipPath(frame)
+        half = self.width() // 2
+        p.fillRect(0, 0, half, self.height(), QtGui.QColor("#f2efe6"))
+        p.fillRect(half, 0, self.width() - half, self.height(), QtGui.QColor("#05070b"))
+        size = self._image.deviceIndependentSize() * self.scale()
+        p.drawPixmap(
+            QtCore.QRectF((self.width() - size.width()) / 2,
+                          (self.height() - size.height()) / 2, size.width(), size.height()),
+            self._image, QtCore.QRectF(self._image.rect()))
+        p.end()
+
+
+class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
     def __init__(self, cfg: Config, pipeline=None, parent=None):
         super().__init__(parent)
         self.cfg = cfg
         self.pipeline = pipeline
         self.setWindowTitle("gamehail settings")
-        self.resize(820, 560)
+        # The running game module writes its own model and effort into cfg.backend, so
+        # that is not what the user configured. Read the user's values from the files.
+        self._backend = self._configured_backend()
+        self._modules = gamemodules.discover()
+        self._detected = gamemodules.detect(self._modules)
+        # Read once at startup by the daemon; anything else here applies live.
+        self._started_with = self._restart_values(
+            cfg.overlay.enabled, cfg.hotkeys.enabled, cfg.backend.mode)
 
-        tabs = QtWidgets.QTabWidget()
-        tabs.addTab(self._audio_tab(), "Audio")
-        tabs.addTab(self._assistant_tab(), "Assistant")
+        self.sampler = Sampler(self)
+        self.sampler.changed.connect(self._show_sampling)
+
+        self.tabs = QtWidgets.QTabWidget()
+        self.tabs.addTab(self._scrolled(self._audio_tab()), "Audio")
+        self.tabs.addTab(self._scrolled(self._assistant_tab()), "Assistant")
+        self.tabs.addTab(self._scrolled(self._overlay_tab()), "Overlay")
 
         self.status = QtWidgets.QLabel("")
-        self.status.setStyleSheet("color: #7fc7ff;")
-
-        buttons = QtWidgets.QHBoxLayout()
-        buttons.addWidget(self.status)
-        buttons.addStretch(1)
+        self.status.setWordWrap(True)
+        base = self.cfg.path or cfgmod.DEFAULT_CONFIG_PATH
         save = QtWidgets.QPushButton("Save")
         save.setDefault(True)
+        save.setToolTip(
+            f"Writes {cfgmod.local_path_for(base).name}, which is read on top of "
+            f"{base.name} (profile {self.cfg.profile}).\nYour own file is not touched.")
         save.clicked.connect(self.save)
         close = QtWidgets.QPushButton("Close")
         close.clicked.connect(self.hide)
-        buttons.addWidget(save)
-        buttons.addWidget(close)
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(tabs)
-        layout.addLayout(buttons)
+        layout.setContentsMargins(theme.L, theme.M, theme.L, theme.L)
+        layout.setSpacing(theme.M)
+        layout.addWidget(self.tabs)
+        layout.addLayout(row_of(self.status, save, close))
+        self.resize(880, 780)
 
-    # -- tabs --------------------------------------------------------------
-    def _audio_tab(self) -> QtWidgets.QWidget:
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        if not event.spontaneous():  # closed, not minimised
+            self.sampler.release()
+
+    @staticmethod
+    def _page() -> tuple[QtWidgets.QWidget, QtWidgets.QVBoxLayout]:
         page = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(page)
+        layout.setContentsMargins(0, theme.S, theme.XS, 0)
+        layout.setSpacing(theme.M)
+        return page, layout
 
-        # microphone
-        mic_box = QtWidgets.QGroupBox("Microphone")
-        mic_form = QtWidgets.QFormLayout(mic_box)
-        self.mic = QtWidgets.QComboBox()
-        self.mic.addItem("system default", "")
+    def _configured_backend(self) -> BackendConfig:
+        if self.cfg.path and self.cfg.path.is_file():
+            try:
+                return cfgmod.load(self.cfg.path, self.cfg.profile).backend
+            except (OSError, ValueError, TypeError) as exc:
+                log.warning("could not re-read %s: %s", self.cfg.path, exc)
+        return cfgmod.replace(self.cfg.backend)
+
+    @staticmethod
+    def _scrolled(page: QtWidgets.QWidget) -> QtWidgets.QScrollArea:
+        area = QtWidgets.QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QtWidgets.QFrame.Shape.NoFrame)
+        area.setWidget(page)
+        # The tab's own background, not the darker one of a scrolled view.
+        area.viewport().setAutoFillBackground(False)
+        page.setAutoFillBackground(False)
+        # Scroll down when the window is short, never sideways.
+        area.setMinimumWidth(page.minimumSizeHint().width()
+                             + area.verticalScrollBar().sizeHint().width())
+        return area
+
+    # -- audio -------------------------------------------------------------
+    def _audio_tab(self) -> QtWidgets.QWidget:
+        page, layout = self._page()
+        self._installed = voicelib.installed()
+        layout.addWidget(self._mic_box())
+        layout.addWidget(self._channel_box())
+        layout.addWidget(self._route_box())
+        layout.addWidget(self._voice_box())
+        layout.addStretch(1)
+        self._explain_default_voice()
+        return page
+
+    def _mic_box(self) -> QtWidgets.QGroupBox:
+        box = QtWidgets.QGroupBox("Microphone")
+        layout = QtWidgets.QVBoxLayout(box)
+        self.mic = shrinkable(QtWidgets.QComboBox())
+        self.mic.addItem("System default", "")
         for name in input_devices():
             self.mic.addItem(name, name)
-        idx = self.mic.findData(self.cfg.stt.input_device)
-        self.mic.setCurrentIndex(idx if idx >= 0 else 0)
-        mic_test = QtWidgets.QPushButton("Test (speak for 3s)")
-        mic_test.clicked.connect(self._test_mic)
-        mic_row = QtWidgets.QHBoxLayout()
-        mic_row.addWidget(self.mic, 1)
-        mic_row.addWidget(mic_test)
-        mic_form.addRow("Input device", self._wrap(mic_row))
+        select(self.mic, self.cfg.stt.input_device, "{} (not connected)")
+        self.mic.setAccessibleName("Microphone")
+        self.mic_test = QtWidgets.QPushButton("Test")
+        self.mic_test.setToolTip("Records for 3 seconds, then shows the level and what "
+                                 "was understood.")
+        self.mic_test.clicked.connect(self._test_mic)
+        layout.addLayout(row_of(self.mic, self.mic_test))
         self.mic_result = QtWidgets.QLabel("")
         self.mic_result.setWordWrap(True)
-        mic_form.addRow("", self.mic_result)
-        layout.addWidget(mic_box)
+        self.mic_result.hide()
+        layout.addWidget(self.mic_result)
+        return box
 
-        # channels
-        chan_box = QtWidgets.QGroupBox("Output channels")
-        chan_layout = QtWidgets.QVBoxLayout(chan_box)
-        header = QtWidgets.QLabel(
-            "on   channel / PipeWire sink                       volume        "
-            "application.name        voice"
-        )
-        header.setStyleSheet("color: #8a94a6;")
-        chan_layout.addWidget(header)
-        sinks = pipewire_sinks()
-        self._installed = voicelib.installed()
-        self.channel_rows = [ChannelRow(ch, sinks, self._test_channel, self._installed)
+    def _channel_box(self) -> QtWidgets.QGroupBox:
+        box = QtWidgets.QGroupBox("Where answers are spoken")
+        layout = QtWidgets.QVBoxLayout(box)
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(theme.S)
+        for column, text in enumerate(ChannelRow.HEADERS):
+            if text:
+                heading = hint(text)
+                heading.setWordWrap(False)
+                grid.addWidget(heading, 0, column)
+        self._sinks = sinks = pipewire_sinks()
+        self.channel_rows = [ChannelRow(ch, sinks, self._test_channel,
+                                        self._choose_channel_voice, self._installed)
                              for ch in self.cfg.tts.channels]
-        for row in self.channel_rows:
-            chan_layout.addWidget(row)
-        hint = QtWidgets.QLabel(
-            "Send a channel to <b>openwave_chat_mix</b> and everyone on voice comms "
-            "hears it — Discord captures Monitor of OpenWave Chat Mix."
-        )
-        hint.setWordWrap(True)
-        hint.setStyleSheet("color: #8a94a6;")
-        chan_layout.addWidget(hint)
-        layout.addWidget(chan_box)
+        for index, row in enumerate(self.channel_rows, start=1):
+            row.add_to(grid, index)
+            row.enabled.toggled.connect(self._explain_default_voice)
+            row.voice.changed.connect(self._explain_default_voice)
+        for column, stretch in ((1, 3), (2, 1), (4, 2), (5, 2)):
+            grid.setColumnStretch(column, stretch)
+        layout.addLayout(grid)
+        chat = sinks.get("openwave_chat_mix", "openwave_chat_mix")
+        layout.addWidget(hint(f"Everyone on voice chat hears a channel that plays on "
+                              f"{chat}."))
+        return box
 
-        # routes
-        route_box = QtWidgets.QGroupBox("Which hotkey speaks where")
-        route_grid = QtWidgets.QGridLayout(route_box)
+    def _route_box(self) -> QtWidgets.QGroupBox:
+        box = QtWidgets.QGroupBox("Which channels each way of asking uses")
+        layout = QtWidgets.QVBoxLayout(box)
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(theme.XL)
+        grid.setVerticalSpacing(theme.XS // 2)
         self.route_boxes: dict[str, dict[str, QtWidgets.QCheckBox]] = {}
-        keys = {
-            "ask_voice": self.cfg.hotkeys.ask_voice,
-            "ask_screen": self.cfg.hotkeys.ask_screen,
-            "ask_broadcast": self.cfg.hotkeys.ask_broadcast,
-        }
-        for col, ch in enumerate(self.cfg.tts.channels):
-            route_grid.addWidget(QtWidgets.QLabel(f"<b>{ch.name}</b>"), 0, col + 1)
-        for row_i, action in enumerate(ACTIONS, start=1):
-            label = QtWidgets.QLabel(f"{action}  <span style='color:#8a94a6'>"
-                                     f"{keys.get(action) or '—'}</span>")
-            route_grid.addWidget(label, row_i, 0)
+        self._route_keys: list[QtWidgets.QLabel] = []
+        channels = self.cfg.tts.channels
+        for column, ch in enumerate(channels, start=1):
+            grid.addWidget(hint(ch.name), 0, column,
+                           QtCore.Qt.AlignmentFlag.AlignHCenter)
+        for row, (action, name) in enumerate(ACTIONS.items(), start=1):
+            grid.addWidget(QtWidgets.QLabel(name), row, 0)
             self.route_boxes[action] = {}
             current = self.cfg.tts.routes.get(action, [])
-            for col, ch in enumerate(self.cfg.tts.channels):
-                box = QtWidgets.QCheckBox()
-                box.setChecked(ch.name in current)
-                route_grid.addWidget(box, row_i, col + 1)
-                self.route_boxes[action][ch.name] = box
-        route_grid.setColumnStretch(len(self.cfg.tts.channels) + 1, 1)
-        layout.addWidget(route_box)
+            for column, ch in enumerate(channels, start=1):
+                tick = QtWidgets.QCheckBox()
+                tick.setChecked(ch.name in current)
+                tick.setAccessibleName(f"{name}: speak on {ch.name}")
+                grid.addWidget(tick, row, column, QtCore.Qt.AlignmentFlag.AlignHCenter)
+                self.route_boxes[action][ch.name] = tick
+            key = hint(key_label(getattr(self.cfg.hotkeys, action)))
+            key.setVisible(self.cfg.hotkeys.enabled)
+            grid.addWidget(key, row, len(channels) + 1)
+            self._route_keys.append(key)
+        grid.setColumnStretch(len(channels) + 2, 1)
+        layout.addLayout(grid)
+        return box
 
-        layout.addWidget(self._voice_box())
+    def _voice_box(self) -> QtWidgets.QGroupBox:
+        box = QtWidgets.QGroupBox("Speech")
+        form = Form(box)
 
         self.tts_enabled = QtWidgets.QCheckBox("Speak answers")
         self.tts_enabled.setChecked(self.cfg.tts.enabled)
-        layout.addWidget(self.tts_enabled)
-        layout.addStretch(1)
-        return page
+        form.add("", self.tts_enabled)
 
-    def _voice_box(self) -> QtWidgets.QGroupBox:
-        box = QtWidgets.QGroupBox("Voice")
-        form = QtWidgets.QFormLayout(box)
-
-        self.voice = QtWidgets.QComboBox()
-        self._fill_default_voice()
-        row = QtWidgets.QHBoxLayout()
-        row.addWidget(self.voice, 1)
-        get_more = QtWidgets.QPushButton("Get more voices…")
+        self.voice = VoiceButton()
+        self.voice.clicked.connect(self._choose_default_voice)
+        self._fill_default_voice(str(self.cfg.tts.voice_model or ""))
+        self.preview_voice = QtWidgets.QPushButton("Preview")
+        self.preview_voice.setToolTip("Plays a sample on your own output, never the "
+                                      "squad's.")
+        self.preview_voice.clicked.connect(self._preview_voice)
+        get_more = QtWidgets.QPushButton("Get voices…")
         get_more.clicked.connect(self._open_voice_downloader)
-        preview = QtWidgets.QPushButton("Preview")
-        preview.clicked.connect(self._preview_voice)
-        row.addWidget(preview)
-        row.addWidget(get_more)
-        form.addRow("Default voice", self._wrap(row))
+        form.add("Default voice", row_of(self.voice, self.preview_voice, get_more))
+        self.voice_note = hint()
+        form.add("", self.voice_note)
 
+        # The config holds length_scale, where longer is slower; the slider shows speed.
+        self._length_scale = self.cfg.tts.length_scale or 1.0
+        speed = round(100 / self._length_scale)
         self.speed = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
-        self.speed.setRange(70, 160)  # length_scale 0.7 (fast) .. 1.6 (slow), inverted
-        self.speed.setValue(int((self.cfg.tts.length_scale or 1.0) * 100))
-        self.speed_label = QtWidgets.QLabel(f"{self.speed.value() / 100:.2f}×")
-        self.speed.valueChanged.connect(
-            lambda v: self.speed_label.setText(f"{v / 100:.2f}×"))
-        speed_row = QtWidgets.QHBoxLayout()
-        speed_row.addWidget(self.speed, 1)
-        speed_row.addWidget(self.speed_label)
-        form.addRow("Pace (lower is faster)", self._wrap(speed_row))
+        self.speed.setRange(min(60, speed), max(150, speed))
+        self.speed.setValue(speed)
+        self.speed_label = readout(f"{speed / 100:.2f}×")
+        self.speed.valueChanged.connect(self._set_speed)
+        form.add("Speaking speed", row_of(self.speed, self.speed_label))
 
-        self.peak = QtWidgets.QSlider(QtCore.Qt.Orientation.Horizontal)
-        self.peak.setRange(10, 100)
-        self.peak.setValue(int(self.cfg.tts.peak * 100))
-        self.peak_label = QtWidgets.QLabel(f"{self.peak.value()}%")
-        self.peak.valueChanged.connect(lambda v: self.peak_label.setText(f"{v}%"))
-        peak_row = QtWidgets.QHBoxLayout()
-        peak_row.addWidget(self.peak, 1)
-        peak_row.addWidget(self.peak_label)
-        form.addRow("Loudness ceiling", self._wrap(peak_row))
+        self.peak, self.peak_label = percent_slider(round(self.cfg.tts.peak * 100), 10, 100)
+        self.peak.setToolTip("The loudest a spoken sentence may get, before each "
+                             "channel's volume.")
+        form.add("Loudness limit", row_of(self.peak, self.peak_label))
+        width = self.speed_label.fontMetrics().horizontalAdvance("0.00×") + 4
+        for label in (self.speed_label, self.peak_label):
+            label.setMinimumWidth(width)
         return box
 
-    def _fill_default_voice(self) -> None:
-        current = self.voice.currentData() if self.voice.count() else (
-            str(self.cfg.tts.voice_model) if self.cfg.tts.voice_model else "")
-        self.voice.clear()
-        for path in self._installed:
-            self.voice.addItem(path.stem, str(path))
+    def _set_speed(self, percent: int) -> None:
+        self._length_scale = round(100 / percent, 2)
+        self.speed_label.setText(f"{percent / 100:.2f}×")
+
+    def _fill_default_voice(self, current: str | None = None) -> None:
+        if current is None:
+            current = self.voice.value
+        if not current and self._installed:
+            current = str(self._installed[0])
+        show_voice(self.voice, self._installed, current, first="No voices installed")
+
+    def _explain_default_voice(self, *_args) -> None:
+        """Say so when every channel has its own voice and this one is never heard."""
+        used = [row for row in self.channel_rows if row.enabled.isChecked()]
+        unused = bool(used) and all(row.voice.value for row in used)
+        say(self.voice_note, "Not used right now: every channel above has its own voice."
+            if unused else "")
+
+    # Choosing a voice, and hearing one first.
+    def _choose_default_voice(self) -> None:
         if not self._installed:
-            self.voice.addItem("no voices installed", "")
-        index = self.voice.findData(current)
-        self.voice.setCurrentIndex(max(index, 0))
+            self._open_voice_downloader()
+            return
+        chosen = self._pick_voice("Default voice", self.voice.value)
+        if chosen is not None:
+            self._fill_default_voice(chosen)
+
+    def _choose_channel_voice(self, row: ChannelRow) -> None:
+        default = voice_info(self.voice.value).name if self.voice.value else "none"
+        chosen = self._pick_voice(f"Voice of {row.channel.name}", row.voice.value,
+                                  first=f"Default voice ({default})")
+        if chosen is not None:
+            row.refresh_voices(self._installed, chosen)
+
+    def _voice_picker(self, title: str, current: str, first: str | None = None) -> VoicePicker:
+        output = self._own_output()
+        target = output["target"] if output else ""
+        name = self._sinks.get(target, target) if target != "default" else ""
+        return VoicePicker(self._installed, current, title, self.sampler, self._play_sample,
+                           name or "your default output", first, self)
+
+    def _pick_voice(self, title: str, current: str, first: str | None = None) -> str | None:
+        picker = self._voice_picker(title, current, first)
+        picker.exec()
+        picker.deleteLater()
+        return picker.chosen
+
+    def _own_output(self) -> dict | None:
+        """Where samples play, by what is on screen now, saved or not."""
+        routes = {action: [name for name, box in boxes.items() if box.isChecked()]
+                  for action, boxes in self.route_boxes.items()}
+        return own_output([row.values() for row in self.channel_rows], routes,
+                          default_sink(), self._sinks, self.cfg.tts.player)
 
     def _preview_voice(self) -> None:
-        chosen = self.voice.currentData()
-        if not chosen:
-            self.status.setText("no voice installed — use Get more voices…")
-            return
-        self._test_channel({
-            "name": "preview", "target": "default", "app_name": "gamehail",
-            "volume": 1.0, "voice_model": chosen,
-        })
+        if self.sampler.key is not None:
+            self.sampler.stop()
+        elif self.voice.value:
+            self._play_sample(self.voice.value)
+        else:
+            self.status.setText("No voice installed. Use Get voices…")
+
+    def _play_sample(self, value: str) -> None:
+        """Let a voice introduce itself; an empty value is the default voice."""
+        output = self._own_output()
+        voice = value or self.voice.value
+        if output is None:
+            self.sampler.fail("every output here can be heard by the squad")
+        elif not voice:
+            self.sampler.fail("no voice is installed")
+        else:
+            self._speak(value, {**output, "voice_model": voice}, [
+                f"This is {voice_info(voice).name}.",
+                "Shields are holding, and the next station is two minutes away."])
+
+    def _speak(self, key: str, values: dict, sentences: list[str]) -> bool:
+        voice = values.get("voice_model") or self.voice.value
+        channel = TtsChannel(**{**values, "enabled": True,
+                                "voice_model": Path(voice) if voice else None})
+        speech = cfgmod.replace(self.cfg.tts, length_scale=self._length_scale,
+                                peak=round(self.peak.value() / 100, 2))
+        loaded = getattr(getattr(self.pipeline, "speaker", None), "_kokoro", None)
+        return self.sampler.play(key, speech, channel, sentences, loaded)
+
+    def _show_sampling(self) -> None:
+        playing = self.sampler.key
+        self.preview_voice.setText("Preview" if playing is None else "Stop")
+        if self.sampler.error:
+            self.status.setText(f"Cannot speak: {self.sampler.error}.")
+        elif playing is not None:
+            self.status.setText("Playing a test phrase…")
+        elif self.status.text().startswith(("Playing", "Cannot speak")):
+            self.status.setText("")
 
     def _open_voice_downloader(self) -> None:
-        dialog = VoiceDownloader(self)
+        dialog = VoiceDownloader(self, self.cfg.tts.kokoro_model)
         dialog.exec()
+        dialog.deleteLater()
         self._installed = voicelib.installed()
         self._fill_default_voice()
         for row in self.channel_rows:
             row.refresh_voices(self._installed)
 
+    # -- assistant ---------------------------------------------------------
     def _assistant_tab(self) -> QtWidgets.QWidget:
-        page = QtWidgets.QWidget()
-        form = QtWidgets.QFormLayout(page)
+        page, layout = self._page()
 
-        from .. import gamemodules
+        game_box = QtWidgets.QGroupBox("Game")
+        form = Form(game_box)
+        self.game = shrinkable(QtWidgets.QComboBox())
+        self.game.addItem("Follow the game that is running", "")
+        for module in sorted(self._modules.values(), key=lambda m: m.name.lower()):
+            running = self._detected and module.id == self._detected.id
+            name = "No game (general questions)" if module.id == "generic" else module.name
+            self.game.addItem(f"{name} (running)" if running else name, module.id)
+        select(self.game, self.cfg.games.override, "{} (not installed)")
+        form.add("Answer for", self.game)
+        form.add("", hint("Each game brings its own data sources, instructions and "
+                             "vocabulary."))
+        layout.addWidget(game_box)
 
-        self.game = QtWidgets.QComboBox()
-        self.game.addItem("Auto-detect the running game", "")
-        detected = gamemodules.detect()
-        for module in gamemodules.discover().values():
-            suffix = "  (running)" if detected and module.id == detected.id else ""
-            self.game.addItem(f"{module.name}{suffix}", module.id)
-        index = self.game.findData(self.cfg.games.override)
-        self.game.setCurrentIndex(max(index, 0))
-        self.game.setToolTip("A game module carries that game's MCP servers, prompt and "
-                             "vocabulary. Auto-detect follows whichever game is running.")
-        form.addRow("Game", self.game)
-
-        self.mode = QtWidgets.QComboBox()
-        self.mode.addItems(["persistent", "oneshot"])
-        self.mode.setCurrentText(self.cfg.backend.mode)
-        self.mode.setToolTip("persistent keeps one claude process warm (~1s follow-ups)")
-        form.addRow("Backend mode", self.mode)
-
-        self.model = QtWidgets.QComboBox()
+        claude_box = QtWidgets.QGroupBox("Claude")
+        form = Form(claude_box)
+        self.model = shrinkable(QtWidgets.QComboBox())
         self.model.setEditable(True)
         self.model.addItems(["sonnet", "opus", "haiku"])
-        self.model.setCurrentText(self.cfg.backend.model)
-        form.addRow("Model", self.model)
+        self.model.setCurrentText(self._backend.model)
+        form.add("Model", self.model)
+        self.effort = shrinkable(QtWidgets.QComboBox())
+        for name in ("low", "medium", "high"):
+            self.effort.addItem(name.capitalize(), name)
+        select(self.effort, self._backend.effort or "low")
+        self.effort.setToolTip("How long it may think. Low answers soonest.")
+        form.add("Effort", self.effort)
+        self.module_note = hint()
+        form.add("", self.module_note)
+        self.mode = shrinkable(QtWidgets.QComboBox())
+        for name, text in MODES.items():
+            self.mode.addItem(text, name)
+        select(self.mode, self.cfg.backend.mode)
+        form.add("Session", self.mode)
+        layout.addWidget(claude_box)
+        self.game.currentIndexChanged.connect(self._explain_module)
+        self._explain_module()
 
-        self.effort = QtWidgets.QComboBox()
-        self.effort.addItems(["low", "medium", "high"])
-        self.effort.setCurrentText(self.cfg.backend.effort or "low")
-        form.addRow("Effort", self.effort)
-
+        input_box = QtWidgets.QGroupBox("Asking")
+        inputs = QtWidgets.QVBoxLayout(input_box)
         self.screen_enabled = QtWidgets.QCheckBox(
-            "Attach a screenshot on the screenshot hotkey")
+            "Send a picture of the game with \"Ask with a screenshot\"")
         self.screen_enabled.setChecked(self.cfg.screen.enabled)
-        form.addRow("Screenshots", self.screen_enabled)
-
-        self.overlay_enabled = QtWidgets.QCheckBox("Show the on-screen overlay")
-        self.overlay_enabled.setChecked(self.cfg.overlay.enabled)
-        form.addRow("Overlay", self.overlay_enabled)
-
+        inputs.addWidget(self.screen_enabled)
         self.hotkeys_enabled = QtWidgets.QCheckBox(
-            "Also listen for keyboard / HOTAS hotkeys")
+            "Listen for keyboard and joystick hotkeys")
         self.hotkeys_enabled.setChecked(self.cfg.hotkeys.enabled)
         self.hotkeys_enabled.setToolTip(
-            "Reads /dev/input directly, which needs membership of the `input` group. "
-            "Deck keys and `gamehail ctl` work without it.")
-        form.addRow("Hotkeys", self.hotkeys_enabled)
-
-        keys = QtWidgets.QLabel(
-            f"talk: <b>{self.cfg.hotkeys.ask_voice}</b> &nbsp; "
-            f"screenshot: <b>{self.cfg.hotkeys.ask_screen}</b> &nbsp; "
-            f"broadcast: <b>{self.cfg.hotkeys.ask_broadcast}</b> &nbsp; "
-            f"cancel: <b>{self.cfg.hotkeys.cancel}</b><br>"
-            "<span style='color:#8a94a6'>Rebind in the config file; find key names "
-            "with <tt>gamehail keys</tt>. Triggering otherwise comes from the deck "
-            "plugin or <tt>gamehail ctl</tt>.</span>"
-        )
-        keys.setWordWrap(True)
-        form.addRow("", keys)
-
-        base = self.cfg.path or cfgmod.DEFAULT_CONFIG_PATH
-        note = QtWidgets.QLabel(
-            f"Saving to <tt>{cfgmod.local_path_for(base).name}</tt>, which is applied on "
-            f"top of <tt>{base.name}</tt> (profile <b>{self.cfg.profile}</b>) so your "
-            "hand-written config and its comments stay untouched."
-        )
-        note.setWordWrap(True)
-        note.setStyleSheet("color: #8a94a6;")
-        form.addRow("", note)
+            "Reads /dev/input directly, which needs membership of the `input` group.")
+        self.hotkeys_enabled.toggled.connect(self._explain_hotkeys)
+        inputs.addWidget(self.hotkeys_enabled)
+        self.hotkey_note = hint(" ")
+        inputs.addWidget(self.hotkey_note)
+        self._explain_hotkeys(self.cfg.hotkeys.enabled)
+        layout.addWidget(input_box)
+        layout.addStretch(1)
         return page
 
-    @staticmethod
-    def _wrap(layout) -> QtWidgets.QWidget:
-        holder = QtWidgets.QWidget()
-        holder.setLayout(layout)
-        return holder
+    def _active_module(self) -> gamemodules.GameModule | None:
+        """The module that answers with the game chosen on screen (gamemodules.resolve)."""
+        chosen = self._modules.get(self.game.currentData() or "")
+        if chosen is None and self.cfg.games.auto_switch:
+            chosen = self._detected
+        return chosen or self._modules.get(self.cfg.games.default)
+
+    def _explain_module(self, *_args) -> None:
+        """A game module's own model and effort win over the ones here: say so."""
+        module = self._active_module()
+        own = {k: v for k, v in (("model", module.model), ("effort", module.effort))
+               if v} if module else {}
+        pinned = bool(self.game.currentData())
+        # With the game pinned these can never apply; following the running game, they
+        # still do for the games that set nothing.
+        self.model.setEnabled(not (pinned and "model" in own))
+        self.effort.setEnabled(not (pinned and "effort" in own))
+        if not own:
+            say(self.module_note, "")
+            return
+        values = ", ".join(f"{k} \"{v}\"" for k, v in own.items())
+        path = str(gamemodules.user_dir() / f"{module.id}.toml")
+        path = path.replace(str(Path.home()), "~", 1)
+        say(self.module_note,
+            f"{module.name} uses its own settings: {values}. "
+            f"Change them under [game] in {path}."
+            + ("" if pinned else " The choices above are for games that set none."))
+
+    def _explain_hotkeys(self, enabled: bool) -> None:
+        keys = self.cfg.hotkeys
+        for label in self._route_keys:
+            label.setVisible(enabled)
+        if enabled:
+            bound = [f"{name}: {key_label(getattr(keys, action))}"
+                     for action, name in ACTIONS.items()]
+            bound.append(f"Cancel: {key_label(keys.cancel)}")
+            say(self.hotkey_note, ",  ".join(bound) + ". Change them under [hotkeys] in "
+                "config.toml; gamehail keys prints the names.")
+        else:
+            say(self.hotkey_note, "Off: questions come from the Stream Deck or "
+                                  "gamehail ctl.")
+
+    # -- overlay -----------------------------------------------------------
+    def _overlay_tab(self) -> QtWidgets.QWidget:
+        cfg = self.cfg.overlay
+        page, layout = self._page()
+
+        self.overlay_enabled = QtWidgets.QCheckBox("Show answers on screen")
+        self.overlay_enabled.setChecked(cfg.enabled)
+        layout.addWidget(self.overlay_enabled)
+
+        look = QtWidgets.QGroupBox("Look")
+        look_layout = QtWidgets.QVBoxLayout(look)
+        self.preview = OverlayPreview()
+        look_layout.addWidget(self.preview)
+        form = Form()
+        self.font_size = spin(cfg.font_size, 11, 40, " px")
+        form.add("Text size", row_of(self.font_size, stretch=None))
+        self.overlay_width = spin(cfg.width, 320, 1600, " px", step=20)
+        form.add("Width", row_of(self.overlay_width, stretch=None))
+        self.opacity, self.opacity_label = percent_slider(
+            round(cfg.opacity * 100), round(theme.MIN_OPACITY * 100), 100)
+        self.opacity.setToolTip("Only the background fades; the text stays solid.")
+        form.add("Background opacity", row_of(self.opacity, self.opacity_label))
+        look_layout.addLayout(form)
+        layout.addWidget(look)
+
+        behaviour = QtWidgets.QGroupBox("Timing and position")
+        form = Form(behaviour)
+        self.hide_after = QtWidgets.QDoubleSpinBox()
+        self.hide_after.setRange(0, max(300, cfg.hide_after_s))
+        self.hide_after.setDecimals(0 if float(cfg.hide_after_s).is_integer() else 1)
+        self.hide_after.setSuffix(" s")
+        self.hide_after.setSpecialValueText("Never")
+        self.hide_after.setValue(max(0, cfg.hide_after_s))
+        form.add("Hide an answer after", row_of(self.hide_after, stretch=None))
+        self.corner = QtWidgets.QComboBox()
+        for name, text in CORNERS.items():
+            self.corner.addItem(text, name)
+        select(self.corner, cfg.corner)
+        # A Wayland window cannot place itself, so a corner would be a dead control.
+        if QtGui.QGuiApplication.platformName().startswith("wayland"):
+            self.corner.setParent(self)
+            self.corner.hide()
+        else:
+            form.add("Corner", row_of(self.corner, stretch=None))
+        self.move_overlay = QtWidgets.QPushButton("Show it and drag it into place")
+        self.move_overlay.setEnabled(self.pipeline is not None and cfg.enabled)
+        self.move_overlay.clicked.connect(self._move_overlay)
+        form.add("Position", row_of(self.move_overlay, stretch=None))
+        if self.pipeline is None:
+            form.add("", hint("To move it, open these settings from the tray icon while "
+                                 "gamehail is running."))
+        layout.addWidget(behaviour)
+        layout.addStretch(1)
+
+        for signal in (self.font_size.valueChanged, self.overlay_width.valueChanged,
+                       self.opacity.valueChanged):
+            signal.connect(self._refresh_preview)
+        self._refresh_preview()
+        return page
+
+    def _overlay_values(self) -> dict:
+        return {
+            "enabled": self.overlay_enabled.isChecked(),
+            "corner": self.corner.currentData(),
+            "width": self.overlay_width.value(),
+            "font_size": self.font_size.value(),
+            "opacity": round(self.opacity.value() / 100, 2),
+            "hide_after_s": float(self.hide_after.value()),
+        }
+
+    def _refresh_preview(self, *_args) -> None:
+        self.preview.show_config(OverlayConfig(**self._overlay_values()))
+
+    def _move_overlay(self) -> None:
+        # Through the event queue, like the tray: the dispatcher also ends a pinned answer.
+        self.pipeline.events.put(("move_overlay", ""))
 
     # -- actions -----------------------------------------------------------
     def _test_channel(self, values: dict) -> None:
         """Speak a phrase through one channel using the values currently on screen."""
-        from ..tts import Speaker
-
-        from pathlib import Path as _Path
-
-        chosen = values.get("voice_model")
-        channel = TtsChannel(**{
-            **values, "enabled": True,
-            "voice_model": _Path(chosen) if chosen else self.cfg.tts.voice_model,
-        })
-        probe_cfg = cfgmod.replace(self.cfg.tts, channels=[channel], enabled=True)
-        speaker = Speaker(probe_cfg)
-        if not speaker.available:
-            self.status.setText(f"cannot speak: {speaker.unavailable_reason}")
-            return
-        speaker.begin([channel.name])
-        speaker.feed(f"gamehail on channel {channel.name}. ")
-        speaker.flush()
-        self.status.setText(f"testing {channel.name} → {channel.target}")
+        self._speak(f"channel {values['name']}", values,
+                    [f"gamehail on channel {values['name']}."])
 
     def _test_mic(self) -> None:
-        self.mic_result.setText("recording…")
+        self.mic_test.setEnabled(False)
+        say(self.mic_result, "Speak now: recording for 3 seconds…")
         QtWidgets.QApplication.processEvents()
 
         device = self.mic.currentData() or None
@@ -408,17 +825,19 @@ class SettingsWindow(QtWidgets.QWidget):
         try:
             rec.start()
         except Exception as exc:  # noqa: BLE001 - bad device is user-visible, not fatal
-            self.mic_result.setText(f"could not open device: {exc}")
+            self.mic_test.setEnabled(True)
+            say(self.mic_result, f"Could not open this microphone: {exc}")
             return
         QtCore.QTimer.singleShot(3000, lambda: self._finish_mic_test(rec))
 
     def _finish_mic_test(self, rec) -> None:
+        self.mic_test.setEnabled(True)
         audio = rec.stop()
         if audio.size == 0:
-            self.mic_result.setText("no audio captured")
+            say(self.mic_result, "No audio arrived from this microphone.")
             return
-        peak = float(abs(audio).max())
-        self.mic_result.setText(f"peak {peak:.2f} — transcribing…")
+        level = f"Level {float(abs(audio).max()):.0%}"
+        say(self.mic_result, f"{level}. Transcribing…")
         QtWidgets.QApplication.processEvents()
         try:
             transcriber = self.pipeline.transcriber if self.pipeline else None
@@ -428,9 +847,14 @@ class SettingsWindow(QtWidgets.QWidget):
                 transcriber = Transcriber(self.cfg.stt)
             text = transcriber.transcribe(audio)
         except Exception as exc:  # noqa: BLE001
-            self.mic_result.setText(f"peak {peak:.2f} — transcription failed: {exc}")
+            say(self.mic_result, f"{level}. Transcription failed: {exc}")
             return
-        self.mic_result.setText(f"peak {peak:.2f} — heard: {text or '(nothing)'}")
+        say(self.mic_result, f"{level}. Heard: {text}" if text
+            else f"{level}. No words recognised.")
+
+    @staticmethod
+    def _restart_values(overlay: bool, hotkeys: bool, mode: str) -> dict:
+        return {"showing the overlay": overlay, "hotkeys": hotkeys, "session": mode}
 
     def save(self) -> None:
         channels = [row.values() for row in self.channel_rows]
@@ -444,37 +868,44 @@ class SettingsWindow(QtWidgets.QWidget):
                 "enabled": self.tts_enabled.isChecked(),
                 "channels": channels,
                 "routes": routes,
-                "voice_model": self.voice.currentData() or "",
-                "length_scale": round(self.speed.value() / 100, 2),
+                "voice_model": self.voice.value,
+                "length_scale": self._length_scale,
                 "peak": round(self.peak.value() / 100, 2),
             },
             "backend": {
-                "mode": self.mode.currentText(),
+                "mode": self.mode.currentData(),
                 "model": self.model.currentText().strip(),
-                "effort": self.effort.currentText(),
+                "effort": self.effort.currentData(),
             },
             "screen": {"enabled": self.screen_enabled.isChecked()},
             "hotkeys": {"enabled": self.hotkeys_enabled.isChecked()},
             "games": {"override": self.game.currentData() or ""},
-            "overlay": {"enabled": self.overlay_enabled.isChecked()},
+            "overlay": self._overlay_values(),
         }
-        path = cfgmod.save_patch(patch, self.cfg.path)
+        try:
+            cfgmod.save_patch(patch, self.cfg.path)
+        except OSError as exc:
+            self.status.setText(f"Could not save: {exc}")
+            return
         self._apply_live(channels, routes)
-        self.status.setText(f"saved to {path.name} — overrides the main config")
+        now = self._restart_values(self.overlay_enabled.isChecked(),
+                                   self.hotkeys_enabled.isChecked(), self.mode.currentData())
+        stale = [name for name, value in now.items() if value != self._started_with[name]]
+        self.status.setText(
+            f"Saved. Restart gamehail to change: {', '.join(stale)}."
+            if stale and self.pipeline else "Saved.")
 
     def _apply_live(self, channels: list[dict], routes: dict[str, list[str]]) -> None:
         """Push what can change without a restart into the running pipeline."""
-        from pathlib import Path as _Path
-
         self.cfg.tts.channels = [
             TtsChannel(**{**ch,
-                          "voice_model": _Path(ch["voice_model"])
+                          "voice_model": Path(ch["voice_model"])
                           if ch.get("voice_model") else None})
             for ch in channels
         ]
-        chosen = self.voice.currentData()
-        self.cfg.tts.voice_model = _Path(chosen) if chosen else None
-        self.cfg.tts.length_scale = round(self.speed.value() / 100, 2)
+        chosen = self.voice.value
+        self.cfg.tts.voice_model = Path(chosen) if chosen else None
+        self.cfg.tts.length_scale = self._length_scale
         self.cfg.tts.peak = round(self.peak.value() / 100, 2)
         self.cfg.tts.routes = routes
         self.cfg.tts.enabled = self.tts_enabled.isChecked()
@@ -482,99 +913,186 @@ class SettingsWindow(QtWidgets.QWidget):
         self.cfg.screen.enabled = self.screen_enabled.isChecked()
         self.cfg.hotkeys.enabled = self.hotkeys_enabled.isChecked()
         self.cfg.games.override = self.game.currentData() or ""
+
+        # The user's values first, then the module's on top, as at startup: a module
+        # that sets its own effort keeps it, and one that sets none gets the user's.
+        backend = self.cfg.backend
+        backend.mode = self.mode.currentData()
+        backend.model = self.model.currentText().strip()
+        backend.effort = self.effort.currentData()
         if self.pipeline:
             self.pipeline.refresh_module(force=True)
-        self.cfg.backend.mode = self.mode.currentText()
-        self.cfg.backend.model = self.model.currentText().strip()
-        self.cfg.backend.effort = self.effort.currentText()
-        if self.pipeline:
+            module = self.pipeline.module
+            if module is not None:
+                backend.model = module.model or backend.model
+                backend.effort = module.effort or backend.effort
             self.pipeline.recorder.device = self.cfg.stt.input_device or None
 
+        # `enabled` stays as it was: the overlay window is only created at startup, and
+        # the pipeline uses the flag to know whether there is one to pin an answer on.
+        overlay = self.cfg.overlay
+        moved = overlay.corner != self.corner.currentData()
+        for name, value in self._overlay_values().items():
+            if name != "enabled":
+                setattr(overlay, name, value)
+        if self.pipeline:
+            self.pipeline.events.put(("overlay_config", "corner" if moved else ""))
 
-class VoiceDownloader(QtWidgets.QDialog):
-    """Browse piper's published voices and fetch one.
 
-    The catalogue is piper's own `voices.json`, so the list is what actually exists
-    rather than a hardcoded guess. Downloads run on a worker thread; the dialog polls
-    for progress so no Qt object is touched off the main thread.
+class VoiceDownloader(theme.SpaceWindow, QtWidgets.QDialog):
+    """Fetch the Kokoro voices, or one of piper's published ones.
+
+    piper's catalogue is its own `voices.json`, so the list is what actually exists
+    rather than a hardcoded guess. All network work runs on a worker thread; the dialog
+    polls for progress so no Qt object is touched off the main thread.
     """
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, kokoro_model: str = "int8"):
         super().__init__(parent)
         self.setWindowTitle("Get voices")
-        self.resize(460, 180)
+        self.resize(520, 300)
+        self._kokoro_model = kokoro_model
         self._progress = (0.0, "")
         self._error: str | None = None
         self._worker: threading.Thread | None = None
+        self._fetching_kokoro = False
+        self._listing: tuple[str, list[str]] | None = None  # set by the listing thread
 
+        kokoro_box = QtWidgets.QGroupBox("Kokoro (recommended)")
+        kokoro_layout = QtWidgets.QVBoxLayout(kokoro_box)
+        size = "350 MB" if kokoro_model == "full" else "120 MB"
+        kokoro_layout.addWidget(hint(
+            f"Natural-sounding English. One {size} download holds all "
+            f"{len(kokoro.VOICES)} US and UK voices."))
+        self.get_kokoro = QtWidgets.QPushButton()
+        self.get_kokoro.clicked.connect(self._download_kokoro)
+        kokoro_layout.addLayout(row_of(self.get_kokoro, stretch=None))
+
+        piper_box = QtWidgets.QGroupBox("piper")
+        form = Form(piper_box)
+        form.addWidget(hint("More languages, simpler sound. One download per voice, "
+                            "about 60 MB each."), 0, 0, 1, 2)
         self.language = QtWidgets.QComboBox()
-        self.language.addItems(["en", "de", "fr", "es", "it", "nl", "pl", "pt", "ru"])
-        self.language.currentTextChanged.connect(self._fill)
-
-        self.voices = QtWidgets.QComboBox()
-        self.bar = QtWidgets.QProgressBar()
-        self.bar.setRange(0, 100)
-        self.label = QtWidgets.QLabel("")
-
+        for code, name in (("en", "English"), ("de", "German"), ("fr", "French"),
+                           ("es", "Spanish"), ("it", "Italian"), ("nl", "Dutch"),
+                           ("pl", "Polish"), ("pt", "Portuguese"), ("ru", "Russian")):
+            self.language.addItem(name, code)
+        self.language.currentIndexChanged.connect(self._list_voices)
+        form.add("Language", self.language)
+        self.voices = shrinkable(QtWidgets.QComboBox())
         self.get = QtWidgets.QPushButton("Download")
         self.get.clicked.connect(self._download)
+        form.add("Voice", row_of(self.voices, self.get))
+
+        self.bar = QtWidgets.QProgressBar()
+        self.bar.setRange(0, 100)
+        self.bar.hide()
+        self.label = QtWidgets.QLabel("")
+        self.label.setWordWrap(True)
         close = QtWidgets.QPushButton("Close")
         close.clicked.connect(self.accept)
 
-        form = QtWidgets.QFormLayout()
-        form.addRow("Language", self.language)
-        form.addRow("Voice", self.voices)
-        buttons = QtWidgets.QHBoxLayout()
-        buttons.addWidget(self.label, 1)
-        buttons.addWidget(self.get)
-        buttons.addWidget(close)
+        for button in (self.get_kokoro, self.get, close):
+            button.setAutoDefault(False)  # or the filled one would follow the focus
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addLayout(form)
+        layout.setContentsMargins(theme.L, theme.L, theme.L, theme.L)
+        layout.setSpacing(theme.M)
+        layout.addWidget(kokoro_box)
+        layout.addWidget(piper_box)
+        layout.addStretch(1)
         layout.addWidget(self.bar)
-        layout.addLayout(buttons)
+        layout.addLayout(row_of(self.label, close))
 
+        self._refresh_kokoro()
         self._timer = QtCore.QTimer(self)
         self._timer.timeout.connect(self._tick)
+        self.finished.connect(self._timer.stop)
         self._timer.start(100)
-        self._fill("en")
+        self._list_voices()
 
-    def _fill(self, language: str) -> None:
+    # -- listing -----------------------------------------------------------
+    def _refresh_kokoro(self) -> None:
+        directory = kokoro.model_dir()
+        ready = all((directory / name).is_file() for name in
+                    (kokoro.MODELS[self._kokoro_model], kokoro.VOICES_FILE)) and all(
+            (directory.parent / f"{voice}{kokoro.SUFFIX}").is_file()
+            for voice in kokoro.VOICES)
+        self.get_kokoro.setText("Installed" if ready else "Download Kokoro voices")
+        self.get_kokoro.setEnabled(not ready)
+
+    def _list_voices(self, *_args) -> None:
+        """Fetch the catalogue off the UI thread: with no network it takes 15s to fail."""
+        language = self.language.currentData()
         self.voices.clear()
-        keys = voicelib.available(language)
-        if not keys:
-            self.label.setText("catalogue unavailable — check the network")
-            return
-        installed = {p.stem for p in voicelib.installed()}
-        for key in keys:
-            self.voices.addItem(f"{key}{'  (installed)' if key in installed else ''}", key)
+        self.voices.addItem("Loading the list…", "")
+        self.get.setEnabled(False)
 
-    def _download(self) -> None:
-        key = self.voices.currentData()
-        if not key or (self._worker and self._worker.is_alive()):
+        def run():
+            self._listing = (language, voicelib.available(language))
+
+        threading.Thread(target=run, name="voice-list", daemon=True).start()
+
+    def _fill(self, keys: list[str]) -> None:
+        installed = {p.stem for p in voicelib.installed()}
+        self.voices.clear()
+        for key in keys:
+            name = voice_label(f"{key}.onnx").removesuffix(" (piper)")
+            self.voices.addItem(f"{name} (installed)" if key in installed else name, key)
+        if not keys:
+            self.voices.addItem("List unavailable: check the network", "")
+        self.get.setEnabled(bool(keys) and self._worker is None)
+
+    # -- downloading -------------------------------------------------------
+    def _start(self, job, kokoro_job: bool) -> None:
+        if self._worker is not None:
             return
         self.get.setEnabled(False)
+        self.get_kokoro.setEnabled(False)
         self._error = None
+        self._progress = (0.0, "")
+        self._fetching_kokoro = kokoro_job
 
         def run():
             try:
-                voicelib.download(key, progress=lambda f, m: setattr(self, "_progress", (f, m)))
+                job()
             except Exception as exc:  # noqa: BLE001 - reported in the dialog
-                self._error = str(exc)
+                self._error = str(exc) or type(exc).__name__
 
+        # Kokoro's download reports no fraction, so its bar only shows that it is alive.
+        self.bar.setRange(0, 0 if kokoro_job else 100)
+        self.bar.show()
         self._worker = threading.Thread(target=run, name="voice-download", daemon=True)
         self._worker.start()
 
+    def _download_kokoro(self) -> None:
+        self._start(lambda: kokoro.download(self._kokoro_model), kokoro_job=True)
+
+    def _download(self) -> None:
+        key = self.voices.currentData()
+        if key:
+            self._start(lambda: voicelib.download(
+                key, progress=lambda f, m: setattr(self, "_progress", (f, m))),
+                kokoro_job=False)
+
     def _tick(self) -> None:
-        fraction, message = self._progress
-        self.bar.setValue(int(fraction * 100))
-        if self._error:
-            self.label.setText(f"failed: {self._error}")
-            self.get.setEnabled(True)
-            self._error = None
+        if self._listing is not None:
+            (language, keys), self._listing = self._listing, None
+            if language == self.language.currentData():
+                self._fill(keys)
+        if self._worker is None:
             return
-        if message:
-            self.label.setText(message)
-        if self._worker and not self._worker.is_alive():
-            self.get.setEnabled(True)
-            self._worker = None
-            self._fill(self.language.currentText())
+        if self._worker.is_alive():
+            if self._fetching_kokoro:
+                done = sum(p.stat().st_size for p in kokoro.model_dir().glob("*")
+                           if p.is_file())
+                self.label.setText(f"Downloading Kokoro: {done / 1e6:.0f} MB so far")
+            else:
+                self.bar.setValue(int(self._progress[0] * 100))
+                self.label.setText("Downloading…")
+            return
+        self._worker = None
+        self.bar.hide()
+        self.label.setText(f"Download failed: {self._error}" if self._error
+                           else "Done. Pick the voice in the Audio tab.")
+        self._refresh_kokoro()
+        self._list_voices()

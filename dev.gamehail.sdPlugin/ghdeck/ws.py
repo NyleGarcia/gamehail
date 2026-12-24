@@ -18,6 +18,7 @@ import json
 import os
 import socket
 import struct
+import threading
 
 _OP_TEXT = 0x1
 _OP_CLOSE = 0x8
@@ -30,6 +31,7 @@ class WebSocket:
         self._sock = socket.create_connection((host, port))
         self._sock.settimeout(timeout)
         self._buf = b""
+        self._send_lock = threading.Lock()  # frames from two threads must not mix
         self._handshake(host, port)
 
     def _handshake(self, host, port):
@@ -72,7 +74,8 @@ class WebSocket:
         mask = os.urandom(4)
         header += mask
         masked = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-        self._sock.sendall(bytes(header) + masked)
+        with self._send_lock:
+            self._sock.sendall(bytes(header) + masked)
 
     # ---------------------------------------------------------------- recv
     def _recv_exact(self, n):
@@ -110,6 +113,13 @@ class WebSocket:
         if opcode == _OP_CLOSE:
             raise ConnectionError("host sent close")
         return None
+
+    def buffered(self):
+        """Whether a frame that came along with the last one is still to be read.
+
+        select() cannot see it: it already left the socket.
+        """
+        return bool(self._buf)
 
     def fileno(self):
         """So the caller can select() on us alongside its other inputs."""

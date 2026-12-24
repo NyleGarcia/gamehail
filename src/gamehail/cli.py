@@ -52,6 +52,9 @@ def cmd_run(args) -> int:
         except Exception as exc:  # noqa: BLE001 - degraded, not fatal
             logging.error("STT warmup failed: %s", exc)
 
+        # In the background: a slow or broken voice must not hold up the socket.
+        threading.Thread(target=pipe.speaker.warmup, name="tts-warmup", daemon=True).start()
+
     if cfg.backend.mode == "persistent" and not args.no_warmup:
         # Backend warmup pays Claude Code's first-turn ToolSearch cost now, on a
         # background thread, so it does not delay the control socket coming up and is
@@ -234,7 +237,7 @@ def cmd_ctl(args) -> int:
         print(f"no running gamehail on the control socket: {exc}", file=sys.stderr)
         return 1
     print(_json.dumps(reply, indent=2) if args.json else
-          reply.get("error") or reply.get("state") or "ok")
+          reply.get("error") or reply.get("state") or reply.get("url") or "ok")
     return 0 if reply.get("ok") else 1
 
 
@@ -243,6 +246,21 @@ def cmd_settings(args) -> int:
     from .ui.app import run_settings
 
     return run_settings(_load(args))
+
+
+def cmd_kokoro(args) -> int:
+    from . import kokoro
+
+    print(f"fetching the Kokoro {args.model} model (once) ...")
+    try:
+        markers = kokoro.download(args.model)
+    except OSError as exc:
+        print(f"download failed: {exc}", file=sys.stderr)
+        return 1
+    print(f"{len(markers)} voices ready in {markers[0].parent}: "
+          + ", ".join(m.stem for m in markers))
+    print(f'pick one in settings, or set voice_model = "{markers[3]}"')
+    return 0
 
 
 def cmd_devices(_args) -> int:
@@ -328,7 +346,8 @@ def main(argv: list[str] | None = None) -> int:
     p_ctl = sub.add_parser("ctl", help="drive a running daemon (for decks and scripts)")
     p_ctl.add_argument("command",
                        choices=["press", "release", "ask", "cancel", "reset", "mute",
-                                "status"])
+                                "status", "move-overlay", "show-last",
+                                "open-page"])
     p_ctl.add_argument("arg", nargs="*", help="action name, question text, or on/off")
     p_ctl.add_argument("--route", help="route name for `ask` (default ask_voice)")
     p_ctl.add_argument("--channel", action="append", help="explicit channel (repeatable)")
@@ -339,6 +358,10 @@ def main(argv: list[str] | None = None) -> int:
     p_set = sub.add_parser("settings", help="open the settings window")
     _common(p_set)
     p_set.set_defaults(func=cmd_settings)
+
+    p_kok = sub.add_parser("get-kokoro", help="download the local Kokoro voices")
+    p_kok.add_argument("--model", choices=["int8", "full"], default="int8")
+    p_kok.set_defaults(func=cmd_kokoro)
 
     p_dev = sub.add_parser("devices", help="list input devices")
     p_dev.set_defaults(func=cmd_devices)

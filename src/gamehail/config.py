@@ -111,7 +111,14 @@ def _default_routes() -> dict[str, list[str]]:
 @dataclass
 class TtsConfig:
     enabled: bool = True
-    voice_model: Path | None = None  # path to a piper .onnx (per-channel overridable)
+    # A piper .onnx or a Kokoro .kokoro in the voices directory (per-channel overridable)
+    voice_model: Path | None = None
+    # piper voice used when Kokoro fails; unset = the first piper voice installed
+    fallback_voice: Path | None = None
+    kokoro_model: str = "int8"  # "int8" (light) | "full" (325 MB, a little slower)
+    kokoro_threads: int = 4  # CPU cores a sentence may use; 2 is ~0.15s slower
+    # Written form -> how to say it. Set from the game module, not by hand.
+    pronounce: dict[str, str] = field(default_factory=dict)
     speaker: int | None = None
     length_scale: float | None = None
     player: str = "pw-play"  # "pw-play" (routable) or "aplay" (default sink only)
@@ -157,6 +164,17 @@ class UiConfig:
 
 
 @dataclass
+class LabConfig:
+    """How Open Lab Page opens its window (see `lab.py`)."""
+
+    # Command line for the page; the link replaces "{url}" or goes last. Empty = a small
+    # app window of an installed Chromium-family browser, else xdg-open.
+    command: str = ""
+    width: int = 820  # size of that default window
+    height: int = 900
+
+
+@dataclass
 class Config:
     path: Path | None = None
     profile: str = "default"
@@ -168,6 +186,7 @@ class Config:
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     ui: UiConfig = field(default_factory=UiConfig)
     games: GamesConfig = field(default_factory=GamesConfig)
+    lab: LabConfig = field(default_factory=LabConfig)
     work_dir: Path = Path("/tmp/gamehail")
 
 
@@ -190,6 +209,8 @@ def _coerce(section: str, data: dict[str, Any]) -> dict[str, Any]:
     if section == "tts":
         if "voice_model" in out:
             out["voice_model"] = _expand(out["voice_model"])
+        if "fallback_voice" in out:
+            out["fallback_voice"] = _expand(out["fallback_voice"])
         if "channels" in out:
             out["channels"] = [
                 TtsChannel(**{**ch, "voice_model": _expand(ch.get("voice_model"))})
@@ -239,7 +260,7 @@ def load(path: Path | None = None, profile: str | None = None) -> Config:
     cfg = Config(path=path, profile=profile)
     for layer in layers:
         for section in ("backend", "hotkeys", "stt", "tts", "screen", "overlay", "ui",
-                        "games"):
+                        "games", "lab"):
             if section in layer:
                 setattr(cfg, section, _merge(getattr(cfg, section), _coerce(section, layer[section])))
         if "work_dir" in layer:

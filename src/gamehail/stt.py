@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -45,6 +46,33 @@ def preload_cuda_libraries() -> bool:
     return loaded == len(_CUDA_LIBS)
 
 
+# Whisper's decoder context is 448 tokens and faster-whisper gives the prompt half of it,
+# keeping only the LAST max_length // 2 - 1 = 223 tokens of whatever it is handed. A
+# 2,700-term vocabulary is ~19k tokens: joined whole, everything but its tail (class
+# names such as "volt_ubarrel_flsh_s1_sniperglint") was silently dropped, and the
+# hand-picked terms at the front never reached the model at all.
+PROMPT_TOKEN_BUDGET = 220
+
+
+def fit_vocabulary(terms: list[str], count_tokens: Callable[[str], int],
+                   budget: int = PROMPT_TOKEN_BUDGET) -> tuple[list[str], int]:
+    """The leading terms that fit Whisper's prompt window, and the tokens they use.
+
+    Order is priority: a module lists the words most worth hearing right first. Stops at
+    the first term that does not fit instead of skipping ahead, so what is kept is
+    always a prefix of the list - predictable from reading the module file.
+    """
+    kept: list[str] = []
+    used = 1  # the leading space faster-whisper prepends
+    for term in terms:
+        cost = count_tokens(f" {term},")
+        if used + cost > budget:
+            break
+        kept.append(term)
+        used += cost
+    return kept, used
+
+
 class Transcriber:
     """Lazily loads a Whisper model; falls back to CPU int8 if CUDA init fails."""
 
@@ -52,6 +80,7 @@ class Transcriber:
         self.cfg = cfg
         self._model = None
         self._device = "cpu"
+        self._prompt_cache: tuple[object, str | None] | None = None
 
     def _load(self):
         from faster_whisper import WhisperModel
@@ -80,11 +109,23 @@ class Transcriber:
         if self._model is None:
             self._model = self._load()
 
+    def _count_tokens(self, text: str) -> int:
+        tokenizer = getattr(self._model, "hf_tokenizer", None)
+        if tokenizer is None:  # model not loaded yet: overestimate rather than overflow
+            return len(text) // 2 + 1
+        return len(tokenizer.encode(text, add_special_tokens=False).ids)
+
     @property
     def initial_prompt(self) -> str | None:
         if not self.cfg.vocabulary:
             return None
-        return ", ".join(self.cfg.vocabulary) + "."
+        key = (tuple(self.cfg.vocabulary), self._model is not None)
+        if self._prompt_cache is None or self._prompt_cache[0] != key:
+            kept, used = fit_vocabulary(self.cfg.vocabulary, self._count_tokens)
+            log.info("whisper prompt: %d of %d vocabulary terms fit (%d/%d tokens)",
+                     len(kept), len(self.cfg.vocabulary), used, PROMPT_TOKEN_BUDGET)
+            self._prompt_cache = (key, ", ".join(kept) + "." if kept else None)
+        return self._prompt_cache[1]
 
     def _run(self, audio: np.ndarray) -> str:
         segments, _info = self._model.transcribe(  # type: ignore[union-attr]
