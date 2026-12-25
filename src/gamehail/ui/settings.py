@@ -841,7 +841,7 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         self.overlay_enabled.setChecked(cfg.enabled)
         layout.addWidget(self.overlay_enabled)
         self.overlay_card = QtWidgets.QCheckBox(
-            "Show an info card under an answer about one thing")
+            "Show an info card with an answer about one thing")
         self.overlay_card.setChecked(cfg.card)
         self.overlay_card.setToolTip("Prices, stats and where to find it, as the game's data "
                                      "has them.")
@@ -884,7 +884,18 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             self.corner.hide()
         else:
             form.add("Corner", row_of(self.corner, stretch=None))
-        self.move_overlay = QtWidgets.QPushButton("Show it and drag it into place")
+        self.card_place = QtWidgets.QComboBox()
+        self.card_place.addItem("Under the answer", "under")
+        self.card_place.addItem("In its own place", "own")
+        select(self.card_place, cfg.card_place)
+        self.card_place.setEnabled(cfg.enabled and cfg.card)
+        for box in (self.overlay_enabled, self.overlay_card):
+            box.toggled.connect(lambda _on: self.card_place.setEnabled(
+                self.overlay_enabled.isChecked() and self.overlay_card.isChecked()))
+        form.add("Info card", row_of(self.card_place, stretch=None))
+        self.move_overlay = QtWidgets.QPushButton("Show and drag into place")
+        self.move_overlay.setToolTip("Shows the answer box, and the info card if it has its "
+                                     "own place. Save first after changing that.")
         self.move_overlay.clicked.connect(self._move_overlay)
         form.add("Position", row_of(self.move_overlay, stretch=None))
         self.move_note = hint("To move it, open these settings from the tray icon while "
@@ -977,6 +988,7 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             "opacity": round(self.opacity.value() / 100, 2),
             "hide_after_s": float(self.hide_after.value()),
             "card": self.overlay_card.isChecked(),
+            "card_place": self.card_place.currentData(),
         }
 
     def _refresh_preview(self, *_args) -> None:

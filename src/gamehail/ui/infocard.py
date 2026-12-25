@@ -18,6 +18,11 @@ The card is a window of its own, a popup of the answer box, and not a part of it
 A popup of this kind never takes the keyboard, and lies over a fullscreen game. On X11 the
 window is placed here, by the same rules.
 
+With `card_place = "own"` it is a window like the answer box instead, dragged by itself
+and remembered by a KWin rule of its own (scripts/install-kwin-rule.sh). That window keeps
+one size whatever the card: KWin would move it a little with each change. The card is
+drawn at its top, and the empty rest is masked, so clicks there reach the game.
+
 Nothing here has a timer. The text is laid out when the card changes and only drawn after
 that, and it is drawn only when it changed.
 """
@@ -396,22 +401,37 @@ def draw(p: QtGui.QPainter, picture: Picture, opacity: float) -> None:
         layout.draw(p, at)
 
 
+SAMPLE = {
+    "version": 1, "id": "sample", "kind": "weapon", "name": "Info card", "tier": "legendary",
+    "subtitle": "Drag this card where you want it", "aside": "", "nearest_to": "",
+    "figures": [], "columns": [], "notes": [], "build": "", "prices": None, "partial": False,
+    "footer": "Right-click to finish",
+    "rows": [{"group": "stats", "label": label, "value": value, "to": "", "estimated": False,
+              "detail": "", "tone": "plain", "values": []}
+             for label, value in (("Most cards", "are about this tall"), ("Damage", "154"),
+                                  ("Fire rate", "560 rpm"), ("Range", "1,100 m"),
+                                  ("Loot", "Weapon boxes"), ("Buy for", "5,409 aUEC"))],
+}
+OWN_TITLE = "gamehail-info-card"  # what the KWin rule goes by
+OWN_HEIGHT = 40  # of the window in its own place, in multiples of the text size
+
+
 class InfoCard(QtWidgets.QWidget):
     """The card's window, and which card is up. Driven by the overlay on the Qt thread:
     :meth:`follow` with each event, :meth:`sync` when the answer box changed."""
 
+    dragging = QtCore.pyqtSignal(bool)  # in its own place: taken, or dropped
+    finished = QtCore.pyqtSignal()  # right-clicked away while being placed
+
     def __init__(self, box: QtWidgets.QWidget, cfg: OverlayConfig):
-        super().__init__(box, QtCore.Qt.WindowType.ToolTip
-                         | QtCore.Qt.WindowType.FramelessWindowHint
-                         | QtCore.Qt.WindowType.WindowStaysOnTopHint
-                         | QtCore.Qt.WindowType.WindowDoesNotAcceptFocus)
+        super().__init__(box, self._flags(own=False))
         self.box, self.cfg = box, cfg
+        self._own = False  # which kind of window it is now
+        self._dragged = self._placed = False
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setAttribute(QtCore.Qt.WidgetAttribute.WA_ShowWithoutActivating)
         self.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
-        self.setWindowTitle("gamehail-card")
-        self.setCursor(QtCore.Qt.CursorShape.ArrowCursor)
-        self.setToolTip("Right-click to hide this card")
+        self._dress()
         self.current: dict | None = None  # of the answer streaming in, or the last one
         self.pinned: dict | None = None  # of Show Last Answer
         self.picture: Picture | None = None
@@ -421,6 +441,59 @@ class InfoCard(QtWidgets.QWidget):
         self._waved_off = False
         self._state = ""  # of the answer box
         box.installEventFilter(self)
+
+    # -- under the box, or in its own place ----------------------------------
+    @staticmethod
+    def _flags(own: bool) -> QtCore.Qt.WindowType:
+        kind = QtCore.Qt.WindowType
+        return ((kind.Tool if own else kind.ToolTip) | kind.FramelessWindowHint
+                | kind.WindowStaysOnTopHint | kind.WindowDoesNotAcceptFocus)
+
+    def _dress(self) -> None:
+        self.setWindowTitle(OWN_TITLE if self._own else "gamehail-card")
+        shape = QtCore.Qt.CursorShape
+        self.setCursor(shape.SizeAllCursor if self._own else shape.ArrowCursor)
+        self.setToolTip("Drag to move, right-click to hide" if self._own
+                        else "Right-click to hide this card")
+
+    @property
+    def own_place(self) -> bool:
+        return self.cfg.card and self.cfg.card_place == "own"
+
+    def _become(self, own: bool) -> None:
+        """The one kind of window or the other; a popup cannot turn into a window."""
+        if own == self._own:
+            return
+        self.hide()
+        self._own, self._laid, self._asked, self._whole = own, None, None, None
+        self._placed = False
+        self.clearMask()
+        self.setMinimumSize(0, 0)
+        self.setMaximumSize(16777215, 16777215)
+        self.setParent(None if own else self.box, self._flags(own))
+        self._dress()
+
+    def _stand_alone(self, card: dict, size: int) -> None:
+        screen = self.screen() or QtGui.QGuiApplication.primaryScreen()
+        tall = min(OWN_HEIGHT * size, screen.availableGeometry().height())
+        wide = len(card.get("columns") or []) > 2
+        if not self._lay_out(card, size, (WIDE if wide else WIDTH) * size, tall):
+            self.hide()
+            return
+        self.setFixedSize(WIDE * size, tall)
+        self.setMask(QtGui.QRegion(0, 0, self.picture.width, self.picture.height))
+        if not self._placed and not QtGui.QGuiApplication.platformName().startswith("wayland"):
+            corner = self.box.geometry().topRight()
+            self.move(corner.x() + round(GAP * size), corner.y())
+        self._placed = True
+        self.show()
+
+    def enterEvent(self, event: QtGui.QEnterEvent) -> None:
+        # As for the answer box: the pointer comes back from the compositor on the drop.
+        if self._dragged:
+            self._dragged = False
+            self.dragging.emit(False)
+        super().enterEvent(event)
 
     # -- which card --------------------------------------------------------
     def follow(self, kind: str, payload: str) -> None:
@@ -441,24 +514,39 @@ class InfoCard(QtWidgets.QWidget):
     def _wanted(self, state: str) -> dict | None:
         if not self.cfg.card or self._waved_off or not self.box.isVisible():
             return None
-        return {"answer": self.current, "pinned": self.pinned}.get(state)
+        return {"answer": self.current, "pinned": self.pinned,
+                "move": SAMPLE if self.own_place else None}.get(state)
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         event.accept()  # not the box's, which would go as well
         if event.button() == QtCore.Qt.MouseButton.RightButton:
+            if self._state == "move":
+                self.finished.emit()
+                return
             self._waved_off = True
             self.hide()
+        elif event.button() == QtCore.Qt.MouseButton.LeftButton and self._own:
+            handle = self.windowHandle()
+            if handle is not None and handle.startSystemMove():
+                self._dragged = True
+                self.dragging.emit(True)
 
     # -- its window --------------------------------------------------------
     def sync(self, state: str, again: bool = False) -> None:
         """Show, change, move or hide it, to fit the box as it is now. `again` places it
         anew though nothing changed here: the box was moved."""
         self._state = state
+        if state == "move":
+            self._waved_off = False
+        self._become(self.own_place)
         card = self._wanted(state)
         if card is None:
             self.hide()
             return
         size = self.cfg.font_size
+        if self._own:
+            self._stand_alone(card, size)
+            return
         wide = len(card.get("columns") or []) > 2
         width = min((WIDE if wide else WIDTH) * size, self.box.width())
         if QtGui.QGuiApplication.platformName().startswith("wayland"):
@@ -468,7 +556,7 @@ class InfoCard(QtWidgets.QWidget):
 
     def eventFilter(self, watched, event: QtCore.QEvent) -> bool:
         # Never on Wayland, where the card goes along by itself.
-        if event.type() == QtCore.QEvent.Type.Move and self.isVisible():
+        if event.type() == QtCore.QEvent.Type.Move and self.isVisible() and not self._own:
             self.sync(self._state)
         return super().eventFilter(watched, event)
 

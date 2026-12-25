@@ -10,10 +10,16 @@ set -euo pipefail
 
 RULE="gamehail-overlay"
 LAB="gamehail-lab"
-w() { kwriteconfig6 --file kwinrulesrc --group "$RULE" --key "$1" "$2"; }
+CARD="gamehail-info-card"
+# The answer box and the info card, each with a remembered place of its own.
+w() {
+  kwriteconfig6 --file kwinrulesrc --group "$RULE" --key "$1" "$2"
+  kwriteconfig6 --file kwinrulesrc --group "$CARD" --key "$1" "$2"
+}
 
 w Description "gamehail overlay (managed by scripts/install-kwin-rule.sh)"
-w title "gamehail-overlay"
+kwriteconfig6 --file kwinrulesrc --group "$RULE" --key title "$RULE"
+kwriteconfig6 --file kwinrulesrc --group "$CARD" --key title "$CARD"
 w titlematch 1            # exact
 w above true
 w aboverule 2             # force
@@ -40,7 +46,7 @@ l layer overlay
 l layerrule 2
 
 # KWin (Plasma 6) only applies rules named in [General] Order.
-for rule in "$RULE" "$LAB"; do
+for rule in "$RULE" "$CARD" "$LAB"; do
   order=$(kreadconfig6 --file kwinrulesrc --group General --key Order 2>/dev/null || true)
   case ",$order," in
     *",$rule,"*) ;;
@@ -49,4 +55,4 @@ for rule in "$RULE" "$LAB"; do
 done
 
 qdbus6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
-echo "installed KWin rules [$RULE] and [$LAB]"
+echo "installed KWin rules [$RULE], [$CARD] and [$LAB]"

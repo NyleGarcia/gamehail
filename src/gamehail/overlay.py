@@ -31,6 +31,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from .config import OverlayConfig
 from .ui import theme
 from .ui.infocard import InfoCard
+from .ui.kwinplace import Keeper
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +43,7 @@ STALL_S = 180
 # be time to think before speaking, and one voice proves the microphone for that recording.
 METER_MS = 45
 DROPPED_MS = 2500  # how long the move box stays after it has been dropped
+BOTH_MS = 12_000  # and with a card to be placed too
 SILENT_LEVEL = 0.0001
 SILENT_S = 2.5
 VOICE_LEVEL = 0.01  # under this the pipeline asks "wrong input device?"
@@ -407,6 +409,9 @@ class Overlay(QtWidgets.QWidget):
 
         self.panel = Panel(cfg, self)
         self.card = InfoCard(self, cfg)  # a window of its own, see there
+        self.card.dragging.connect(self._card_dragged)
+        self._keeper = Keeper(self)  # of where both were dragged to
+        self.card.finished.connect(self.hide)
         self.status = self.panel.title
         self.body = self.panel.body
 
@@ -525,10 +530,18 @@ class Overlay(QtWidgets.QWidget):
         # which arrives as an enter: the box is in place, so the move box can go.
         if self._dragged:
             self._dragged = False
+            self._keeper.save()
             self.card.sync(self.panel.state, again=True)
             if self.panel.state == "move":
-                self._hide_timer.start(DROPPED_MS)
+                self._hide_timer.start(BOTH_MS if self.card.own_place else DROPPED_MS)
         super().enterEvent(event)
+
+    def _card_dragged(self, taken: bool) -> None:
+        """The card is being placed: the move box stays, for it to be placed as well."""
+        if not taken:
+            self._keeper.save()
+        if self.panel.state == "move" and self.isVisible():
+            self._hide_timer.start(45_000 if taken else BOTH_MS)
 
     def show_for_moving(self, seconds: int = 45) -> None:
         """Put the overlay on screen with nothing to say, so there is something to grab.
@@ -541,6 +554,8 @@ class Overlay(QtWidgets.QWidget):
         self.pinned = self._dragged = False
         self._set_front("")
         self._present("move", "Move overlay",
+                      "Drag this box to where answers should appear, and the card to its "
+                      "own place. Right-click either to finish." if self.card.own_place else
                       "Drag this box to where answers should appear. "
                       "Right-click to close it.", strong_title=True)
         self._hide_timer.start(seconds * 1000)

@@ -98,7 +98,7 @@ def test_saving_untouched_settings_changes_nothing(cfg):
     assert out["games"] == {"override": "star-citizen"}
     assert out["overlay"] == {"enabled": True, "corner": "top-right", "width": 620,
                               "font_size": 9, "opacity": 0.5, "hide_after_s": 20.0,
-                              "card": True}
+                              "card": True, "card_place": "under"}
     assert out["obs"] == {"enabled": False, "squad_only": False}
 
 

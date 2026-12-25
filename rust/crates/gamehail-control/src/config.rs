@@ -287,8 +287,10 @@ pub struct OverlayConfig {
     pub font_size: u32,
     pub opacity: f64,
     pub hide_after_s: f64,
-    /// Whether the info card opens under an answer.
+    /// Whether an info card opens with an answer.
     pub card: bool,
+    /// `under` the answer box, or `own`: a place the user drags it to. The UI's to use.
+    pub card_place: String,
 }
 
 impl Default for OverlayConfig {
@@ -302,6 +304,7 @@ impl Default for OverlayConfig {
             opacity: 0.92,
             hide_after_s: 20.0,
             card: true,
+            card_place: "under".into(),
         }
     }
 }

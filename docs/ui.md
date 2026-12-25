@@ -302,3 +302,13 @@ handed to the compositor and the KWin rule from `scripts/install-kwin-rule.sh`
 (`positionrule=4`, remember) is what keeps the spot between shows and restarts. Without
 that rule KWin re-places the overlay every time it appears. `[overlay] corner` and
 `margin` only take effect on X11, and only until the overlay is dragged.
+
+KWin 6.8 remembers a dragged place only until its rules are read again or you log out, so
+after each drag gamehail writes the places into the rules itself (`ui/kwinplace.py`).
+
+The info card moves with the box, unless Settings, Overlay, Info card says "In its own
+place" (`[overlay] card_place = "own"`). It is then a window with a KWin rule of its own, and
+**Show and drag into place** shows both, each to be dragged by itself; right-click either to
+finish. That window has one fixed size, masked to the card, since KWin would shift it with
+every change of height. Run `scripts/install-kwin-rule.sh` again after updating from a version
+without this.

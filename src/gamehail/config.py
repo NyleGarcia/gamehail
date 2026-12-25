@@ -155,7 +155,8 @@ class OverlayConfig:
     font_size: int = 15
     opacity: float = 0.92
     hide_after_s: float = 20.0
-    card: bool = True  # the info card under an answer (gamehaild only, see docs/cards.md)
+    card: bool = True  # the info card with an answer (gamehaild only, see docs/cards.md)
+    card_place: str = "under"  # under (the answer box) | own (dragged by itself)
 
 
 @dataclass

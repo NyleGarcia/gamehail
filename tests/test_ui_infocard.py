@@ -370,3 +370,54 @@ def test_the_page_for_obs_has_the_same_colours_and_measures():
                  f"h1 {{ font-size: {infocard.NAME}rem",
                  f".figure {{ font-size: {infocard.FIGURE}rem"):
         assert rule in page
+
+
+# -- a place of its own ----------------------------------------------------
+@pytest.fixture
+def apart(app):
+    box = Overlay(OverlayConfig(corner="top-left", card_place="own"))
+    yield box
+    box.hide()
+    box.card.hide()
+    box.card.deleteLater()
+    box.deleteLater()
+    app.processEvents()
+
+
+def test_in_its_own_place_the_box_does_not_move_it(apart):
+    ask(apart)
+    apart.handle("append", "This.")
+    apart.handle("card", json.dumps(RIFLE))
+    card = apart.card
+    assert card.isVisible() and card.parentWidget() is None
+    assert card.windowTitle() == infocard.OWN_TITLE
+    place, size = card.pos(), card.size()
+    apart.move(300, 300)
+    assert card.pos() == place
+    apart.handle("card", json.dumps(ORE))        # another height, the same window
+    assert (card.pos(), card.size()) == (place, size)
+    assert card.mask().boundingRect().height() == card.picture.height < size.height()
+    apart.handle("hide", "")
+    assert not card.isVisible()
+
+
+def test_both_can_be_placed_in_one_go(apart):
+    apart.handle("move_overlay", "")
+    assert apart.isVisible() and apart.card.isVisible()
+    apart.card.dragging.emit(True)
+    assert apart._hide_timer.remainingTime() > 30_000
+    apart.card.dragging.emit(False)
+    assert 5_000 < apart._hide_timer.remainingTime() < 15_000
+    apart.card.finished.emit()
+    assert not apart.isVisible() and not apart.card.isVisible()
+
+
+def test_the_place_can_be_changed_while_it_runs(overlay):
+    overlay.handle("move_overlay", "")
+    assert not overlay.card.isVisible()          # under the answer: nothing to place
+    overlay.cfg.card_place = "own"
+    overlay.apply_config()
+    assert overlay.card.isVisible() and overlay.card.parentWidget() is None
+    overlay.cfg.card_place = "under"
+    overlay.apply_config()
+    assert overlay.card.parentWidget() is overlay and not overlay.card.isVisible()
