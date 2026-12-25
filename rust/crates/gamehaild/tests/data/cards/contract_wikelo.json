@@ -1,0 +1,46 @@
+{
+ "tool": "contract",
+ "args": {
+  "query": "Very Hungry"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "contracts": {
+   "total": 1,
+   "rows": [
+    {
+     "title": "Very Hungry",
+     "contractor": "Wikelo",
+     "type": "collection",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Wikelo Arrive to System"
+        ]
+       }
+      ],
+      "handIns": [
+       {
+        "item": "Berry Blend Smoothie",
+        "amount": 1
+       },
+       {
+        "item": "Ermer Family Farms Fat Free Ice Cream",
+        "amount": 1
+       }
+      ]
+     },
+     "gives": {}
+    }
+   ]
+  },
+  "note": "standing from/to: the rank range the contract is offered in, rep = the reputation that rank starts at. payout \"calculated\": the server works it out, the records hold no amount. cooldown: as the record states it, no unit given (values fit minutes). completed: earlier contracts to finish first (count "
+ }
+}

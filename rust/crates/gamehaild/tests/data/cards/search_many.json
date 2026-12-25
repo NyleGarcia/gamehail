@@ -1,0 +1,83 @@
+{
+ "tool": "search",
+ "args": {
+  "query": "gladius"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "total": 109,
+  "rows": [
+   {
+    "kind": "ship",
+    "key": "AEGS_Gladius",
+    "name": "Aegis Gladius",
+    "maker": "AEGS",
+    "type": "Light Fighter"
+   },
+   {
+    "kind": "item",
+    "key": "Carryable_2H_SQ_gladius_model_1_stand_a",
+    "name": "Gladius Dunlevy Model",
+    "type": "Misc"
+   },
+   {
+    "kind": "ship",
+    "key": "AEGS_Gladius_Dunlevy",
+    "name": "Aegis Gladius Dunlevy",
+    "maker": "AEGS",
+    "type": "Light Fighter"
+   },
+   {
+    "kind": "ship",
+    "key": "AEGS_Gladius_Valiant",
+    "name": "Aegis Gladius Valiant",
+    "maker": "AEGS",
+    "type": "Light Fighter"
+   },
+   {
+    "kind": "item",
+    "key": "Controller_Flight_AEGS_Gladius_Blade_HND",
+    "name": "Gladius PHB Flight Blade",
+    "maker": "BRRA",
+    "type": "FlightController"
+   },
+   {
+    "kind": "item",
+    "key": "Controller_Flight_AEGS_Gladius_Blade_SPD",
+    "name": "Gladius TSB Flight Blade",
+    "maker": "BRRA",
+    "type": "FlightController"
+   },
+   {
+    "kind": "item",
+    "key": "Controller_Flight_AEGS_Gladius",
+    "name": "Gladius Standard Flight Blade",
+    "maker": "AEGS",
+    "type": "FlightController"
+   },
+   {
+    "kind": "item",
+    "key": "Controller_Flight_AEGS_Gladius_MM_322",
+    "name": "Gladius Standard Flight Blade",
+    "maker": "AEGS",
+    "type": "FlightController"
+   },
+   {
+    "kind": "item",
+    "key": "Controller_Flight_AEGS_Gladius_MM_High_Agility",
+    "name": "Gladius Standard Flight Blade",
+    "maker": "AEGS",
+    "type": "FlightController"
+   },
+   {
+    "kind": "item",
+    "key": "AEGS_CML_Decoy_Small",
+    "name": "Aegis Gladius - Decoy Launcher",
+    "maker": "AEGS",
+    "type": "WeaponDefensive"
+   }
+  ],
+  "nextCursor": "10"
+ }
+}

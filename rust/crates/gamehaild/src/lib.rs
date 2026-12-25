@@ -11,10 +11,13 @@ use std::{
 
 pub mod backend;
 pub mod bridge;
+pub mod card;
+pub mod cards;
 pub mod hotkeys;
 pub mod lab;
 pub mod mcp;
 pub mod names;
+pub mod obs;
 pub mod pipeline;
 pub mod prewarm;
 pub mod screen;

@@ -1,0 +1,101 @@
+{
+ "tool": "compare",
+ "args": {
+  "keys": [
+   "P8-AR Rifle",
+   "Model-K2 Rifle"
+  ]
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "items": [
+   {
+    "key": "behr_rifle_ballistic_02_civilian",
+    "name": "P8-AR Rifle",
+    "kind": "item"
+   },
+   {
+    "key": "asad_rifle_energy_01",
+    "name": "Model-K2 Rifle",
+    "kind": "item"
+   }
+  ],
+  "rows": {
+   "total": 32,
+   "rows": [
+    {
+     "field": "dps",
+     "values": [
+      176.25,
+      154
+     ]
+    },
+    {
+     "field": "alpha",
+     "values": [
+      45,
+      16.5
+     ]
+    },
+    {
+     "field": "fireRate",
+     "values": [
+      235,
+      560
+     ]
+    },
+    {
+     "field": "range",
+     "values": [
+      2300,
+      1100
+     ]
+    },
+    {
+     "field": "speed",
+     "values": [
+      1150,
+      550
+     ]
+    },
+    {
+     "field": "spread",
+     "values": [
+      4.5,
+      0.18
+     ]
+    },
+    {
+     "field": "ammoCapacity",
+     "values": [
+      15,
+      55
+     ]
+    },
+    {
+     "field": "mass",
+     "values": [
+      2.4,
+      3.2
+     ]
+    },
+    {
+     "field": "heatPerShot",
+     "values": [
+      0,
+      5
+     ]
+    },
+    {
+     "field": "burst.shots",
+     "values": [
+      15,
+      20
+     ]
+    }
+   ],
+   "nextCursor": "10"
+  }
+ }
+}

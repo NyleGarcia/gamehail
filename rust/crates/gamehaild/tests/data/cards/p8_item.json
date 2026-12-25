@@ -1,0 +1,187 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "P8-AR Rifle"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "behr_rifle_ballistic_02_civilian",
+   "name": "P8-AR Rifle",
+   "id": "53042ca6-a9ba-4b0e-8c36-a11a5f47feb9",
+   "type": "WeaponPersonal",
+   "subType": "Medium",
+   "manufacturer": "BEHR",
+   "unnamedTemplate": false,
+   "loot": {
+    "canLoot": true,
+    "rarity": "Common"
+   },
+   "tags": [
+    "Weapon/DamageType/Ballistic",
+    "Weapon/FPS/Stocked",
+    "Weapon/FPS/Stocked/Rifle",
+    "Weapon/FPS/Stocked/Rifle/P8AR/Civilian",
+    "Weapon/Global/Crosshair",
+    "Weapon/WeaponSize/S2"
+   ],
+   "ammoItems": [
+    "behr_rifle_ballistic_02_mag_civilian"
+   ]
+  },
+  "magazine": {
+   "name": "P8-AR Rifle Magazine (15 Cap)",
+   "key": "behr_rifle_ballistic_02_mag_civilian",
+   "rounds": 15,
+   "hint": "where_to_buy or how_to_obtain with this key"
+  },
+  "stats": {
+   "dataset": "game-weapons",
+   "collection": "fpsWeapons",
+   "record": {
+    "name": "P8-AR Rifle",
+    "recordName": "EntityClassDefinition.behr_rifle_ballistic_02_civilian",
+    "id": "53042ca6-a9ba-4b0e-8c36-a11a5f47feb9",
+    "class": "fps",
+    "nameKey": "item_Namebehr_rifle_ballistic_02_civilian",
+    "descriptionKey": "item_Descbehr_rifle_ballistic_02_civilian",
+    "type": "WeaponPersonal",
+    "subType": "Medium",
+    "size": 2,
+    "grade": 1,
+    "manufacturer": "BEHR",
+    "damageType": "physical",
+    "dps": 176.25,
+    "alpha": 45,
+    "fireRate": 235,
+    "range": 2300,
+    "speed": 1150,
+    "spread": 4.5,
+    "penetration": 0,
+    "ammoCapacity": 15,
+    "mass": 2.4,
+    "heatPerShot": 0,
+    "burst": {
+     "shots": 15,
+     "seconds": 3.83,
+     "damage": 675,
+     "limit": "magazine"
+    },
+    "sustainedDps": 176.25,
+    "volume": 13000,
+    "ammo": {
+     "recordName": "AmmoParams.behr_rifle_ballistic_02_ammo_civilian",
+     "magazine": "behr_rifle_ballistic_02_mag_civilian",
+     "speed": 1150,
+     "lifetime": 2,
+     "range": 2300,
+     "damage": {
+      "physical": 45
+     },
+     "damagePerShot": 45,
+     "penetration": 0,
+     "falloff": {
+      "physical": {
+       "minDistance": 50,
+       "perMeter": 0.1,
+       "floor": 40
+      }
+     },
+     "capacity": 15
+    },
+    "kind": "ranged"
+   },
+   "joined": [
+    {
+     "dataset": "game-fps-weapons",
+     "collection": "weapons"
+    }
+   ]
+  },
+  "crafted": {
+   "blueprint": {
+    "name": "P8-AR Rifle",
+    "record": "CraftingBlueprintRecord.BP_CRAFT_behr_rifle_ballistic_02_civilian"
+   },
+   "materials": [
+    {
+     "slot": "Frame",
+     "materials": [
+      "Stileron"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Stock",
+     "materials": [
+      "Hephaestanite"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Barrel",
+     "materials": [
+      "Iron"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    }
+   ],
+   "stats": [
+    {
+     "stat": "alpha",
+     "base": 45,
+     "q0": 41.63,
+     "q1000": 48.38,
+     "min": 41.63,
+     "max": 48.38,
+     "atMaterialLow": 45.01,
+     "atMaterialHigh": 48.38,
+     "from": [
+      "gpp_weapon_damage"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "fireRate",
+     "base": 235,
+     "q0": 206.8,
+     "q1000": 263.2,
+     "min": 206.8,
+     "max": 263.2,
+     "atMaterialLow": 235.05,
+     "atMaterialHigh": 263.2,
+     "from": [
+      "gpp_weapon_firerate"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "dps",
+     "base": 176.25,
+     "q0": 143.47,
+     "q1000": 212.21,
+     "min": 143.47,
+     "max": 212.21,
+     "atMaterialLow": 176.32,
+     "atMaterialHigh": 212.21,
+     "from": [
+      "gpp_weapon_damage",
+      "gpp_weapon_firerate"
+     ],
+     "estimated": false
+    }
+   ]
+  }
+ }
+}

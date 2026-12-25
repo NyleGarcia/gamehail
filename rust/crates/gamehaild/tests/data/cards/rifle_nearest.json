@@ -1,0 +1,289 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "K2 rifle"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "asad_rifle_energy_01",
+   "name": "Model-K2 Rifle",
+   "id": "20995f83-5951-4111-a5cb-e0ab16f54697",
+   "type": "WeaponPersonal",
+   "subType": "Medium",
+   "manufacturer": "ASD",
+   "unnamedTemplate": false,
+   "loot": {
+    "canLoot": true,
+    "rarity": "Common"
+   },
+   "tags": [
+    "Weapon/DamageType/Laser",
+    "Weapon/FPS/Stocked",
+    "Weapon/FPS/Stocked/Rifle",
+    "Weapon/FPS/Stocked/Rifle/Model-K2",
+    "Weapon/Global/Crosshair",
+    "Weapon/WeaponSize/S2"
+   ],
+   "ammoItems": [
+    "asad_rifle_energy_01_mag"
+   ]
+  },
+  "alsoMatches": [
+   {
+    "key": "asad_rifle_energy_01_lr03",
+    "name": "Model-K2 \"Dire Camo\" Rifle",
+    "kind": "item"
+   }
+  ],
+  "magazine": {
+   "name": "Model-K2 Rifle Battery (40 cap)",
+   "key": "asad_rifle_energy_01_mag",
+   "rounds": 55,
+   "hint": "where_to_buy or how_to_obtain with this key"
+  },
+  "stats": {
+   "dataset": "game-weapons",
+   "collection": "fpsWeapons",
+   "record": {
+    "name": "Model-K2 Rifle",
+    "recordName": "EntityClassDefinition.asad_rifle_energy_01",
+    "id": "20995f83-5951-4111-a5cb-e0ab16f54697",
+    "class": "fps",
+    "nameKey": "item_Nameasad_rifle_energy_01",
+    "descriptionKey": "item_Descasad_rifle_energy_01",
+    "type": "WeaponPersonal",
+    "subType": "Medium",
+    "size": 2,
+    "grade": 1,
+    "manufacturer": "ASD",
+    "damageType": "physical",
+    "dps": 154,
+    "alpha": 16.5,
+    "fireRate": 560,
+    "range": 1100,
+    "speed": 550,
+    "spread": 0.18,
+    "penetration": 0,
+    "ammoCapacity": 55,
+    "mass": 3.2,
+    "heatPerShot": 5,
+    "overheatTemperature": 100,
+    "coolingPerSecond": 10,
+    "overheatSeconds": 2.04,
+    "burst": {
+     "shots": 20,
+     "seconds": 2.14,
+     "damage": 330,
+     "limit": "heat"
+    },
+    "sustainedDps": 154,
+    "volume": 13000,
+    "ammo": {
+     "recordName": "AmmoParams.asad_rifle_energy_01_ammo",
+     "magazine": "asad_rifle_energy_01_mag",
+     "speed": 550,
+     "lifetime": 2,
+     "range": 1100,
+     "damage": {
+      "physical": 16.5
+     },
+     "damagePerShot": 16.5,
+     "penetration": 0,
+     "falloff": {
+      "physical": {
+       "minDistance": 40,
+       "perMeter": 0.05,
+       "floor": 10
+      }
+     },
+     "capacity": 55
+    },
+    "kind": "ranged"
+   },
+   "joined": [
+    {
+     "dataset": "game-fps-weapons",
+     "collection": "weapons"
+    }
+   ]
+  },
+  "crafted": {
+   "blueprint": {
+    "name": "Model-K2 Rifle",
+    "record": "CraftingBlueprintRecord.BP_CRAFT_asad_rifle_energy_01"
+   },
+   "materials": [
+    {
+     "slot": "Frame",
+     "materials": [
+      "Corundum"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Wiring",
+     "materials": [
+      "Copper"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Lenses",
+     "materials": [
+      "harvestable_mineral_1h_dolivine"
+     ],
+     "quality": [
+      201,
+      1000
+     ]
+    }
+   ],
+   "stats": [
+    {
+     "stat": "alpha",
+     "base": 16.5,
+     "q0": 15.26,
+     "q1000": 17.74,
+     "min": 15.26,
+     "max": 17.74,
+     "atMaterialLow": 15.76,
+     "atMaterialHigh": 17.74,
+     "from": [
+      "gpp_weapon_damage"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "fireRate",
+     "base": 560,
+     "q0": 492.8,
+     "q1000": 627.2,
+     "min": 492.8,
+     "max": 627.2,
+     "atMaterialLow": 560.11,
+     "atMaterialHigh": 627.2,
+     "from": [
+      "gpp_weapon_firerate"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "dps",
+     "base": 154,
+     "q0": 125.36,
+     "q1000": 185.42,
+     "min": 125.36,
+     "max": 185.42,
+     "atMaterialLow": 147.13,
+     "atMaterialHigh": 185.42,
+     "from": [
+      "gpp_weapon_firerate",
+      "gpp_weapon_damage"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "alpha",
+     "mode": "Rapid",
+     "base": 16.5,
+     "q0": 15.26,
+     "q1000": 17.74,
+     "min": 15.26,
+     "max": 17.74,
+     "atMaterialLow": 15.76,
+     "atMaterialHigh": 17.74,
+     "from": [
+      "gpp_weapon_damage"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "fireRate",
+     "mode": "Rapid",
+     "base": 560,
+     "q0": 492.8,
+     "q1000": 627.2,
+     "min": 492.8,
+     "max": 627.2,
+     "atMaterialLow": 560.11,
+     "atMaterialHigh": 627.2,
+     "from": [
+      "gpp_weapon_firerate"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "dps",
+     "mode": "Rapid",
+     "base": 154,
+     "q0": 125.36,
+     "q1000": 185.42,
+     "min": 125.36,
+     "max": 185.42,
+     "atMaterialLow": 147.13,
+     "atMaterialHigh": 185.42,
+     "from": [
+      "gpp_weapon_firerate",
+      "gpp_weapon_damage"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "alpha",
+     "mode": "Single",
+     "base": 16.5,
+     "q0": 15.26,
+     "q1000": 17.74,
+     "min": 15.26,
+     "max": 17.74,
+     "atMaterialLow": 15.76,
+     "atMaterialHigh": 17.74,
+     "from": [
+      "gpp_weapon_damage"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "fireRate",
+     "mode": "Single",
+     "base": 222,
+     "q0": 195.36,
+     "q1000": 248.64,
+     "min": 195.36,
+     "max": 248.64,
+     "atMaterialLow": 222.04,
+     "atMaterialHigh": 248.64,
+     "from": [
+      "gpp_weapon_firerate"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "dps",
+     "mode": "Single",
+     "base": 61.05,
+     "q0": 49.69,
+     "q1000": 73.5,
+     "min": 49.69,
+     "max": 73.5,
+     "atMaterialLow": 58.33,
+     "atMaterialHigh": 73.5,
+     "from": [
+      "gpp_weapon_firerate",
+      "gpp_weapon_damage"
+     ],
+     "estimated": false
+    }
+   ]
+  }
+ }
+}

@@ -276,6 +276,8 @@ pub struct OverlayConfig {
     pub font_size: u32,
     pub opacity: f64,
     pub hide_after_s: f64,
+    /// Whether the info card opens under an answer.
+    pub card: bool,
 }
 
 impl Default for OverlayConfig {
@@ -288,6 +290,7 @@ impl Default for OverlayConfig {
             font_size: 15,
             opacity: 0.92,
             hide_after_s: 20.0,
+            card: true,
         }
     }
 }
@@ -351,6 +354,27 @@ impl Default for LabConfig {
     }
 }
 
+/// `[obs]`: the pages a streaming program shows as browser sources (`docs/cards.md`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ObsConfig {
+    pub enabled: bool,
+    /// On 127.0.0.1, never on the network.
+    pub port: u16,
+    /// Only answers that were also spoken to the squad.
+    pub squad_only: bool,
+}
+
+impl Default for ObsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            port: 47811,
+            squad_only: false,
+        }
+    }
+}
+
 /// The whole config after layering.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Config {
@@ -366,6 +390,7 @@ pub struct Config {
     pub ui: UiConfig,
     pub games: GamesConfig,
     pub lab: LabConfig,
+    pub obs: ObsConfig,
     /// Screenshots and generated `mcp-<id>.json` files. Default `/tmp/gamehail`.
     pub work_dir: PathBuf,
 }
@@ -449,6 +474,7 @@ pub fn from_layers(
         ui: section(&layers, "ui")?,
         games: section(&layers, "games")?,
         lab: section(&layers, "lab")?,
+        obs: section(&layers, "obs")?,
         profile,
         work_dir,
     })

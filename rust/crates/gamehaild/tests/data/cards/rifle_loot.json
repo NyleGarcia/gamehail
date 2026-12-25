@@ -1,0 +1,151 @@
+{
+ "tool": "where_found",
+ "args": {
+  "item": "Model-K2 Rifle",
+  "limit": 40
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "item": {
+     "key": "asad_rifle_energy_01",
+     "name": "Model-K2 Rifle"
+    },
+    "loot": {
+     "canLoot": true,
+     "rarity": "Common"
+    },
+    "areas": {
+     "total": 100,
+     "rows": [
+      {
+       "area": "lootgeneration slotpreset asddelving",
+       "place": null,
+       "spawnPoint": "Weapons Medium Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Weapons",
+       "size": "Medium",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.03573878610739645
+      },
+      {
+       "area": "lootgeneration slotpreset generic",
+       "place": null,
+       "spawnPoint": "Weapons Medium Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Weapons",
+       "size": "Medium",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.03573878610739645
+      },
+      {
+       "area": "lootgeneration slotpreset kaboos",
+       "place": null,
+       "spawnPoint": "Weapons Medium Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Weapons",
+       "size": "Medium",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.03573878610739645
+      },
+      {
+       "area": "lootgeneration slotpreset orbageddon",
+       "place": null,
+       "spawnPoint": "Weapons Medium Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Weapons",
+       "size": "Medium",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.03573878610739645
+      },
+      {
+       "area": "lootgeneration slotpreset stormbreaker",
+       "place": null,
+       "spawnPoint": "Weapons Medium Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Weapons",
+       "size": "Medium",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.03573878610739645
+      },
+      {
+       "area": "lootgeneration multislotpreset derelict",
+       "place": null,
+       "spawnPoint": "Reward",
+       "kind": "loot",
+       "container": "Large Container",
+       "contents": null,
+       "size": null,
+       "rarity": "Reward",
+       "slotShare": 1,
+       "oddsPerBox": 0.023621059240862663
+      },
+      {
+       "area": "lootgeneration multislotpreset derelict small",
+       "place": null,
+       "spawnPoint": "Reward",
+       "kind": "loot",
+       "container": "Large Container",
+       "contents": null,
+       "size": null,
+       "rarity": "Reward",
+       "slotShare": 1,
+       "oddsPerBox": 0.023621059240862663
+      },
+      {
+       "area": "lootgeneration multislotpreset stations",
+       "place": null,
+       "spawnPoint": "Reward",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": null,
+       "size": null,
+       "rarity": "Reward",
+       "slotShare": 1,
+       "oddsPerBox": 0.022987595414959316
+      },
+      {
+       "area": "v3slotpreset asddelving",
+       "place": null,
+       "spawnPoint": "Weapons Rack Popular Weapons Uncommon",
+       "kind": "fixed",
+       "container": "weapon_rack_1_asad_rifle_common_001",
+       "contents": "Specific WeaponsRack WeaponsRack_PopularWeapons",
+       "size": null,
+       "rarity": "Uncommon",
+       "slotShare": 0.01639344262295082,
+       "oddsPerBox": 0.01639344262295082
+      },
+      {
+       "area": "v3slotpreset asddelving sciencewing",
+       "place": null,
+       "spawnPoint": "Weapons Rack Popular Weapons Uncommon",
+       "kind": "fixed",
+       "container": "weapon_rack_1_asad_rifle_common_001",
+       "contents": "Specific WeaponsRack WeaponsRack_PopularWeapons",
+       "size": null,
+       "rarity": "Uncommon",
+       "slotShare": 0.01639344262295082,
+       "oddsPerBox": 0.01639344262295082
+      }
+     ],
+     "nextCursor": "40"
+    }
+   }
+  ],
+  "note": "odds are rough: an even pick inside a loot pool is assumed, not stated by the game data"
+ }
+}

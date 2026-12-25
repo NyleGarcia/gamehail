@@ -1,0 +1,26 @@
+{
+ "tool": "scan_signature",
+ "args": {
+  "ore": "Quantainium"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "total": 1,
+  "signatures": [
+   {
+    "signature": 3170,
+    "kind": "ship",
+    "tier": "Legendary",
+    "names": [
+     "Quantainium (Raw)"
+    ],
+    "holds": [
+     "Quantainium",
+     "Beryl"
+    ]
+   }
+  ],
+  "note": "one rock's RS signature; a cluster shows a multiple of it. Plain deposits share 4000 and the asteroid types 4700 to 4900: those rows do not tell the ore"
+ }
+}

@@ -47,7 +47,7 @@ log = logging.getLogger(__name__)
 PROTOCOL = 2
 
 #: Event kinds an engine only sends to a subscriber that asks for them.
-EXTRA_EVENTS = ("key", "level", "changed")
+EXTRA_EVENTS = ("key", "level", "changed", "card")
 
 #: The seven kinds of the pipeline queue, which every subscriber gets.
 CORE_EVENTS = ("status", "answer", "append", "hide", "move_overlay", "show_last", "quit")
@@ -115,6 +115,8 @@ class Status:
     engine: str = ""  # "gamehaild"; LocalEngine says "python"
     protocol: int = 1
     config: str = ""  # the config file the engine runs on; "" if it does not say
+    # Address of the pages for OBS, `failed: <why>`, or "" while they are off.
+    obs: str = ""
 
     @classmethod
     def from_reply(cls, reply: dict[str, Any]) -> Status:
@@ -337,7 +339,7 @@ def adopt_config(cfg, fresh) -> None:
     """
     fixed = {("overlay", "enabled"), ("ui", "tray")}
     for section in ("backend", "hotkeys", "stt", "tts", "screen", "overlay", "ui", "games",
-                    "lab"):
+                    "lab", "obs"):
         old, new = getattr(cfg, section), getattr(fresh, section)
         for f in dataclasses.fields(old):
             if (section, f.name) not in fixed:
@@ -646,6 +648,7 @@ class SocketEngine(EngineClient):
         self._level_at = 0.0
         self._streaming = False  # an answer is open: "answer ''" seen, its close not yet
         self._replayed = False  # a "» question" was replayed: its "answer ''" may be past
+        self._early_card = ""  # came while `_replayed`
         self._quitting = False  # the engine agreed to quit: its going away ends this UI too
         self._announced = ""  # the last `engine` event queued
         self._sock: socket.socket | None = None
@@ -788,7 +791,7 @@ class SocketEngine(EngineClient):
             self._status = status
             self._granted = frozenset(reply.get("events") or ())
             self._key_held = status.key_held
-            self._level, self._streaming = None, False
+            self._level, self._streaming, self._early_card = None, False, ""
             self._replayed = status.state.startswith("»")
             self._connected = True
         self._announce("online")
@@ -844,10 +847,16 @@ class SocketEngine(EngineClient):
         if self._replayed:
             # Attached to a question already being answered. If its opening event went by
             # before we came, the overlay would keep the answer behind "Thinking…".
+            if kind == "card":  # the one that is up, sent on attaching
+                self._early_card = payload
+                return
             self._replayed = False
             if kind in ("append", "status") or (kind == "answer" and payload):
                 self._streaming = True
                 self.events.put(("answer", ""))
+            if self._early_card:  # after what opens its answer, or it would go with that
+                self.events.put(("card", self._early_card))
+                self._early_card = ""
         with self._lock:
             state = self._status.state
             if kind == "status":

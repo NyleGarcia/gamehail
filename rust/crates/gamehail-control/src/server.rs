@@ -32,8 +32,8 @@ use crate::{
     client::connect_timeout,
     events::EventBus,
     protocol::{
-        Action, Command, Devices, LabPage, MicResult, MicTest, Reloaded, Reply, Sample,
-        SampleResult, ShowLast, Status, SubscribeOptions, Surface, UNSUPPORTED,
+        Action, Command, Devices, Event, EventKind, LabPage, MicResult, MicTest, Reloaded, Reply,
+        Sample, SampleResult, ShowLast, Status, SubscribeOptions, Surface, UNSUPPORTED,
     },
 };
 
@@ -91,6 +91,11 @@ pub trait Engine: Send + Sync + 'static {
     }
 
     fn status(&self) -> Status;
+
+    /// The `card` event a new subscriber to that kind starts with: the card that is up.
+    fn card(&self) -> Option<Event> {
+        None
+    }
 
     // -- phase 2: what a detached UI needs --------------------------------------------
 
@@ -358,6 +363,11 @@ fn stream_events(
     send_line(stream, reply.to_line())?;
     if matches!(reply, Reply::Error(_)) {
         return Ok(());
+    }
+    if options.events.contains(&EventKind::Card)
+        && let Some(card) = engine.card()
+    {
+        send_line(stream, serde_json::to_string(&card)?)?;
     }
     // Nothing is read from an observer from here on, so it may close its sending side and
     // listen. A UI counts as a surface while it is subscribed, so its hanging up has to be

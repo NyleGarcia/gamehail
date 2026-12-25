@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-EXTRAS = ("key", "level", "changed")
+EXTRAS = ("key", "level", "changed", "card")
 FIELDS = {  # command -> the fields the contract gives it
     "press": {"action"}, "release": {"action"}, "ask": {"text", "route", "channels"},
     "cancel": {"speech_only"}, "reset": set(), "mute": {"on"}, "move-overlay": set(),

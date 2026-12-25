@@ -107,7 +107,7 @@ def test_a_ui_that_starts_first_waits_for_the_engine(rig):
     rig.wait(*ONLINE)
     assert rig.client.connected and rig.client.status().engine == "gamehaild"
     assert rig.engine.seen[0] == {"cmd": "subscribe", "ui": "overlay",
-                                  "events": ["key", "level", "changed"]}
+                                  "events": ["key", "level", "changed", "card"]}
 
 
 def test_an_engine_that_dies_while_listening_leaves_nothing_on_screen(rig):
@@ -159,6 +159,18 @@ def test_attached_before_the_answer_opens_it_is_not_opened_twice(rig):
     rig.engine.emit("answer", "")
     rig.engine.emit("append", "Area")
     rig.wait(("answer", ""), ("append", "Area"))
+
+
+def test_the_card_that_is_up_when_attaching_comes_after_what_opens_its_answer(rig):
+    rig.engine.start()
+    rig.engine.state["state"] = "» where is it"
+    rig.client.start()
+    rig.wait(*ONLINE, ("status", "» where is it"))
+    rig.engine.emit("card", '{"name": "It"}')
+    rig.engine.emit("append", "Over ")
+    rig.wait(("answer", ""), ("card", '{"name": "It"}'), ("append", "Over "))
+    rig.engine.emit("card", "")
+    rig.wait(("card", ""))
 
 
 def test_a_frozen_engine_is_noticed_and_said(rig, monkeypatch):

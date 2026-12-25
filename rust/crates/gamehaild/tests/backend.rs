@@ -702,7 +702,7 @@ print(json.dumps([out, _compose("q", None), _compose("q", [Path("/a.jpg"), Path(
 }
 
 // -- what a turn looked up (tests/test_lab.py) -------------------------------
-/// The calls handed over on the last chunk of a turn that made this one.
+/// The calls handed over with the first words of a turn that made this one.
 fn calls_of(name: &str, is_error: bool) -> Vec<gamehaild::backend::ToolCall> {
     let events = [
         json!({"type": "assistant", "message": {"content": [
@@ -714,22 +714,19 @@ fn calls_of(name: &str, is_error: bool) -> Vec<gamehaild::backend::ToolCall> {
         result("Yes."),
     ];
     let mut parser = TurnParser::new();
-    let mut last = None;
+    let mut chunks = Vec::new();
     for event in events {
         if let (_, gamehaild::backend::Step::Chunk(chunk)) = parser.line(&event.to_string()) {
-            assert!(last.is_none(), "nothing after the last chunk");
-            if chunk.last {
-                last = Some(chunk.calls);
-            } else {
-                assert!(chunk.calls.is_empty());
-            }
+            chunks.push(chunk);
         }
     }
-    last.unwrap()
+    let [first, last] = chunks.try_into().unwrap();
+    assert!(last.last && last.calls.is_empty(), "handed over once");
+    first.calls
 }
 
 #[test]
-fn successful_mcp_calls_come_with_the_last_chunk() {
+fn successful_mcp_calls_come_with_the_first_words() {
     let calls = calls_of("mcp__codex__item", false);
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].name, "mcp__codex__item");

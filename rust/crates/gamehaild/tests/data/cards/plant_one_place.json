@@ -1,0 +1,39 @@
+{
+ "tool": "where_found",
+ "args": {
+  "item": "Pouchweed"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "item": {
+     "key": "Harvestable_Pouchweed",
+     "name": "Pouchweed"
+    },
+    "loot": {
+     "rarity": "Common"
+    },
+    "areas": {
+     "total": 0,
+     "rows": []
+    },
+    "harvested": [
+     {
+      "body": "Nyx I",
+      "system": "Nyx",
+      "key": "Nyx1",
+      "from": "planet file",
+      "grounds": [
+       "Stagnant Water"
+      ],
+      "density": 100
+     }
+    ]
+   }
+  ],
+  "note": "odds are rough: an even pick inside a loot pool is assumed, not stated by the game data"
+ }
+}

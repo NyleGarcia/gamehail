@@ -1,0 +1,377 @@
+{
+ "tool": "contract",
+ "args": {
+  "query": "bounty"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "contracts": {
+   "total": 141,
+   "rows": [
+    {
+     "title": "Alliance Aid: Hauler Hunters",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 300,
+        "of": [
+         "Alliance Aid: Attempted Cargo Theft",
+         "Alliance Aid: Stop Cargo Heist",
+         "Alliance Aid: Thwart Cargo-jacking"
+        ],
+        "more": 10
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "scenarioProgress": [
+       {
+        "points": 225,
+        "scenario": "cleanair_scenario"
+       }
+      ]
+     },
+     "unlocks": {
+      "contracts": [
+       "Alliance Aid: Stop Cargo Heist",
+       "Alliance Aid: Thwart Cargo-jacking",
+       "Alliance Aid: Resource Raiders"
+      ],
+      "more": 6
+     },
+     "where": [
+      "Nyx"
+     ]
+    },
+    {
+     "title": "Alliance Aid: Resource Raiders",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 150,
+        "of": [
+         "Alliance Aid: Attempted Cargo Theft",
+         "Alliance Aid: Stop Cargo Heist",
+         "Alliance Aid: Thwart Cargo-jacking"
+        ],
+        "more": 10
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "scenarioProgress": [
+       {
+        "points": 150,
+        "scenario": "cleanair_scenario"
+       }
+      ]
+     },
+     "unlocks": {
+      "contracts": [
+       "Alliance Aid: Stop Cargo Heist",
+       "Alliance Aid: Thwart Cargo-jacking",
+       "Alliance Aid: Hauler Hunters"
+      ],
+      "more": 6
+     },
+     "where": [
+      "Nyx"
+     ]
+    },
+    {
+     "title": "Alliance Aid: Supply Thief",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      }
+     },
+     "gives": {
+      "payout": "calculated",
+      "scenarioProgress": [
+       {
+        "points": 75,
+        "scenario": "cleanair_scenario"
+       }
+      ]
+     },
+     "unlocks": {
+      "contracts": [
+       "Alliance Aid: Stop Cargo Heist",
+       "Alliance Aid: Thwart Cargo-jacking",
+       "Alliance Aid: Resource Raiders"
+      ],
+      "more": 7
+     },
+     "where": [
+      "Nyx"
+     ]
+    },
+    {
+     "title": "Capture Arlington Gang Leader Maltrox Arlington",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Eckhart Security Job Op",
+         "Security Contractor Evaluation",
+         "New Opportunity - Ambush Strike"
+        ]
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": 500
+       },
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": -250
+       }
+      ]
+     },
+     "onceOnly": true
+    },
+    {
+     "title": "Capture Arlington Gang Member Kass Dent",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Eckhart Security Job Op",
+         "Security Contractor Evaluation",
+         "New Opportunity - Ambush Strike"
+        ]
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": 500
+       },
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": -250
+       }
+      ]
+     },
+     "onceOnly": true
+    },
+    {
+     "title": "Capture Arlington Gang Member Les Arlington",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Eckhart Security Job Op",
+         "Security Contractor Evaluation",
+         "New Opportunity - Ambush Strike"
+        ]
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": 500
+       },
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": -250
+       }
+      ]
+     },
+     "onceOnly": true
+    },
+    {
+     "title": "Capture Arlington Gang Member Nicks Cantwell",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Eckhart Security Job Op",
+         "Security Contractor Evaluation",
+         "New Opportunity - Ambush Strike"
+        ]
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": 500
+       },
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": -250
+       }
+      ]
+     },
+     "onceOnly": true
+    },
+    {
+     "title": "Capture Arlington Gang Member Oslo Arlington",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Eckhart Security Job Op",
+         "Security Contractor Evaluation",
+         "New Opportunity - Ambush Strike"
+        ]
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": 500
+       },
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": -250
+       }
+      ]
+     },
+     "onceOnly": true
+    },
+    {
+     "title": "Capture Arlington Gang Member Sam ‘Weepy’ Arlington",
+     "contractor": "Eckhart Security",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Eckhart Security Job Op",
+         "Security Contractor Evaluation",
+         "New Opportunity - Ambush Strike"
+        ]
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": 500
+       },
+       {
+        "faction": "Eckhart Security",
+        "scope": "Affinity",
+        "amount": -250
+       }
+      ]
+     },
+     "onceOnly": true
+    },
+    {
+     "title": "Escapee Bounty Assignment: ~mission(TargetName)",
+     "contractor": "Northrock Service Group",
+     "type": "bountyhunter",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Pro Tem Suspect Apprehension",
+         "Pro Tem Escapee Bounty Contract"
+        ]
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated"
+     }
+    }
+   ],
+   "nextCursor": "10"
+  },
+  "note": "standing from/to: the rank range the contract is offered in, rep = the reputation that rank starts at. payout \"calculated\": the server works it out, the records hold no amount. cooldown: as the record states it, no unit given (values fit minutes). completed: earlier contracts to finish first (count "
+ }
+}

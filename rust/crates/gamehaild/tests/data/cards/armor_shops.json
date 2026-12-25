@@ -1,0 +1,96 @@
+{
+ "tool": "where_to_buy",
+ "args": {
+  "item": "ADP Core"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "item": {
+     "key": "cds_legacy_armor_heavy_core_01_01_01",
+     "name": "ADP Core"
+    },
+    "shops": {
+     "total": 11,
+     "rows": [
+      {
+       "terminal": "Tammany and Sons",
+       "location": "Lorville, Hurston, Stanton",
+       "priceBuy": 5409,
+       "updated": "2026-09-12",
+       "stale": true
+      },
+      {
+       "terminal": "FPS Armor Pyro Gateway (Stanton)",
+       "location": "Pyro Gateway, Stanton",
+       "priceBuy": 5409,
+       "updated": "2026-12-23",
+       "stale": false
+      },
+      {
+       "terminal": "Cubby Area 18",
+       "location": "Area 18, ArcCorp, Stanton",
+       "priceBuy": 5693,
+       "updated": "2026-12-19",
+       "stale": false
+      },
+      {
+       "terminal": "FPS Armor Terra Gateway (Stanton)",
+       "location": "Terra Gateway, Stanton",
+       "priceBuy": 5693,
+       "updated": "2026-12-04",
+       "stale": false
+      },
+      {
+       "terminal": "FPS Armor Nyx Gateway (Stanton)",
+       "location": "Nyx Gateway, Stanton",
+       "priceBuy": 5693,
+       "updated": "2026-11-18",
+       "stale": true
+      },
+      {
+       "terminal": "FPS Armor Stanton Gateway (Pyro)",
+       "location": "Stanton Gateway, Pyro",
+       "priceBuy": 5693,
+       "updated": "2026-09-07",
+       "stale": true
+      },
+      {
+       "terminal": "FPS Armor Pyro Gateway (Nyx)",
+       "location": "Pyro Gateway, Nyx",
+       "priceBuy": 5693,
+       "updated": "2026-12-02",
+       "stale": false
+      },
+      {
+       "terminal": "FPS Armor Stanton Gateway (Nyx)",
+       "location": "Stanton Gateway, Nyx",
+       "priceBuy": 5693,
+       "updated": "2026-11-28",
+       "stale": false
+      },
+      {
+       "terminal": "FPS Armor Nyx Gateway (Pyro)",
+       "location": "Nyx Gateway, Pyro",
+       "priceBuy": 5693,
+       "updated": "2026-12-24",
+       "stale": false
+      },
+      {
+       "terminal": "FPS Armor MIC-L4",
+       "location": "MIC-L4 Red Crossroads Station, microTech Lagrange Point 4, Stanton",
+       "priceBuy": 5705,
+       "updated": "2026-11-18",
+       "stale": true
+      }
+     ],
+     "nextCursor": "10"
+    }
+   }
+  ],
+  "source": "UEX (player-reported), not game files"
+ }
+}

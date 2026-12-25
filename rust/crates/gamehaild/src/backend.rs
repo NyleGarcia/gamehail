@@ -57,7 +57,8 @@ pub struct ToolCall {
 pub struct Chunk {
     pub text: String,
     pub last: bool,
-    /// On the last chunk: the turn's successful MCP calls, oldest first.
+    /// The MCP calls that have worked since the chunk before, oldest first: those an answer
+    /// was made from come with its first words. Each comes once.
     pub calls: Vec<ToolCall>,
 }
 
@@ -248,7 +249,7 @@ impl TurnParser {
         (Some(event), step)
     }
 
-    /// The MCP calls that have worked in this turn, oldest first.
+    /// The MCP calls that have worked and were not handed over yet, oldest first.
     pub fn take_calls(&mut self) -> Vec<ToolCall> {
         std::mem::take(&mut self.log.calls)
     }
@@ -265,7 +266,8 @@ impl TurnParser {
                     self.streamed = true;
                     return Step::Chunk(Chunk {
                         text: text.to_owned(),
-                        ..Chunk::default()
+                        last: false,
+                        calls: self.take_calls(),
                     });
                 }
                 Step::Skip
@@ -290,7 +292,7 @@ impl TurnParser {
     }
 }
 
-/// Keeps a turn's successful MCP calls (`_CallLog`), for Open Lab Page.
+/// Keeps a turn's successful MCP calls (`_CallLog`), for Open Lab Page and the info card.
 #[derive(Debug, Default)]
 struct CallLog {
     /// tool_use id -> name and arguments, until the result arrives.

@@ -1,0 +1,146 @@
+{
+ "tool": "uex_commodity_prices",
+ "args": {
+  "commodity": "Laranite"
+ },
+ "result": {
+  "for": "Laranite",
+  "prices": {
+   "total": 26,
+   "rows": [
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "TDD - Trade and Development Division - Commons - New Babbage",
+     "star_system_name": "Stanton",
+     "planet_name": "MicroTech",
+     "price_sell": 9100,
+     "scu_buy": 0,
+     "scu_sell_stock": 882,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798172215
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "TDD - Trade and Development Division - Cloudview Center - Orison",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "price_sell": 9100,
+     "scu_buy": 0,
+     "scu_sell_stock": 430,
+     "scu_sell": 1003,
+     "status_buy": 0,
+     "status_sell": 3,
+     "date_modified": 1798112889
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "TDD - Trade and Development Division - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 8900,
+     "scu_buy": 0,
+     "scu_sell_stock": 48,
+     "scu_sell": 336,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798188512
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "CBD - Central Business District - Lorville",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "price_sell": 8700,
+     "scu_buy": 0,
+     "scu_sell_stock": 1229,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798104587
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "Admin - Ruin Station",
+     "star_system_name": "Pyro",
+     "planet_name": "Terminus",
+     "price_sell": 8700,
+     "scu_buy": 0,
+     "scu_sell_stock": 1,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798186878
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "Admin - Patch City",
+     "star_system_name": "Pyro",
+     "planet_name": "Bloom",
+     "price_sell": 8700,
+     "scu_buy": 0,
+     "scu_sell_stock": 352,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798067624
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "Admin - Starlight Service",
+     "star_system_name": "Pyro",
+     "planet_name": "Bloom",
+     "price_sell": 8700,
+     "scu_buy": 0,
+     "scu_sell_stock": 299,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798058584
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "Admin - Endgame",
+     "star_system_name": "Pyro",
+     "planet_name": "Pyro IV",
+     "price_sell": 8700,
+     "scu_buy": 0,
+     "scu_sell_stock": 701,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798091041
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "Admin - Gaslight",
+     "star_system_name": "Pyro",
+     "planet_name": "Pyro V",
+     "price_sell": 8700,
+     "scu_buy": 0,
+     "scu_sell_stock": 219,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798101545
+    },
+    {
+     "commodity_name": "Laranite",
+     "terminal_name": "Admin - Rat's Nest",
+     "star_system_name": "Pyro",
+     "planet_name": "Pyro V",
+     "price_sell": 8700,
+     "scu_buy": 0,
+     "scu_sell_stock": 493,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798158328
+    }
+   ],
+   "nextCursor": "10"
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

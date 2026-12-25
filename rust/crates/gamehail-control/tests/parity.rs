@@ -116,6 +116,11 @@ const CONFIGS: &[(&str, &str, &str, Option<&str>)] = &[
         [overlay]
         opacity = 1
         margin = 0
+        card = false
+        [obs]
+        enabled = true
+        port = 1234
+        squad_only = true
         [ui]
         tray = false
         [games]

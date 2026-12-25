@@ -1,0 +1,145 @@
+{
+ "tool": "uex_commodity_prices",
+ "args": {
+  "commodity": "Quantainium"
+ },
+ "result": {
+  "for": "Quantainium",
+  "prices": {
+   "total": 14,
+   "rows": [
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "TDD - Trade and Development Division - Cloudview Center - Orison",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "price_sell": 170000,
+     "scu_buy": 0,
+     "scu_sell_stock": 13,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798113481
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "ArcCorp Mining Area 141",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "price_sell": 170000,
+     "scu_buy": 0,
+     "scu_sell_stock": 3,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798170504
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "Fallow Field",
+     "star_system_name": "Pyro",
+     "planet_name": "Pyro IV",
+     "price_sell": 170000,
+     "scu_buy": 0,
+     "scu_sell_stock": 15,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798007671
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "Canard View",
+     "star_system_name": "Pyro",
+     "planet_name": "Terminus",
+     "price_sell": 170000,
+     "scu_buy": 0,
+     "scu_sell_stock": 4,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1797197330
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "Ashland",
+     "star_system_name": "Pyro",
+     "planet_name": "Pyro V",
+     "price_sell": 160000,
+     "scu_buy": 0,
+     "scu_sell_stock": 5,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798107536
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "The Golden Riviera",
+     "star_system_name": "Pyro",
+     "planet_name": "Bloom",
+     "price_sell": 160000,
+     "scu_buy": 0,
+     "scu_sell_stock": 7,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798122127
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "TDD - Trade and Development Division - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 150000,
+     "scu_buy": 0,
+     "scu_sell_stock": 6,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798188606
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "TDD - Trade and Development Division - Commons - New Babbage",
+     "star_system_name": "Stanton",
+     "planet_name": "MicroTech",
+     "price_sell": 150000,
+     "scu_buy": 0,
+     "scu_sell_stock": 1,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798096395
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "CBD - Central Business District - Lorville",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "price_sell": 150000,
+     "scu_buy": 0,
+     "scu_sell_stock": 2,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798104685
+    },
+    {
+     "commodity_name": "Quantainium",
+     "terminal_name": "Admin - Stanton Gateway (Nyx)",
+     "star_system_name": "Nyx",
+     "price_sell": 150000,
+     "scu_buy": 0,
+     "scu_sell_stock": 27,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798090688
+    }
+   ],
+   "nextCursor": "10"
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

@@ -30,6 +30,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from .config import OverlayConfig
 from .ui import theme
+from .ui.infocard import InfoCard
 
 log = logging.getLogger(__name__)
 
@@ -405,6 +406,7 @@ class Overlay(QtWidgets.QWidget):
         self.setWindowTitle("gamehail-overlay")
 
         self.panel = Panel(cfg, self)
+        self.card = InfoCard(self, cfg)  # a window of its own, see there
         self.status = self.panel.title
         self.body = self.panel.body
 
@@ -485,10 +487,12 @@ class Overlay(QtWidgets.QWidget):
         if not (self._waved_off and state in ("answer", "thinking")):
             self._waved_off = False
             self.show()
+        self.card.sync(state)
 
     def hideEvent(self, event: QtGui.QHideEvent) -> None:
         self._meter_timer.stop()
         self._wait_timer.stop()
+        self.card.hide()
         super().hideEvent(event)
 
     def apply_config(self, corner_changed: bool = False) -> None:
@@ -497,6 +501,7 @@ class Overlay(QtWidgets.QWidget):
             self._user_moved = False
         self._place()
         self.panel.update()
+        self.card.sync(self.panel.state)
 
     def mousePressEvent(self, event: QtGui.QMouseEvent) -> None:
         if event.button() == QtCore.Qt.MouseButton.RightButton:
@@ -520,6 +525,7 @@ class Overlay(QtWidgets.QWidget):
         # which arrives as an enter: the box is in place, so the move box can go.
         if self._dragged:
             self._dragged = False
+            self.card.sync(self.panel.state, again=True)
             if self.panel.state == "move":
                 self._hide_timer.start(DROPPED_MS)
         super().enterEvent(event)
@@ -541,7 +547,10 @@ class Overlay(QtWidgets.QWidget):
 
     # -- events ------------------------------------------------------------
     def handle(self, kind: str, payload: str) -> None:
-        if kind == "status":
+        self.card.follow(kind, payload)
+        if kind == "card":
+            self.card.sync(self.panel.state)
+        elif kind == "status":
             self.show_status(payload)
         elif kind == "append":
             if not self._open:

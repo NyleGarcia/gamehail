@@ -1,0 +1,106 @@
+{
+ "tool": "where_to_buy",
+ "args": {
+  "item": "CF-337 Panther"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 2,
+  "results": [
+   {
+    "item": {
+     "key": "KLWE_LaserRepeater_S3",
+     "name": "CF-337 Panther Repeater"
+    },
+    "shops": {
+     "total": 29,
+     "rows": [
+      {
+       "terminal": "CenterMass Area 18",
+       "location": "Area 18, ArcCorp, Stanton",
+       "priceBuy": 36308,
+       "updated": "2026-12-19",
+       "stale": false
+      },
+      {
+       "terminal": "CenterMass New Babbage",
+       "location": "New Babbage, MicroTech, Stanton",
+       "priceBuy": 36308,
+       "updated": "2026-12-19",
+       "stale": false
+      },
+      {
+       "terminal": "Ship Weapons Pyro Gateway (Stanton)",
+       "location": "Pyro Gateway, Stanton",
+       "priceBuy": 40580,
+       "updated": "2026-12-23",
+       "stale": false
+      },
+      {
+       "terminal": "Ship Weapons Baijini",
+       "location": "Baijini Point, ArcCorp, Stanton",
+       "priceBuy": 42715,
+       "updated": "2026-12-19",
+       "stale": false
+      },
+      {
+       "terminal": "Ship Weapons ARC-L2",
+       "location": "ARC-L2 Lively Pathway Station, ArcCorp Lagrange Point 2, Stanton",
+       "priceBuy": 42715,
+       "updated": "2026-12-03",
+       "stale": false
+      },
+      {
+       "terminal": "Ship Weapons ARC-L3",
+       "location": "ARC-L3 Modern Express Station, ArcCorp Lagrange Point 3, Stanton",
+       "priceBuy": 42715,
+       "updated": "2026-12-03",
+       "stale": false
+      },
+      {
+       "terminal": "Ship Weapons ARC-L5",
+       "location": "ARC-L5 Yellow Core Station, ArcCorp Lagrange Point 5, Stanton",
+       "priceBuy": 42715,
+       "updated": "2026-11-19",
+       "stale": true
+      },
+      {
+       "terminal": "Ship Weapons HUR-L4",
+       "location": "HUR-L4 Melodic Fields Station, Hurston Lagrange Point 4, Stanton",
+       "priceBuy": 42715,
+       "updated": "2026-12-03",
+       "stale": false
+      },
+      {
+       "terminal": "Ship Weapons Seraphim",
+       "location": "Seraphim Station, Crusader, Stanton",
+       "priceBuy": 42715,
+       "updated": "2026-12-22",
+       "stale": false
+      },
+      {
+       "terminal": "Ship Weapons MIC-L3",
+       "location": "MIC-L3 Endless Odyssey Station, microTech Lagrange Point 3, Stanton",
+       "priceBuy": 42715,
+       "updated": "2026-11-18",
+       "stale": true
+      }
+     ],
+     "nextCursor": "10"
+    }
+   },
+   {
+    "item": {
+     "key": "KLWE_LaserRepeater_S3_mr01",
+     "name": "CF-337 Panther \"Hazard-Zone\" Repeater"
+    },
+    "shops": {
+     "total": 0,
+     "rows": []
+    }
+   }
+  ],
+  "source": "UEX (player-reported), not game files"
+ }
+}

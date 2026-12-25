@@ -1,0 +1,61 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "Pembroke Armor Core"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "clda_utility_heavy_backpack_02_01_01",
+   "name": "Pembroke Backpack RSI Ivory Edition",
+   "id": "7217e929-f89a-4f91-9a14-1fbd0cbd7a53",
+   "type": "Char_Armor_Backpack",
+   "subType": "Personal",
+   "manufacturer": "CLDA",
+   "unnamedTemplate": false,
+   "loot": {
+    "canLoot": true,
+    "rarity": "Common"
+   },
+   "tags": [],
+   "ammoItems": null
+  },
+  "inexact": {
+   "asked": "Pembroke Armor Core",
+   "used": {
+    "key": "clda_utility_heavy_backpack_02_01_01",
+    "name": "Pembroke Backpack RSI Ivory Edition"
+   },
+   "others": [
+    {
+     "key": "clda_utility_heavy_helmet_01_01_01",
+     "name": "Pembroke Helmet",
+     "kind": "item"
+    }
+   ],
+   "note": "no item or ship named \"Pembroke Armor Core\"; this answer is about the closest match, Pembroke Backpack RSI Ivory Edition (clda_utility_heavy_backpack_02_01_01). If that is not the one meant, use one of `others` or the search tool."
+  },
+  "stats": {
+   "dataset": "game-armor",
+   "collection": "armor",
+   "record": {
+    "name": "Pembroke Backpack RSI Ivory Edition",
+    "recordName": "EntityClassDefinition.clda_utility_heavy_backpack_02_01_01",
+    "id": "7217e929-f89a-4f91-9a14-1fbd0cbd7a53",
+    "slot": "Backpack",
+    "weight": "Personal",
+    "manufacturer": "CLDA",
+    "grade": 1,
+    "mass": 6.6,
+    "temperatureMin": -75,
+    "temperatureMax": 225,
+    "radiationCapacity": 50,
+    "radiationDissipationRate": 5,
+    "gForceResistance": 0,
+    "storageMicroScu": 180000
+   }
+  }
+ }
+}

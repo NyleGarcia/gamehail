@@ -1,0 +1,70 @@
+{
+ "tool": "contract",
+ "args": {
+  "query": "Clear the Board"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "contracts": {
+   "total": 1,
+   "rows": [
+    {
+     "title": "Clear the Board",
+     "contractor": "Eckhart Security",
+     "type": "mercenary",
+     "needs": {
+      "standing": {
+       "faction": "Eckhart Security",
+       "scope": "FactionReputation",
+       "from": {
+        "rank": "Contractor",
+        "rep": 750
+       },
+       "to": {
+        "rank": "Elite Contractor",
+        "rep": 21150
+       }
+      },
+      "reputation": [
+       {
+        "faction": "Guild Mercenary",
+        "scope": "Guild",
+        "from": {
+         "rank": "Sr. Contractor",
+         "rep": 2600
+        },
+        "to": {
+         "rank": "ReputationStanding_Guild_50",
+         "rep": 1282000
+        }
+       }
+      ]
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Guild Mercenary",
+        "scope": "Guild",
+        "amount": 150
+       },
+       {
+        "faction": "Eckhart Security",
+        "scope": "FactionReputation",
+        "amount": 175
+       }
+      ],
+      "blueprintPools": [
+       {
+        "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+        "chance": 1
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "note": "standing from/to: the rank range the contract is offered in, rep = the reputation that rank starts at. payout \"calculated\": the server works it out, the records hold no amount. cooldown: as the record states it, no unit given (values fit minutes). completed: earlier contracts to finish first (count "
+ }
+}

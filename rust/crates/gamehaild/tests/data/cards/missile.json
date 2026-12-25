@@ -1,0 +1,51 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "Arrester III Missile"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "MISL_S03_CS_FSKI_Arrester",
+   "name": "Arrester III Missile",
+   "id": "dee6efca-71ef-438c-b762-624f9ce649f3",
+   "type": "Missile",
+   "subType": "Missile",
+   "manufacturer": "FSKI",
+   "unnamedTemplate": false,
+   "loot": {},
+   "tags": [],
+   "ammoItems": null
+  },
+  "stats": {
+   "dataset": "game-weapons",
+   "collection": "missiles",
+   "record": {
+    "name": "Arrester III Missile",
+    "recordName": "EntityClassDefinition.MISL_S03_CS_FSKI_Arrester",
+    "id": "dee6efca-71ef-438c-b762-624f9ce649f3",
+    "nameKey": "item_NameMISL_S03_CS_FSKI_Arrester",
+    "descriptionKey": "item_DescMISL_S03_CS_FSKI_Arrester",
+    "size": 3,
+    "manufacturer": "FSKI",
+    "damage": {
+     "physical": 7840
+    },
+    "damageTotal": 7840,
+    "damageType": "physical",
+    "trackingSignal": "CrossSection",
+    "lockTime": 1,
+    "lockRangeMin": 1900,
+    "lockRangeMax": 25000,
+    "lockingAngle": 60,
+    "speed": 857.5,
+    "boostDuration": 1,
+    "maxLifetime": 35,
+    "explosionRadius": 6,
+    "health": 50
+   }
+  }
+ }
+}

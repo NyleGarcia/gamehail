@@ -38,18 +38,17 @@ use gamehail_control::{
 };
 use log::{debug, error, info, warn};
 use serde::Serialize;
-use serde_json::{
-    json,
-    ser::{Formatter, Serializer},
-};
+use serde_json::ser::{Formatter, Serializer};
 
 use crate::{
     Stop,
     backend::{Backend, ToolCall},
+    cards::{self, Cards},
     hotkeys::{self, Listener},
     lab::Lab,
     lock,
     names::{self, Names},
+    obs::{self, Pages},
     prewarm::Prewarmer,
     screen::Screenshotter,
 };
@@ -182,6 +181,9 @@ pub struct Pipeline {
     resolve: Resolve,
     bus: EventBus,
     lab: Lab,
+    cards: Cards,
+    /// The pages for OBS, while they are on.
+    pages: Mutex<Option<Result<Pages, String>>>,
     host: Host,
     cache_dir: PathBuf,
     /// Set while a microphone test runs.
@@ -248,6 +250,8 @@ impl Pipeline {
             speaker: parts.speaker,
             shots: parts.shots,
             resolve: parts.resolve,
+            cards: Cards::new(parts.bus.clone()),
+            pages: Mutex::default(),
             bus: parts.bus,
             lab: parts.lab,
             host: parts.host,
@@ -288,7 +292,8 @@ impl Pipeline {
             _ => {}
         }
         pinned.clear();
-        self.bus.publish(Event::new(kind, payload));
+        self.bus
+            .publish(self.cards.marked(Event::new(kind, payload)));
     }
 
     /// Whether an answer pinned on these overlays is still up: only while one of them is
@@ -369,6 +374,7 @@ impl Pipeline {
             None => info!("game module: {name} ({id})"),
         }
         if !same {
+            self.cards.forget();
             self.changed("game");
         }
     }
@@ -430,13 +436,14 @@ impl Pipeline {
         } else {
             channels.to_vec()
         };
+        let mut turn = self.cards.begin(self.reaches_squad(&route));
         self.speaker.begin(&route);
         self.emit(EventKind::Answer, "");
         let started = Instant::now();
         let mut answer = String::new();
         let mut calls = Vec::new();
         lock(&self.state).last_calls = None;
-        let mut say = |text: &str, last: bool| {
+        let mut say = |text: &str, last: bool, said: &mut dyn FnMut(&str)| {
             if !text.is_empty() {
                 answer.push_str(text);
                 self.emit(EventKind::Append, text);
@@ -445,17 +452,23 @@ impl Pipeline {
             if last {
                 self.speaker.flush();
             }
+            said(&answer);
         };
         let asked = self.backend.ask(question, images, &mut |chunk| {
+            say(&chunk.text, chunk.last, &mut |answer| {
+                turn.found(&chunk.calls, answer, || {
+                    lock(&self.state).cfg.backend.clone()
+                });
+            });
             calls.extend(chunk.calls);
-            say(&chunk.text, chunk.last);
         });
         if let Err(e) = asked {
             error!("backend failed: {e}");
-            say(&format!("[backend error] {e}"), true);
+            say(&format!("[backend error] {e}"), true, &mut |_| {});
         }
         let text = answer.trim().to_owned();
         let from = lookups(&calls);
+        turn.finish(question, &text, || lock(&self.state).cfg.backend.clone());
         {
             let mut state = lock(&self.state);
             state.last_calls = Some(calls.into());
@@ -546,6 +559,9 @@ impl Pipeline {
 
         info!("Q: {question}");
         lock(&self.state).last_question.clone_from(&question);
+        // The question itself is marked for who its answer is for.
+        let route = self.route_for(action.as_str());
+        let _turn = self.cards.begin(self.reaches_squad(&route));
         self.emit(EventKind::Status, &format!("» {question}"));
         let mut images = Vec::new();
         if let Some(pending) = pending {
@@ -554,7 +570,7 @@ impl Pipeline {
                 warn!("no screenshot was taken; asking without one");
             }
         }
-        self.ask_with_images(&question, &images, &self.route_for(action.as_str()));
+        self.ask_with_images(&question, &images, &route);
     }
 
     /// Drop the warm session and re-warm it in the background (`reset_backend`). Every
@@ -664,6 +680,33 @@ impl Pipeline {
         }
     }
 
+    /// Serve the pages for OBS as the config now says, or stop: `[obs]`. A port that is taken
+    /// costs the pages, and `status` says so.
+    pub fn start_pages(&self) {
+        let cfg = lock(&self.state).cfg.obs.clone();
+        let mut pages = lock(&self.pages);
+        if !cfg.enabled {
+            *pages = None;
+        } else if !matches!(&*pages, Some(Ok(running)) if *running.config() == cfg) {
+            *pages = None; // first, so that the port is free
+            *pages = Some(Pages::start(cfg, &self.bus));
+        }
+    }
+
+    fn reaches_squad(&self, channels: &[String]) -> bool {
+        self.speaker.enabled() && cards::reaches_squad(&lock(&self.state).cfg.tts, channels)
+    }
+
+    /// The answer being given draws on something that is for the user's own eyes. Call it at
+    /// any time during the turn: from then on nothing others can see shows any of it, and what
+    /// they saw already goes.
+    pub fn keep_private(&self) {
+        self.cards.keep_private();
+        // The pages act on events only, and the next one may be a while off.
+        let changed = Event::new(EventKind::Changed, "private");
+        self.bus.publish(self.cards.marked(changed));
+    }
+
     /// Have the game's MCP server read its slow data in the background, now and whenever
     /// the game starts, and ask it for the names of the current build.
     pub fn start_prewarm(&self) {
@@ -698,12 +741,14 @@ impl Pipeline {
         if !self.quitting.load(SeqCst) {
             self.bus.publish(Event::new(EventKind::Quit, ""));
         }
-        let steps: [(&str, &dyn Fn()); 5] = [
+        let steps: [(&str, &dyn Fn()); 7] = [
             ("hotkeys", &|| drop(lock(&self.hotkeys).listener.take())),
             ("prewarm", &|| drop(lock(&self.prewarmer).take())),
             ("microphone", &|| drop(lock(&self.recorder).stop())),
             ("speech", &|| self.speaker.close()),
             ("claude session", &|| self.backend.close()),
+            ("card", &|| self.cards.close()),
+            ("pages", &|| drop(lock(&self.pages).take())),
         ];
         for (step, shutdown) in steps {
             let started = Instant::now();
@@ -804,6 +849,7 @@ impl Engine for Pipeline {
         if action == Action::Cancel {
             if pressed {
                 self.speaker.cancel();
+                self.cards.stop_filling();
                 self.emit(EventKind::Hide, "");
             }
             return;
@@ -868,6 +914,7 @@ impl Engine for Pipeline {
     }
 
     fn ask(&self, text: &str, channels: &[String]) {
+        let _turn = self.cards.begin(self.reaches_squad(channels));
         self.emit(EventKind::Status, &format!("» {text}"));
         self.ask_with_images(text, &[], channels);
     }
@@ -909,14 +956,13 @@ impl Engine for Pipeline {
             self.bus.publish(Event::new(EventKind::ShowLast, ""));
             return reply(false, false, "no answer yet");
         };
-        let payload = json!({"question": question, "answer": answer}).to_string();
         *pinned = self.bus.overlays();
         let state = match self.bus.surface() {
             _ if !pinned.is_empty() => "pinned",
             Surface::Tray => "shown in the tray",
             _ => "no overlay running",
         };
-        self.bus.publish(Event::new(EventKind::ShowLast, payload));
+        self.bus.publish(self.cards.show_last(&question, &answer));
         reply(!pinned.is_empty(), true, state)
     }
 
@@ -929,6 +975,7 @@ impl Engine for Pipeline {
     fn status(&self) -> Status {
         let pinned = self.is_pinned(&lock(&self.pinned));
         let recording = lock(&self.recorder).active();
+        let obs = obs::describe(lock(&self.pages).as_ref());
         let state = lock(&self.state);
         let cfg = &state.cfg;
         let (game, game_name) = state
@@ -962,7 +1009,12 @@ impl Engine for Pipeline {
             protocol: PROTOCOL,
             config: cfg.path.display().to_string(),
             warmup: lock(&self.warmup).clone(),
+            obs,
         }
+    }
+
+    fn card(&self) -> Option<Event> {
+        self.cards.event()
     }
 
     /// `Pipeline.open_page`.
@@ -1058,6 +1110,7 @@ impl Engine for Pipeline {
             cfg.games = fresh.games;
             cfg.hotkeys = fresh.hotkeys;
             cfg.lab = fresh.lab.clone();
+            cfg.obs = fresh.obs;
             // The UI's own; kept only so that the whole config is of one time.
             cfg.overlay = fresh.overlay;
             cfg.ui = fresh.ui;
@@ -1067,6 +1120,9 @@ impl Engine for Pipeline {
         lock(&self.recorder).set_device(&fresh.stt.input_device);
         self.shots.set_config(fresh.screen);
         self.lab.set_config(fresh.lab);
+        if lock(&self.pages).is_some() || lock(&self.state).cfg.obs.enabled {
+            self.start_pages();
+        }
         self.refresh_module(true);
         if hotkeys_changed && lock(&self.hotkeys).started {
             self.start_hotkeys();

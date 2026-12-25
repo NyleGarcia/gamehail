@@ -53,6 +53,15 @@ STATES = {
     "error": RED,
 }
 
+# The name on an info card, by how rare the thing is. Always written out as well.
+TIERS = {
+    "common": TEXT,
+    "uncommon": GREEN,
+    "rare": ACCENT,
+    "epic": "#cda6ff",
+    "legendary": "#ffb45e",
+}
+
 # Spacing steps and corner radii, in px.
 XS, S, M, L, XL = 4, 8, 12, 16, 24
 RADIUS_CONTROL, RADIUS_PANEL = 4, 8

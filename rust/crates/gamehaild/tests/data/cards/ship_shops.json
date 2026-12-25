@@ -1,0 +1,68 @@
+{
+ "tool": "where_to_buy",
+ "args": {
+  "item": "Cutlass Black"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 0,
+  "results": [],
+  "source": "UEX (player-reported), not game files",
+  "vehicle": {
+   "vehicle": "Cutlass Black",
+   "buy": {
+    "shops": [
+     {
+      "terminal": "New Deal Lorville",
+      "location": "Lorville, Hurston, Stanton",
+      "price": 2010960,
+      "updated": "2026-12-21"
+     }
+    ]
+   },
+   "rent": {
+    "shops": [
+     {
+      "terminal": "Traveler Everus",
+      "location": "Everus Harbor, Hurston, Stanton",
+      "price": 50274,
+      "updated": "2026-10-28"
+     },
+     {
+      "terminal": "Traveler Pyro Gateway (Stanton)",
+      "location": "Pyro Gateway, Stanton",
+      "price": 50274,
+      "updated": "2026-12-23"
+     },
+     {
+      "terminal": "Vantage Pyro Gateway (Stanton)",
+      "location": "Pyro Gateway, Stanton",
+      "price": 50274,
+      "updated": "2026-12-23"
+     },
+     {
+      "terminal": "Vantage Lorville",
+      "location": "Lorville, Hurston, Stanton",
+      "price": 50274,
+      "updated": "2026-11-15"
+     },
+     {
+      "terminal": "Traveler Baijini",
+      "location": "Baijini Point, ArcCorp, Stanton",
+      "price": 52920,
+      "updated": "2026-12-19"
+     },
+     {
+      "terminal": "Traveler Tressler",
+      "location": "Port Tressler, MicroTech, Stanton",
+      "price": 52920,
+      "updated": "2026-12-23"
+     }
+    ]
+   },
+   "source": "UEX (player-reported), not game files",
+   "fetched": "2026-12-25T10:18:52.584Z"
+  }
+ }
+}
