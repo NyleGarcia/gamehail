@@ -40,6 +40,15 @@
 //!  "volume": 1.0, "voice": "/path/or/empty", "length_scale": 1.0, "peak": 0.5}
 //!                        -> {"ok": true, "played": true, "stopped": false}   when it ends
 //! {"cmd": "say", "stop": true}                -> {"ok": true}
+//! {"cmd": "prompt", "game": "star-citizen", "advanced": {...}}
+//!                        -> {"ok": true, "game": "star-citizen", "name": "Star Citizen",
+//!                            "parts": [{"from": "built-in", "text": "..."}, ...], "notes": 2,
+//!                            "heard_by_others": ["squad"], "warnings": []}
+//! {"cmd": "try", "question": "...", "game": "star-citizen", "advanced": {...}}
+//!                        -> {"ok": true, "question": "...", "answer": "...",
+//!                            "lookups": [{"tool": "...", "args": {...}}], "files": ["..."],
+//!                            "seconds": 4.2, "warnings": []}              when it is answered
+//! {"cmd": "try", "stop": true}                -> {"ok": true}
 //! ```
 //!
 //! Sent to the Python daemon, each new `cmd` is answered `unknown cmd '...'` and does
@@ -211,6 +220,63 @@ pub struct Reloaded {
     /// Config keys (`section.key`) whose saved value differs from what this engine runs
     /// with and that only a restart of the engine applies.
     pub restart: Vec<String>,
+    /// What was cut or left out of the active game's advanced settings, `<setting>: <why>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+/// Settings of one game that are not saved: what `prompt` and `try` go by.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Draft {
+    /// The game module's id; `""` is the active one.
+    pub game: String,
+    /// Keys of `[advanced.<game>]`. Each wins, as a whole, over the saved one.
+    pub advanced: Map<String, Value>,
+}
+
+/// `prompt`: the prompt as it is used. The parts one after the other are it, to the letter.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PromptView {
+    pub game: String,
+    pub name: String,
+    pub parts: Vec<PromptPart>,
+    /// Usable files in the knowledge folder.
+    pub notes: usize,
+    /// Channels that others can hear: what is said there never comes from the notes, unless
+    /// `knowledge_for_squad` allows it.
+    pub heard_by_others: Vec<String>,
+    /// What was cut or left out, `<setting>: <why>`.
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PromptPart {
+    /// `built-in` (the game module), `server` (names its MCP server taught), `player`
+    /// (instructions and misheard words) or `notes` (what is said of the folder).
+    #[serde(rename = "from")]
+    pub source: String,
+    pub text: String,
+}
+
+/// `try`, answered.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Tried {
+    /// As it was asked: with the misheard words put right.
+    pub question: String,
+    pub answer: String,
+    /// The lookups that worked, in order.
+    pub lookups: Vec<Lookup>,
+    /// The notes that were opened.
+    pub files: Vec<String>,
+    pub seconds: f64,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lookup {
+    /// The tool without its server: `uex_commodity_prices`.
+    pub tool: String,
+    pub args: Value,
 }
 
 /// One microphone the engine can record from.
@@ -271,6 +337,15 @@ pub enum Command {
     Say(Sample),
     /// `say` with `stop`: end the sample that is playing.
     StopSample,
+    /// The prompt as it is used, or would be with a draft.
+    Prompt(Draft),
+    /// Answer a typed question silently with a draft; replied to when it is answered.
+    Try {
+        question: String,
+        draft: Draft,
+    },
+    /// `try` with `stop`: end the question being tried.
+    StopTrying,
 }
 
 impl Command {
@@ -430,6 +505,35 @@ impl Command {
                     peak: number("peak")?,
                 })
             }
+            Some("try") if msg.get("stop").is_some_and(truthy) => Self::StopTrying,
+            Some(name @ ("prompt" | "try")) => {
+                let game = match msg.get("game") {
+                    None | Some(Value::Null) => String::new(),
+                    Some(Value::String(game)) => game.clone(),
+                    Some(_) => return fail("game must be a string".to_owned()),
+                };
+                let advanced = match msg.get("advanced") {
+                    None | Some(Value::Null) => Map::new(),
+                    Some(Value::Object(advanced)) => advanced.clone(),
+                    Some(_) => return fail("advanced must be an object".to_owned()),
+                };
+                let draft = Draft { game, advanced };
+                if name == "prompt" {
+                    return Ok(Self::Prompt(draft));
+                }
+                let question = match msg.get("question") {
+                    None | Some(Value::Null) => "",
+                    Some(Value::String(question)) => question.trim(),
+                    Some(_) => return fail("question must be a string".to_owned()),
+                };
+                if question.is_empty() {
+                    return fail("empty text".to_owned());
+                }
+                Self::Try {
+                    question: question.to_owned(),
+                    draft,
+                }
+            }
             _ => return fail(format!("unknown cmd {}", python_repr(cmd))),
         })
     }
@@ -496,8 +600,23 @@ impl Command {
                 msg
             }
             Self::StopSample => json!({"cmd": "say", "stop": true}),
+            Self::Prompt(draft) => with_draft(json!({"cmd": "prompt"}), draft),
+            Self::Try { question, draft } => {
+                with_draft(json!({"cmd": "try", "question": question}), draft)
+            }
+            Self::StopTrying => json!({"cmd": "try", "stop": true}),
         }
     }
+}
+
+fn with_draft(mut msg: Value, draft: &Draft) -> Value {
+    if !draft.game.is_empty() {
+        msg["game"] = json!(draft.game);
+    }
+    if !draft.advanced.is_empty() {
+        msg["advanced"] = json!(draft.advanced);
+    }
+    msg
 }
 
 /// Python's `bool(value)`.
@@ -654,6 +773,10 @@ pub enum Reply {
     MicTested(MicResult),
     /// `{"ok": true, "played": ..., "stopped": ...}`
     Sampled(SampleResult),
+    /// `{"ok": true, "game": ..., "name": ..., "parts": [...], ...}`
+    Prompt(Box<PromptView>),
+    /// `{"ok": true, "question": ..., "answer": ..., "lookups": [...], ...}`
+    Tried(Box<Tried>),
     /// `{"ok": false, "error": ...}`
     Error(String),
 }
@@ -673,6 +796,8 @@ impl Reply {
             Self::Devices(devices) => (true, json!(devices)),
             Self::MicTested(result) => (true, json!(result)),
             Self::Sampled(result) => (true, json!(result)),
+            Self::Prompt(view) => (true, json!(view)),
+            Self::Tried(result) => (true, json!(result)),
             Self::Subscribed { status, events } => {
                 let mut fields = json!({"subscribed": true, "events": events});
                 if let (Some(all), Value::Object(status)) = (fields.as_object_mut(), json!(status))
@@ -785,6 +910,14 @@ mod tests {
             route: route.map(str::to_owned),
             channels,
         };
+        let mishears = json!({"Halsey": "Hull C", "\"q\"\n": "é"});
+        let draft = Draft {
+            game: "star-citizen".to_owned(),
+            advanced: Map::from_iter([
+                ("instructions".to_owned(), json!("I fly a \"Prospector\".")),
+                ("mishears".to_owned(), mishears),
+            ]),
+        };
         for command in [
             Command::Press(Action::AskVoice),
             Command::Press(Action::AskScreen),
@@ -833,6 +966,13 @@ mod tests {
                 peak: Some(0.5),
             }),
             Command::StopSample,
+            Command::Prompt(Draft::default()),
+            Command::Prompt(draft.clone()),
+            Command::Try {
+                question: "where to".to_owned(),
+                draft,
+            },
+            Command::StopTrying,
         ] {
             assert_eq!(Command::parse(&command.to_json().to_string()), Ok(command));
         }
@@ -892,6 +1032,14 @@ mod tests {
             parsed(r#"{"cmd": "say", "sentences": ["hi"], "volume": "loud"}"#),
             Err(Reply::Error("volume must be a number".to_owned()))
         );
+        assert_eq!(
+            parsed(r#"{"cmd": "try", "question": "  "}"#),
+            Err(Reply::Error("empty text".to_owned()))
+        );
+        assert_eq!(
+            parsed(r#"{"cmd": "try", "question": "x", "advanced": [1]}"#),
+            Err(Reply::Error("advanced must be an object".to_owned()))
+        );
     }
 
     #[test]
@@ -900,8 +1048,44 @@ mod tests {
             (
                 Reply::Reloaded(Reloaded {
                     restart: vec!["backend.mode".to_owned()],
+                    warnings: vec![],
                 }),
                 r#"{"ok":true,"restart":["backend.mode"]}"#,
+            ),
+            (
+                Reply::Reloaded(Reloaded {
+                    restart: vec![],
+                    warnings: vec!["pronounce: not a table, ignored".to_owned()],
+                }),
+                r#"{"ok":true,"restart":[],"warnings":["pronounce: not a table, ignored"]}"#,
+            ),
+            (
+                Reply::Prompt(Box::new(PromptView {
+                    game: "sc".to_owned(),
+                    name: "SC".to_owned(),
+                    parts: vec![PromptPart {
+                        source: "built-in".to_owned(),
+                        text: "Short.".to_owned(),
+                    }],
+                    notes: 2,
+                    heard_by_others: vec!["squad".to_owned()],
+                    warnings: vec![],
+                })),
+                r#"{"ok":true,"game":"sc","name":"SC","parts":[{"from":"built-in","text":"Short."}],"notes":2,"heard_by_others":["squad"],"warnings":[]}"#,
+            ),
+            (
+                Reply::Tried(Box::new(Tried {
+                    question: "q".to_owned(),
+                    answer: "a".to_owned(),
+                    lookups: vec![Lookup {
+                        tool: "item".to_owned(),
+                        args: json!({"name": "Hull C"}),
+                    }],
+                    files: vec!["routes.md".to_owned()],
+                    seconds: 4.2,
+                    warnings: vec![],
+                })),
+                r#"{"ok":true,"question":"q","answer":"a","lookups":[{"tool":"item","args":{"name":"Hull C"}}],"files":["routes.md"],"seconds":4.2,"warnings":[]}"#,
             ),
             (
                 Reply::Devices(Devices {

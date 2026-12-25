@@ -54,6 +54,13 @@ class Screenshotter:
                 log.warning("ffmpeg downscale failed, sending full-size PNG: %s", exc)
         return raw
 
+    def adopt(self, image: Path) -> Path:
+        """A copy of someone's picture where the assistant may read it: it opens files in the
+        work directory only."""
+        copy = self.work_dir / f"shot-{time.time_ns()}{image.suffix}"
+        shutil.copyfile(image, copy)
+        return copy
+
     def prune(self, keep: int = 10) -> None:
         shots = sorted(self.work_dir.glob("shot-*"), key=lambda p: p.stat().st_mtime)
         for old in shots[:-keep]:

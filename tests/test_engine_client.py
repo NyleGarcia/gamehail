@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 from pathlib import Path
 from queue import Empty, Queue
@@ -94,6 +95,47 @@ def test_every_command_is_the_contracts_line(rig):
         {"cmd": "devices"},
         {"cmd": "mic-test", "device": "", "seconds": 3.0}, {"cmd": "say", "stop": True},
         {"cmd": "quit"}]
+
+
+def test_drafts_are_the_contracts_lines(rig):
+    rig.engine.start()
+    c, engine = rig.client, rig.engine
+    draft = {"instructions": "Be brief.", "mishears": {"Halsey": "Hull C"}}
+    engine.warnings, engine.notes = ["knowledge_dir: the folder is not there"], 3
+    view = c.prompt("star-citizen", draft)
+    assert (view.game, view.name, view.notes) == ("star-citizen", "Star Citizen", 3)
+    assert [p.source for p in view.parts] == ["built-in", "server", "player"]
+    assert view.parts[2].text.endswith("Be brief.")
+    assert view.heard_by_others == ("squad",) and view.warnings == tuple(engine.warnings)
+    assert c.reload().warnings == tuple(engine.warnings)
+    assert c.try_question("What does a Halsey carry?", advanced=draft) == ec.Tried(
+        "What does a Hull C carry?", "It carries 4,608 SCU.",
+        (ec.Lookup("cargo", {"ship": "Hull C"}),), ("routes.md",), 4.2, view.warnings)
+    c.stop_trying()
+    assert engine.seen == [
+        {"cmd": "prompt", "game": "star-citizen", "advanced": draft}, {"cmd": "reload"},
+        {"cmd": "try", "question": "What does a Halsey carry?", "advanced": draft},
+        {"cmd": "try", "stop": True}]
+
+
+def test_a_tried_question_can_be_stopped(rig):
+    rig.engine.start()
+    rig.engine.try_answers.clear()
+    got = []
+
+    def ask():
+        try:
+            rig.client.try_question("slow")
+        except ec.EngineError as exc:
+            got.append(str(exc))
+    asking = threading.Thread(target=ask)
+    asking.start()
+    wait_for(lambda: rig.engine._trying)
+    with pytest.raises(ec.EngineError, match="already being tried"):
+        rig.client.try_question("second")
+    rig.client.stop_trying()
+    asking.join(5)
+    assert got == ["cancelled"]
 
 
 def test_a_ui_that_starts_first_waits_for_the_engine(rig):

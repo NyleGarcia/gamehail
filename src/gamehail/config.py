@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import tomllib
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+
+log = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_PATH = Path(
     os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")
@@ -44,6 +47,9 @@ class BackendConfig:
     # mid-session and getting the right answer immediately after). Kept low now that a
     # reset's cost is mostly hidden - see Pipeline.reset_backend().
     max_turns: int = 15
+    # Not settings: filled in here and by the pipeline.
+    cwd: Path | None = None  # where the child runs, which is a folder its Read may open
+    notes: Path | None = None  # the player's notes, opened through notes.py
 
 
 @dataclass
@@ -190,12 +196,20 @@ class Config:
     ui: UiConfig = field(default_factory=UiConfig)
     games: GamesConfig = field(default_factory=GamesConfig)
     lab: LabConfig = field(default_factory=LabConfig)
+    # Game id -> the player's additions, as written: `advanced.Advanced.parse` reads them.
+    # The settings window edits these, so nothing is cut or cleaned here.
+    advanced: dict[str, dict[str, Any]] = field(default_factory=dict)
     work_dir: Path = Path("/tmp/gamehail")
+
+
+_DERIVED = {"cwd", "notes"}  # of BackendConfig
 
 
 def _merge(base: Any, patch: dict[str, Any]) -> Any:
     """Return a copy of a dataclass with keys from `patch` applied."""
     known = {f.name for f in base.__dataclass_fields__.values()}
+    if isinstance(base, BackendConfig):
+        known -= _DERIVED
     unknown = set(patch) - known
     if unknown:
         raise ValueError(f"unknown keys for {type(base).__name__}: {sorted(unknown)}")
@@ -242,6 +256,20 @@ def _profile_layer(raw: dict[str, Any], profile: str) -> dict[str, Any]:
     return {}
 
 
+def _add_advanced(advanced: dict[str, dict[str, Any]], layer: dict[str, Any]) -> None:
+    """Key by key within a game, as in a section. A table (`mishears`) is one value: with
+    parts of it merged, an entry deleted in the settings window would come back."""
+    games = layer.get("advanced", {})
+    if not isinstance(games, dict):
+        log.warning("config: [advanced] is not a table, ignored")
+        return
+    for game, table in games.items():
+        if isinstance(table, dict):
+            advanced.setdefault(game, {}).update(table)
+        else:
+            log.warning("config: advanced.%s is not a table, ignored", game)
+
+
 def load(path: Path | None = None, profile: str | None = None) -> Config:
     path = path or DEFAULT_CONFIG_PATH
     raw: dict[str, Any] = {}
@@ -268,12 +296,14 @@ def load(path: Path | None = None, profile: str | None = None) -> Config:
                         "games", "lab"):
             if section in layer:
                 setattr(cfg, section, _merge(getattr(cfg, section), _coerce(section, layer[section])))
+        _add_advanced(cfg.advanced, layer)
         if "work_dir" in layer:
             cfg.work_dir = Path(layer["work_dir"]).expanduser()
 
     cfg.work_dir.mkdir(parents=True, exist_ok=True)
     if cfg.work_dir not in cfg.backend.add_dirs:
         cfg.backend.add_dirs.append(cfg.work_dir)
+    cfg.backend.cwd = cfg.work_dir
     return cfg
 
 
@@ -294,7 +324,8 @@ def save_patch(patch: dict[str, Any], path: Path | None = None) -> Path:
     """Merge `patch` into the UI-managed overlay file, leaving the main config alone.
 
     The overlay is loaded after the main file and after its profile table, so what the
-    settings window writes is what takes effect.
+    settings window writes is what takes effect. The tables of an advanced setting are
+    replaced, not merged, or no entry could ever be deleted.
     """
     import tomli_w
 
@@ -302,6 +333,10 @@ def save_patch(patch: dict[str, Any], path: Path | None = None) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     current = tomllib.loads(path.read_text()) if path.is_file() else {}
     merged = _deep_merge(current, patch)
+    for game, table in patch.get("advanced", {}).items():
+        before = current.get("advanced")
+        before = before.get(game) if isinstance(before, dict) else None
+        merged["advanced"][game] = {**(before if isinstance(before, dict) else {}), **table}
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(tomli_w.dumps(merged))
     tmp.replace(path)

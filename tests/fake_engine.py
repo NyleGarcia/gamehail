@@ -26,7 +26,9 @@ FIELDS = {  # command -> the fields the contract gives it
     "unpin": set(),
     "say": {"sentences", "target", "app_name", "volume", "voice", "length_scale", "peak",
             "stop"},
+    "prompt": {"game", "advanced"}, "try": {"question", "game", "advanced", "stop"},
 }
+ADVANCED = {"instructions", "mishears", "pronounce", "knowledge_dir", "knowledge_for_squad"}
 
 
 class FakeEngine:
@@ -43,6 +45,12 @@ class FakeEngine:
         self.asked = 0  # how many times `status` was
         self.complaints: list[str] = []
         self.restart: list[str] = []
+        self.warnings: list[str] = []  # of `reload`, `prompt` and `try`
+        self.notes = 0  # files in the knowledge folder
+        # Set: a tried question is answered at once. Clear it to have one take its time.
+        self.try_answers = threading.Event()
+        self.try_answers.set()
+        self._trying: threading.Event | None = None  # set to cancel it
         self.frozen = threading.Event()  # set: connections are accepted, nothing is said
         self._sample: tuple[threading.Event, list[bool]] | None = None
         self._streams: list[tuple[socket.socket, set[str], str]] = []
@@ -141,6 +149,8 @@ class FakeEngine:
             return
         if extra := set(msg) - {"cmd"} - FIELDS[cmd]:
             self.complaints.append(f"{cmd} has no field {extra}")
+        if extra := set(msg.get("advanced") or {}) - ADVANCED:
+            self.complaints.append(f"advanced has no {extra}")
         if cmd == "status":
             self.asked += 1
         else:
@@ -187,7 +197,26 @@ class FakeEngine:
             return {"ok": True, "pinned": self.state["pinned"], "has_answer": True,
                     "state": "pinned" if self.state["pinned"] else "shown in the tray"}
         if cmd == "reload":
-            return {"ok": True, "restart": self.restart}
+            return {"ok": True, "restart": self.restart,
+                    **({"warnings": self.warnings} if self.warnings else {})}
+        if cmd == "prompt":
+            draft = msg.get("advanced") or {}
+            parts = [("built-in", "Answer in one short sentence."),
+                     ("server", "\nOres of this build not listed above: Zorbium.")]
+            if text := draft.get("instructions"):
+                parts.append(("player", f"\n\nThe player added the following.\n{text}"))
+            if folder := draft.get("knowledge_dir"):
+                parts.append(("notes", f"\n\nThe player keeps notes of their own ({folder})."))
+            return {"ok": True, "game": msg.get("game") or self.state["game"],
+                    "name": self.state["game_name"],
+                    "parts": [{"from": source, "text": text} for source, text in parts],
+                    "notes": self.notes, "heard_by_others": ["squad"],
+                    "warnings": self.warnings}
+        if cmd == "try" and msg.get("stop"):
+            if self._trying:
+                self._trying.set()
+        elif cmd == "try":
+            return self._try(msg)
         if cmd == "devices":
             return {"ok": True, "inputs": [{"id": "alsa_input.yeti", "name": "Blue Yeti"}]}
         if cmd == "mic-test":
@@ -201,6 +230,24 @@ class FakeEngine:
             sample[0].wait(10)
             return {"ok": True, "played": True, "stopped": True in sample[1]}
         return {"ok": True}
+
+    def _try(self, msg: dict) -> dict:
+        if not (question := (msg.get("question") or "").strip()):
+            return {"ok": False, "error": "empty text"}
+        if self._trying:
+            return {"ok": False, "error": "a question is already being tried"}
+        cancelled = self._trying = threading.Event()
+        try:
+            while not self.try_answers.wait(0.01):
+                if cancelled.is_set():
+                    return {"ok": False, "error": "cancelled"}
+        finally:
+            self._trying = None
+        for heard, meant in ((msg.get("advanced") or {}).get("mishears") or {}).items():
+            question = question.replace(heard, meant)
+        return {"ok": True, "question": question, "answer": "It carries 4,608 SCU.",
+                "lookups": [{"tool": "cargo", "args": {"ship": "Hull C"}}],
+                "files": ["routes.md"], "seconds": 4.2, "warnings": self.warnings}
 
 
 if __name__ == "__main__":

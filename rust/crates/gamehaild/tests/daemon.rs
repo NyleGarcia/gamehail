@@ -15,7 +15,9 @@ use std::{
 use common::{FakeClaude, answer, eventually, init, python, repo, script, text, wait};
 use gamehail_control::{
     client::{self, EventStream},
-    protocol::{Action, Command as Ask, EventKind, MicTest, Sample, SubscribeOptions, Surface},
+    protocol::{
+        Action, Command as Ask, Draft, EventKind, MicTest, Sample, SubscribeOptions, Surface,
+    },
 };
 use serde_json::{Value, json};
 
@@ -403,6 +405,141 @@ echo '[{"info": {"props": {"media.class": "Audio/Source", "node.name": "yeti",
     assert!(!home.path("private.sock").exists());
 }
 
+/// `try` and `prompt`: drafts, and nothing of them in the conversation, on the overlay or in
+/// the status.
+#[test]
+fn unsaved_settings_can_be_seen_and_tried() {
+    let home = Home::new();
+    let tool = |id: &str, name: &str, input: Value| {
+        json!({"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "id": id, "name": name, "input": input}]}})
+    };
+    let found = |id: &str| {
+        json!({"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": id, "content": "x"}]}})
+    };
+    let note = json!({"file": "routes.md"});
+    let looked = json!([
+        init(),
+        tool("a", "mcp__gamehail-notes__read_note", note),
+        found("a"),
+        tool("b", "mcp__codex__item", json!({"name": "Hull C"})),
+        found("b"),
+        text("64 SCU."),
+        common::result("64 SCU.")
+    ]);
+    let hangs = json!([[init(), text("wait"), wait("never")]]);
+    home.claude.plan(json!([
+        [answer("Port Olisar.")],
+        [looked],
+        hangs,
+        hangs,
+        [[json!({"type": "result", "is_error": true, "result": "over limit"})]]
+    ]));
+    fs::create_dir(home.path("notes")).unwrap();
+    fs::write(home.path("notes/routes.md"), "x").unwrap();
+    let _daemon = home.start(&["--no-warmup"]);
+    let mut ui = home.attach(Surface::Overlay);
+    home.send(&Ask::Ask {
+        text: "where".to_owned(),
+        route: None,
+        channels: None,
+    });
+    eventually("the answer", || {
+        home.send(&Ask::Status)["answer"] == "Port Olisar."
+    });
+    let before = home.send(&Ask::Status);
+    let mut closed = || {
+        let event = ui.next_event().unwrap().unwrap();
+        event.kind == EventKind::Answer && !event.payload.is_empty()
+    };
+    while !closed() {}
+
+    let table = json!({"instructions": "Be brief.", "mishears": {"halsey": "Hull C"},
+                       "knowledge_dir": home.path("notes"), "nope": 1});
+    let draft = Draft {
+        game: String::new(),
+        advanced: table.as_object().unwrap().clone(),
+    };
+    let seen = home.send(&Ask::Prompt(draft.clone()));
+    assert_eq!(
+        (&seen["game"], &seen["notes"]),
+        (&json!("generic"), &json!(1))
+    );
+    assert_eq!(seen["heard_by_others"], json!(["squad"]));
+    assert_eq!(seen["warnings"], json!(["unknown settings, ignored: nope"]));
+    let parts = seen["parts"].as_array().unwrap();
+    let from: Vec<&Value> = parts.iter().map(|p| &p["from"]).collect();
+    assert_eq!(from, ["built-in", "player", "notes"]);
+    let whole: String = parts.iter().map(|p| p["text"].as_str().unwrap()).collect();
+
+    let ask = |question: &str| Ask::Try {
+        question: question.to_owned(),
+        draft: draft.clone(),
+    };
+    let mut tried = home.send(&ask("What does a Halsey carry?"));
+    assert!(tried["seconds"].take().is_number());
+    assert_eq!(
+        tried,
+        json!({"ok": true, "question": "What does a Hull C carry?", "answer": "64 SCU.",
+               "lookups": [{"tool": "item", "args": {"name": "Hull C"}}],
+               "files": ["routes.md"], "seconds": null,
+               "warnings": ["unknown settings, ignored: nope"]})
+    );
+    let argv = home.claude.argv();
+    assert!(
+        argv[1].as_array().unwrap().contains(&json!(whole)),
+        "as shown"
+    );
+    assert!(!argv[0].to_string().contains("Be brief."));
+
+    // One at a time; stopped on request, or when whoever asked goes.
+    let error = |why: &str| json!({"ok": false, "error": why});
+    let asked = |n: usize| eventually("the question", || home.claude.asked().len() == n);
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| home.send(&ask("slow")));
+        asked(3);
+        assert_eq!(
+            home.send(&ask("second")),
+            error("a question is already being tried")
+        );
+        assert_eq!(home.send(&Ask::StopTrying), json!({"ok": true}));
+        assert_eq!(first.join().unwrap(), error("cancelled"));
+    });
+    let mut leaving = home
+        .command(env!("CARGO_BIN_EXE_gamehaild"))
+        .args(["ctl", "try", "slow"])
+        .spawn()
+        .unwrap();
+    asked(4);
+    leaving.kill().unwrap();
+    leaving.wait().unwrap();
+    let fake = home.claude.program();
+    eventually("its child to be gone", || {
+        let left = Command::new("pgrep").arg("-f").arg(&fake).output().unwrap();
+        stdout(&left).lines().count() == 1 // the conversation's
+    });
+    eventually("the place to be free, and claude's own words", || {
+        let failed = stdout(&home.gamehaild(&["ctl", "try", "dear"]));
+        assert!(failed.starts_with("claude: over limit") || failed.contains("already"));
+        failed.starts_with("claude")
+    });
+
+    let other = |game: &str| {
+        home.send(&Ask::Prompt(Draft {
+            game: game.to_owned(),
+            ..Draft::default()
+        }))
+    };
+    assert_eq!(other("minecraft")["name"], "Minecraft");
+    assert_eq!(other("pong"), error("unknown game 'pong'"));
+    // As if nothing had happened.
+    assert_eq!(home.send(&Ask::Status), before);
+    home.send(&Ask::MoveOverlay);
+    let next = ui.next_event().unwrap().unwrap();
+    assert_eq!(next.kind, EventKind::MoveOverlay, "no event in between");
+}
+
 #[test]
 fn an_answer_is_only_pinned_while_an_overlay_is_there_to_hold_it() {
     let home = Home::new();
@@ -507,8 +644,16 @@ fn ask_prints_the_answer_and_uses_the_exit_code() {
         ("Lorville.\n", Some(0))
     );
     assert_eq!(home.claude.asked(), [(0, "where to".to_owned())]);
-    let out = home.gamehaild(&["ask", "--no-tts", "and", "now"]);
+    // A picture from anywhere is copied to where the child may read it.
+    let picture = home.path("map.png");
+    fs::write(&picture, "png").unwrap();
+    let picture = picture.to_str().unwrap();
+    let out = home.gamehaild(&["ask", "--no-tts", "--image", picture, "and", "now"]);
     assert_eq!(out.status.code(), Some(1));
+    let question = home.claude.asked().pop().unwrap().1;
+    let copy = question.rsplit("- ").next().unwrap();
+    assert!(Path::new(copy).starts_with(home.path("work")), "{question}");
+    assert_eq!(fs::read_to_string(copy).unwrap(), "png");
 }
 
 #[test]

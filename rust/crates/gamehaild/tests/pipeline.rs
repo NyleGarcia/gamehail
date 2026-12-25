@@ -43,6 +43,10 @@ struct World {
     /// Runs after each chunk has been passed on.
     during: Mutex<Option<Hook>>,
     fails: AtomicBool,
+    /// What the conversation that others hear was asked, and its settings.
+    asked_aloud: Mutex<Vec<String>>,
+    public: Mutex<Option<BackendConfig>>,
+    renewed: AtomicUsize,
     asked: Mutex<Vec<(String, Vec<PathBuf>)>>,
     configured: Mutex<Option<BackendConfig>>,
     resets: AtomicUsize,
@@ -69,6 +73,36 @@ struct World {
 }
 
 struct FakeBackend(Arc<World>);
+
+/// The other conversation: it notes the question and says "Aloud."
+struct PublicBackend(Arc<World>);
+impl Backend for PublicBackend {
+    fn ask(&self, _: &str, _: &[PathBuf], _: &mut dyn FnMut(Chunk)) -> Result<(), BackendError> {
+        panic!("only for what others hear")
+    }
+    fn ask_aloud(
+        &self,
+        prompt: &str,
+        _: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        self.0.asked_aloud.lock().unwrap().push(prompt.to_owned());
+        on_chunk(Chunk {
+            text: "Aloud.".to_owned(),
+            last: true,
+            ..Chunk::default()
+        });
+        Ok(())
+    }
+    fn reset(&self) {}
+    fn renew(&self) {}
+    fn rest(&self) {}
+    fn close(&self) {}
+    fn configure(&self, cfg: BackendConfig) {
+        *self.0.public.lock().unwrap() = Some(cfg);
+    }
+}
+
 impl Backend for FakeBackend {
     fn ask(
         &self,
@@ -102,9 +136,23 @@ impl Backend for FakeBackend {
         });
         Ok(())
     }
+    fn ask_aloud(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        let configured = self.0.configured.lock().unwrap().clone();
+        assert!(configured.is_none_or(|cfg| cfg.notes.is_none()));
+        self.ask(prompt, images, on_chunk)
+    }
     fn reset(&self) {
         self.0.resets.fetch_add(1, SeqCst);
     }
+    fn renew(&self) {
+        self.0.renewed.fetch_add(1, SeqCst);
+    }
+    fn rest(&self) {}
     fn close(&self) {
         self.0.order.lock().unwrap().push("claude closed");
     }
@@ -250,6 +298,8 @@ fn rig_with(spectacle: &str, adjust: impl FnOnce(&mut Config)) -> Rig {
     );
     let pipe = Pipeline::new(Parts {
         backend: Box::new(FakeBackend(Arc::clone(&world))),
+        public_backend: Box::new(PublicBackend(Arc::clone(&world))),
+        try_backend: Box::new(|_| unreachable!("tried in daemon.rs")),
         recorder: Box::new(FakeMic(Arc::clone(&world), false)),
         transcriber: Box::new(FakeEars(Arc::clone(&world))),
         speaker: Speaker::new(cfg.tts.clone()),
@@ -707,7 +757,13 @@ fn a_reload_applies_what_it_can_and_names_the_rest() {
     files.hotkeys.min_hold_ms = 60_000;
     write(&files);
     let restart = vec!["backend.mode".to_owned(), "stt.model".to_owned()];
-    assert_eq!(rig.pipe.reload(), Ok(Reloaded { restart }));
+    assert_eq!(
+        rig.pipe.reload(),
+        Ok(Reloaded {
+            restart,
+            warnings: vec![]
+        })
+    );
     let status = rig.pipe.status();
     assert!(!status.muted);
     assert_eq!(status.channels, ["ears"]);
@@ -802,6 +858,159 @@ fn the_microphone_test_records_with_a_recorder_of_its_own() {
         );
         first.join().unwrap().unwrap();
     });
+}
+
+// -- the Advanced tab --------------------------------------------------------
+fn advanced(cfg: &mut Config, table: Value) {
+    cfg.advanced.insert("generic".to_owned(), table);
+}
+
+#[test]
+fn a_misheard_word_is_put_right_before_the_question_is_shown() {
+    let rig = rig_with("exit 1", |cfg| {
+        advanced(cfg, json!({"mishears": {"halsey": "Hull C"}}));
+    });
+    *rig.world.hears.lock().unwrap() = Some("What does a Halsey carry?".to_owned());
+    rig.pipe.trigger(Action::AskVoice, true);
+    rig.pipe.trigger(Action::AskVoice, false);
+    let seen = rig.until_answered();
+    assert!(seen.contains(&event(EventKind::Status, "» What does a Hull C carry?")));
+    assert_eq!(rig.questions()[0].0, "What does a Hull C carry?");
+    assert_eq!(rig.world.vocabulary.lock().unwrap()[0], "Hull C");
+    // What is typed is meant as it is typed.
+    rig.pipe.ask("Who is Halsey?", &[]);
+    assert_eq!(rig.questions()[1].0, "Who is Halsey?");
+}
+
+#[test]
+fn an_answer_that_others_hear_is_asked_of_the_conversation_without_the_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("routes.md"), "x").unwrap();
+    let mut started = None;
+    let rig = rig_with("exit 1", |cfg| {
+        cfg.tts.channels[0].target = "mine".to_owned();
+        cfg.tts.channels[1].enabled = true;
+        advanced(cfg, json!({"knowledge_dir": dir.path()}));
+        started = Some(cfg.clone());
+    });
+    let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+    let aloud = || std::mem::take(&mut *rig.world.asked_aloud.lock().unwrap());
+    let prompts = || {
+        let private = rig.world.configured.lock().unwrap().clone().unwrap();
+        let public = rig.world.public.lock().unwrap().clone().unwrap();
+        (private, public)
+    };
+    let (private, public) = prompts();
+    assert!(private.system_prompt.contains("- routes.md") && private.notes.is_some());
+    assert!(!public.system_prompt.contains("notes") && public.notes.is_none());
+    assert!(!public.allowed_tools.iter().any(|t| t.contains("notes")));
+
+    // A preset, `ctl ask --channel`, and a held key, each by where the answer really goes.
+    rig.pipe.ask("mine", &names(&["me"]));
+    assert_eq!(aloud(), [""; 0]);
+    rig.pipe.ask("ours", &names(&["me", "squad"]));
+    rig.pipe.ask("theirs", &names(&["squad"]));
+    assert_eq!(rig.pipe.status().answer, "Aloud.");
+    rig.drain();
+    rig.pipe.trigger(Action::AskBroadcast, true);
+    rig.pipe.trigger(Action::AskBroadcast, false);
+    rig.until_answered();
+    eventually("the end of it", || !rig.pipe.status().busy);
+    assert_eq!(aloud(), ["ours", "theirs", "what is this"]);
+    assert_eq!(
+        rig.questions().len(),
+        1,
+        "and only the first went to the other"
+    );
+
+    // With the squad's channel off nobody else hears it.
+    let mut files: Config = started.unwrap();
+    let reload = |files: &Config| {
+        *rig.world.files.lock().unwrap() = Some(Ok(files.clone()));
+        rig.pipe.reload().unwrap()
+    };
+    files.tts.channels[1].enabled = false;
+    reload(&files);
+    rig.pipe.ask("alone", &names(&["me", "squad"]));
+    assert_eq!(aloud(), [""; 0]);
+    // The player's own channel now plays where the squad's does.
+    files.tts.channels[0].target = "openwave_chat_mix".to_owned();
+    reload(&files);
+    rig.pipe.ask("moved", &names(&["me"]));
+    assert_eq!(aloud(), ["moved"]);
+    // Allowed.
+    advanced(
+        &mut files,
+        json!({"knowledge_dir": dir.path(), "knowledge_for_squad": true}),
+    );
+    reload(&files);
+    rig.pipe.ask("allowed", &names(&["me"]));
+    assert_eq!(aloud(), [""; 0]);
+    // Without notes there is one conversation.
+    advanced(&mut files, json!({}));
+    reload(&files);
+    rig.pipe.ask("plain", &names(&["me", "squad"]));
+    assert_eq!(aloud(), [""; 0]);
+}
+
+#[test]
+fn a_reload_starts_a_new_conversation_only_when_it_has_to() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.md"), "x").unwrap();
+    let mut started = None;
+    let rig = rig_with("exit 1", |cfg| started = Some(cfg.clone()));
+    let mut files: Config = started.unwrap();
+    let mut table = json!({});
+    let mut reload = |key: &str, value: Value| {
+        table[key] = value;
+        advanced(&mut files, table.clone());
+        *rig.world.files.lock().unwrap() = Some(Ok(files.clone()));
+        let warnings = rig.pipe.reload().unwrap().warnings;
+        (rig.world.renewed.swap(0, SeqCst), warnings)
+    };
+    let none = Vec::<String>::new();
+    assert_eq!(reload("instructions", json!("")), (0, none.clone()));
+    assert_eq!(reload("instructions", json!("Short.")), (1, none.clone()));
+    assert_eq!(reload("instructions", json!("Short.")), (0, none.clone()));
+    assert_eq!(reload("mishears", json!({"a": "b"})), (1, none.clone()));
+    assert_eq!(reload("pronounce", json!({"a": "b"})), (0, none.clone()));
+    assert_eq!(
+        reload("knowledge_dir", json!(dir.path())),
+        (1, none.clone())
+    );
+    assert_eq!(reload("knowledge_for_squad", json!(true)), (0, none));
+    let (renewed, warnings) = reload("instructions", json!("x".repeat(5000)));
+    assert_eq!(renewed, 1);
+    assert_eq!(
+        warnings,
+        ["instructions: only the first 4000 of 5000 characters are used"]
+    );
+    assert_eq!(rig.world.resets.load(SeqCst), 0, "nothing was cut off");
+
+    let inside = rig.dir.path().join("notes");
+    std::fs::create_dir(&inside).unwrap();
+    let (_, warnings) = reload("knowledge_dir", json!(inside));
+    assert!(
+        warnings[1].contains("inside the work directory"),
+        "{warnings:?}"
+    );
+    assert_eq!(reload("knowledge_dir", json!(dir.path())).0, 1);
+
+    // Files that come and go are told with the next question, once, and without a restart.
+    rig.ask("before");
+    std::fs::write(dir.path().join("b.md"), "x").unwrap();
+    assert_eq!(reload("pronounce", json!({})).0, 0);
+    rig.ask("after");
+    rig.ask("again");
+    let asked: Vec<String> = rig.questions().into_iter().map(|(q, _)| q).collect();
+    assert_eq!((asked[0].as_str(), asked[2].as_str()), ("before", "again"));
+    assert_eq!(
+        asked[1],
+        "[Not from the player: their notes have changed. Files:\n- a.md\n- b.md]\n\nafter"
+    );
+    let prompt = rig.world.configured.lock().unwrap().clone().unwrap();
+    assert!(prompt.system_prompt.ends_with("- a.md\n- b.md"));
+    assert_eq!(rig.world.renewed.load(SeqCst), 0);
 }
 
 #[test]

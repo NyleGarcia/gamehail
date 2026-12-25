@@ -139,6 +139,18 @@ impl Screenshotter {
     }
 }
 
+/// A copy of someone's picture where the assistant may read it: it opens files in the work
+/// directory only.
+pub fn adopt(work_dir: &Path, image: &Path) -> std::io::Result<PathBuf> {
+    let mut name = format!("shot-{}", uuid::Uuid::new_v4());
+    if let Some(format) = image.extension().and_then(OsStr::to_str) {
+        name.push_str(&format!(".{format}"));
+    }
+    let copy = work_dir.join(name);
+    fs::copy(image, &copy)?;
+    Ok(copy)
+}
+
 /// Run a program to its end, or kill it after `limit`. The error says what went wrong.
 fn run(program: &Path, args: &[&OsStr], limit: Duration) -> Result<(), String> {
     let mut child = Command::new(program)

@@ -6,7 +6,8 @@
 //! gamehaild ask QUESTION... [--image I]... [--channel C]... [--broadcast] [--no-tts]
 //! gamehaild say TEXT... [--channel C]...    speak a phrase to check the routing
 //! gamehaild ctl <press|release|ask|cancel|reset|mute|status|move-overlay|show-last|open-page
-//!                |stop-speaking|unpin|reload|quit|devices|mic-test|say|stop-sample>
+//!                |stop-speaking|unpin|reload|quit|devices|mic-test|say|stop-sample
+//!                |prompt|try|stop-trying>
 //!               [ARG...] [--route R] [--channel C]... [--socket PATH] [--json]
 //! gamehaild events [--ui overlay|tray] [--events key,level,changed] [--socket PATH]
 //!                                           print the subscribe stream, one JSON per line
@@ -40,16 +41,17 @@ use gamehail_control::{
     events::EventBus,
     games, paths,
     protocol::{
-        Action, Command, EventKind, InputDevice, MicTest, Sample, SubscribeOptions, Surface,
+        Action, Command, Draft, EventKind, InputDevice, MicTest, Sample, SubscribeOptions, Surface,
     },
     server::{ControlServer, Engine, ServerError},
 };
 use gamehaild::{
-    backend::make_backend,
+    backend::{Persistent, make_backend},
     bridge, hotkeys,
     lab::Lab,
+    notes,
     pipeline::{Host, Parts, Pipeline, resolve_running},
-    screen::Screenshotter,
+    screen::{self, Screenshotter},
 };
 use log::{error, info};
 use signal_hook::{
@@ -160,6 +162,9 @@ enum Sub {
     /// Pass a `claude` child's messages on to a hosted MCP server, and end its session there
     #[command(name = bridge::COMMAND, hide = true)]
     McpBridge { config: PathBuf, server: String },
+    /// Let a `claude` child open the player's notes in this folder, and nothing else
+    #[command(name = notes::COMMAND, hide = true)]
+    NotesMcp { folder: PathBuf },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -222,6 +227,11 @@ enum CtlCommand {
     /// Speak a sample on the default output
     Say,
     StopSample,
+    /// Show the prompt as it is used
+    Prompt,
+    /// Answer a question silently, in a conversation of its own
+    Try,
+    StopTrying,
 }
 
 /// What the command line says instead of the config files, also after a `reload`.
@@ -377,6 +387,8 @@ fn build(cfg: Config, overrides: Overrides, bus: EventBus) -> Result<Arc<Pipelin
     });
     Ok(Pipeline::new(Parts {
         backend: make_backend(cfg.backend.clone())?,
+        public_backend: make_backend(cfg.backend.clone())?,
+        try_backend: Box::new(|cfg| Arc::new(Persistent::new(cfg))),
         recorder: Box::new(CommandRecorder::pipewire(&cfg.stt)),
         transcriber,
         speaker: Speaker::new(cfg.tts.clone()),
@@ -650,6 +662,12 @@ fn ctl_command(
             ..Sample::default()
         }),
         CtlCommand::StopSample => Command::StopSample,
+        CtlCommand::Prompt => Command::Prompt(Draft::default()),
+        CtlCommand::Try => Command::Try {
+            question: args.join(" "),
+            draft: Draft::default(),
+        },
+        CtlCommand::StopTrying => Command::StopTrying,
     })
 }
 
@@ -660,8 +678,8 @@ fn no_daemon(error: client::ClientError) -> String {
 fn ctl(command: &Command, socket: Option<PathBuf>, json: bool) -> Result<ExitCode> {
     let socket = socket.unwrap_or_else(paths::socket_path);
     let (timeout, has_more_to_say) = match command {
-        Command::MicTest(_) | Command::Say(_) => (SAMPLE_TIMEOUT, true),
-        Command::Reload | Command::Devices => (CTL_TIMEOUT, true),
+        Command::MicTest(_) | Command::Say(_) | Command::Try { .. } => (SAMPLE_TIMEOUT, true),
+        Command::Reload | Command::Devices | Command::Prompt(_) => (CTL_TIMEOUT, true),
         _ => (CTL_TIMEOUT, false),
     };
     let reply = client::send(command, &socket, timeout).map_err(no_daemon)?;
@@ -716,13 +734,19 @@ fn dispatch(command: Sub) -> Result<ExitCode> {
             no_tts,
         } => {
             let (cfg, overrides) = common.load_with(|o| o.no_tts = no_tts)?;
+            let images = image
+                .iter()
+                .map(|image| screen::adopt(&cfg.work_dir, image));
+            let images = images
+                .collect::<io::Result<Vec<_>>>()
+                .map_err(|e| format!("cannot read the image: {e}"))?;
             let pipeline = build(cfg, overrides, EventBus::new())?;
             let channels = if channel.is_empty() && broadcast {
                 pipeline.route_for(Action::AskBroadcast.as_str())
             } else {
                 channel
             };
-            let answer = pipeline.ask_with_images(&question.join(" "), &image, &channels);
+            let answer = pipeline.ask_with_images(&question.join(" "), &images, &channels);
             println!("{answer}");
             // Python closes at once here, which cuts the spoken answer off.
             finish_speaking(|| pipeline.speaking());
@@ -773,6 +797,10 @@ fn dispatch(command: Sub) -> Result<ExitCode> {
         Sub::Devices => Ok(list_devices()),
         Sub::McpBridge { config, server } => {
             bridge::run(&config, &server)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Sub::NotesMcp { folder } => {
+            notes::run(&folder)?;
             Ok(ExitCode::SUCCESS)
         }
         Sub::Games { common } => Ok(list_games(&common.load()?)),

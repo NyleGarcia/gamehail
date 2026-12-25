@@ -158,6 +158,9 @@ class Tray(QtCore.QObject):
         self._ask(self.engine.reset, lambda _: self.set_status("new context"))
 
     def open_settings(self) -> None:
+        if self._settings is not None and self._settings.discarded:
+            self._settings.deleteLater()  # it still shows what was not to be saved
+            self._settings = None
         if self._settings is None:
             self._settings = SettingsWindow(self.cfg, self.engine)
         self._settings.show()

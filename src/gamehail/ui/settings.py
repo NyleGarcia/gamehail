@@ -1,4 +1,4 @@
-"""Settings window: microphone, output channels, routes, assistant and overlay.
+"""Settings window: microphone, output channels, routes, assistant, advanced and overlay.
 
 Edits are written back into the config file with `config.save_patch`, which merges into
 whatever else is in the file, and then the engine is told to read the files again. Audio and
@@ -9,7 +9,8 @@ The microphones, the microphone test and every spoken sample are the engine's, a
 through an :class:`~gamehail.engine_client.EngineClient` and never waited for on the Qt
 thread. With no engine to attach to (`NoEngine`) the window still edits the files.
 
-How it looks is decided in `theme`, and voices are chosen and heard in `voicepicker`.
+How it looks is decided in `theme`, voices are chosen and heard in `voicepicker`, and
+`advancedtab` holds what the player adds for a game.
 """
 
 from __future__ import annotations
@@ -27,11 +28,14 @@ from .. import gamemodules
 from .. import voices as voicelib
 from ..config import BackendConfig, Config, OverlayConfig, TtsChannel
 from ..engine_client import EngineClient, EngineOffline, InputDevice, MicResult, NoEngine, Reloaded
+from ..outputs import default_sink, heard_by_others
 from ..overlay import Panel
 from . import theme
+from .advancedtab import AdvancedTab, in_words
 from .jobs import Jobs, explain
-from .voicepicker import (Sampler, VoiceButton, VoicePicker, default_sink, heard_by_others,
-                          own_output, voice_info, voice_label)
+from .voicepicker import (Sampler, VoiceButton, VoicePicker, own_output, voice_info,
+                          voice_label)
+from .widgets import hint, row_of, say, sentence
 
 log = logging.getLogger(__name__)
 
@@ -54,10 +58,6 @@ CORNERS = {
 # What `reload` says only a restart of the engine applies, in the window's words.
 RESTART_KEYS = {"hotkeys.enabled": "hotkeys", "backend.mode": "session"}
 MIC_TEST_S = 3.0
-
-
-def sentence(text: str) -> str:
-    return text[:1].upper() + text[1:]
 
 
 # -- names people can read ---------------------------------------------------------
@@ -116,33 +116,6 @@ def shrinkable(combo: QtWidgets.QComboBox, chars: int = 14) -> QtWidgets.QComboB
         QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
     combo.setMinimumContentsLength(chars)
     return combo
-
-
-def hint(text: str = "") -> QtWidgets.QLabel:
-    """Explanatory text: quieter, and one step smaller."""
-    label = QtWidgets.QLabel(text)
-    label.setFont(theme.note_font(label.font()))
-    theme.tint(label, theme.QUIET)
-    label.setWordWrap(True)
-    label.setVisible(bool(text))
-    return label
-
-
-def say(label: QtWidgets.QLabel, text: str) -> None:
-    """Set a label that takes no room while it has nothing to say."""
-    label.setText(text)
-    label.setVisible(bool(text))
-
-
-def row_of(*widgets, stretch: int | None = 0) -> QtWidgets.QHBoxLayout:
-    row = QtWidgets.QHBoxLayout()
-    row.setContentsMargins(0, 0, 0, 0)
-    row.setSpacing(theme.S)
-    for index, widget in enumerate(widgets):
-        row.addWidget(widget, 1 if index == stretch else 0)
-    if stretch is None:
-        row.addStretch(1)
-    return row
 
 
 class Form(QtWidgets.QGridLayout):
@@ -350,7 +323,14 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         self.tabs = QtWidgets.QTabWidget()
         self.tabs.addTab(self._scrolled(self._audio_tab()), "Audio")
         self.tabs.addTab(self._scrolled(self._assistant_tab()), "Assistant")
+        self.advanced = AdvancedTab(self.cfg, self.engine, self._jobs)
+        self.advanced.choose_game.connect(self._go_to_game)
+        area = self._scrolled(self.advanced)
+        self.advanced.watch(area.viewport())
+        self.tabs.addTab(area, "Advanced")
         self.tabs.addTab(self._scrolled(self._overlay_tab()), "Overlay")
+        self.game.currentIndexChanged.connect(self._show_game)
+        self._show_game()
 
         self.status = QtWidgets.QLabel("")
         self.status.setWordWrap(True)
@@ -362,7 +342,7 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             f"{base.name} (profile {self.cfg.profile}).\nYour own file is not touched.")
         save.clicked.connect(self.save)
         close = QtWidgets.QPushButton("Close")
-        close.clicked.connect(self.hide)
+        close.clicked.connect(self._close)
 
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(theme.L, theme.M, theme.L, theme.L)
@@ -370,20 +350,81 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         layout.addWidget(self.tabs)
         layout.addLayout(row_of(self.status, save, close))
         self.resize(880, 780)
+        self.discarded = False  # closed without saving: what is on screen is void
+        self._on_file = self._patch()
         self.set_engine("online" if self.engine.connected else "offline")
 
-    def set_engine(self, _state: str) -> None:
+    def set_engine(self, state: str) -> None:
         """The engine came or went: what only it can do follows."""
         here = self.engine.connected
+        self.advanced.set_engine(state)
         self.move_overlay.setEnabled(here and self.cfg.overlay.enabled)
         self.move_note.setVisible(not here)
         if here or self.engine.in_process:
             self._jobs.call(self.engine.input_devices, self._list_mics)
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not event.spontaneous():
+            self._detect()
+
     def hideEvent(self, event) -> None:
         super().hideEvent(event)
         if not event.spontaneous():  # closed, not minimised
             self.sampler.release()
+            self.advanced.stop_trying()
+
+    def changeEvent(self, event) -> None:
+        super().changeEvent(event)
+        if event.type() == QtCore.QEvent.Type.ActivationChange and self.isActiveWindow():
+            self.advanced.look_again()  # back from the file manager, perhaps
+
+    # -- closing -----------------------------------------------------------
+    def closeEvent(self, event) -> None:
+        """Ask only when it is the user who closes the window. The application closes its
+        windows too when it quits, and a question then would keep a stopped service alive."""
+        if event.spontaneous() and not self._may_close():
+            event.ignore()
+        else:
+            event.accept()
+
+    def _close(self) -> None:
+        if self._may_close():
+            self.close()
+
+    def unsaved(self) -> bool:
+        return bool(self.advanced.unsaved_games()) or self._patch() != self._on_file
+
+    def _may_close(self) -> bool:
+        """Whether nothing is lost, or the user says that it may be."""
+        if not self.unsaved():
+            return True
+        choice = self._ask_unsaved(self.advanced.unfinished())
+        if choice == "save":
+            return self.save()
+        self.discarded = choice == "discard"
+        return self.discarded
+
+    def _ask_unsaved(self, unfinished: int) -> str:
+        """"save", "discard" or "" to stay."""
+        box = QtWidgets.QMessageBox(self)
+        box.setIcon(QtWidgets.QMessageBox.Icon.Question)
+        box.setWindowTitle("gamehail settings")
+        box.setText("Save your changes?")
+        if unfinished:
+            box.setInformativeText(
+                f"{unfinished} row{'s' * (unfinished != 1)} in the word lists on the Advanced "
+                "tab cannot be saved: one side is empty, or the word is there twice.")
+        roles = QtWidgets.QMessageBox.ButtonRole
+        save = box.addButton("Save", roles.AcceptRole)
+        discard = box.addButton("Discard", roles.DestructiveRole)
+        stay = box.addButton("Keep editing", roles.RejectRole)
+        box.setDefaultButton(save)
+        box.setEscapeButton(stay)
+        box.exec()
+        clicked = box.clickedButton()
+        box.deleteLater()
+        return "save" if clicked is save else "discard" if clicked is discard else ""
 
     @staticmethod
     def _page() -> tuple[QtWidgets.QWidget, QtWidgets.QVBoxLayout]:
@@ -671,9 +712,8 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         self.game = shrinkable(QtWidgets.QComboBox())
         self.game.addItem("Follow the game that is running", "")
         for module in sorted(self._modules.values(), key=lambda m: m.name.lower()):
-            running = self._detected and module.id == self._detected.id
-            name = "No game (general questions)" if module.id == "generic" else module.name
-            self.game.addItem(f"{name} (running)" if running else name, module.id)
+            self.game.addItem("", module.id)
+        self._name_games()
         select(self.game, self.cfg.games.override, "{} (not installed)")
         form.add("Answer for", self.game)
         form.add("", hint("Each game brings its own data sources, instructions and "
@@ -723,6 +763,28 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         layout.addWidget(input_box)
         layout.addStretch(1)
         return page
+
+    def _name_games(self) -> None:
+        for index in range(1, self.game.count()):
+            module = self._modules.get(self.game.itemData(index))
+            if module is not None:
+                running = self._detected and module.id == self._detected.id
+                name = "No game (general questions)" if module.id == "generic" else module.name
+                self.game.setItemText(index, f"{name} (running)" if running else name)
+
+    def _detect(self) -> None:
+        """A game may have started since the window was last open."""
+        self._detected = gamemodules.detect(self._modules)
+        self._name_games()
+        self._explain_module()
+        self._show_game()
+
+    def _show_game(self, *_args) -> None:
+        self.advanced.show_game(self._active_module(), follows=not self.game.currentData())
+
+    def _go_to_game(self) -> None:
+        self.tabs.setCurrentIndex(1)
+        self.game.setFocus()
 
     def _active_module(self) -> gamemodules.GameModule | None:
         """The module that answers with the game chosen on screen (gamemodules.resolve)."""
@@ -883,13 +945,14 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
                 else f"Heard: {result.text}" if result.text else "No words recognised.")
         say(self.mic_result, text)
 
-    def save(self) -> None:
+    def _patch(self) -> dict:
+        """What is on screen, all but the Advanced tab."""
         channels = [row.values() for row in self.channel_rows]
         routes = {
             action: [name for name, box in boxes.items() if box.isChecked()]
             for action, boxes in self.route_boxes.items()
         }
-        patch = {
+        return {
             "stt": {"input_device": self.mic.currentData() or ""},
             "tts": {
                 "enabled": self.tts_enabled.isChecked(),
@@ -909,13 +972,28 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             "games": {"override": self.game.currentData() or ""},
             "overlay": self._overlay_values(),
         }
+
+    def save(self) -> bool:
+        patch = self._patch()
+        advanced = self.advanced.patch()
+        self._left_out = self.advanced.unfinished()
         try:
-            cfgmod.save_patch(patch, self.cfg.path)
+            cfgmod.save_patch({**patch, **({"advanced": advanced} if advanced else {})},
+                              self.cfg.path)
         except (OSError, ValueError) as exc:
             self.status.setText(f"Could not save: {exc}")
-            return
+            return False
+        self._on_file = patch
+        self.advanced.saved()
         self.status.setText("Saved. Telling the engine…")
         self._jobs.call(self.engine.reload, self._saved, self._saved_only)
+        return True
+
+    def _left_out_note(self) -> str:
+        """Rows of the word lists that could not be saved."""
+        count = self._left_out
+        return (f" {count} unfinished row{'s' * (count != 1)} on the Advanced tab "
+                f"{'were' if count != 1 else 'was'} left out.") if count else ""
 
     def _saved(self, reloaded: Reloaded) -> None:
         """The engine has read the files. The overlay window is this process's own: it is
@@ -930,13 +1008,14 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             parts.append(f"Restart gamehail to change: {', '.join(stale)}.")
         if overlay:
             parts.append("Showing the overlay changes when gamehail ui is restarted.")
-        self.status.setText(" ".join(parts))
+        parts += [f"{in_words(warning)}." for warning in reloaded.warnings]
+        self.status.setText(" ".join(parts) + self._left_out_note())
 
     def _saved_only(self, exc: Exception) -> None:
-        self.status.setText(
+        self.status.setText((
             f"Saved. {sentence(explain(exc))}; it reads this when it starts."
             if isinstance(exc, EngineOffline) else
-            f"Saved, but not applied: {explain(exc)}.")
+            f"Saved, but not applied: {explain(exc)}.") + self._left_out_note())
 
 
 class VoiceDownloader(theme.SpaceWindow, QtWidgets.QDialog):

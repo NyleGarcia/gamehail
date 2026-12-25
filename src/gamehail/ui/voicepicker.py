@@ -4,20 +4,18 @@ samples, which only ever go to the user's own output."""
 from __future__ import annotations
 
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
 from ..engine_client import EngineClient, SampleResult
+from ..outputs import split_outputs
 from . import theme
 from .jobs import Jobs, explain
 
 # kokoro.SUFFIX. Not imported: that module brings numpy, which the attached UI does without.
 KOKORO_SUFFIX = ".kokoro"
-
-CHAT_SINK = "openwave_chat_mix"  # what OpenWave hands to the voice app
 
 # piper's file names do not say who is speaking. These are the voices whose speaker is
 # known; anything else is listed without a gender rather than with a guess.
@@ -89,33 +87,6 @@ def voice_label(path: Path | str) -> str:
 # -- samples -----------------------------------------------------------------------
 
 
-def default_sink() -> str:
-    try:
-        return subprocess.run(["pactl", "get-default-sink"], capture_output=True, text=True,
-                              timeout=5).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
-def _split_outputs(channels: list[dict], routes: dict[str, list[str]], default: str,
-                   sinks: dict[str, str], player: str) -> tuple[list[dict], list[dict], set[str]]:
-    """The user's own channels, the ones made for others, and the sinks others hear."""
-    def sink(channel: dict) -> str:
-        target = channel["target"]
-        # pw-play moves to the default output when the target is not there.
-        if player == "aplay" or target == "default" or (sinks and target not in sinks):
-            return default
-        return target
-
-    alone, squad = routes.get("ask_voice", []), routes.get("ask_broadcast", [])
-    shared = [c for c in channels
-              if sink(c) == CHAT_SINK or c["name"] == "squad"
-              or (c["name"] in squad and c["name"] not in alone)]
-    heard = {CHAT_SINK, *(sink(c) for c in shared)}
-    own = [c for c in channels if c not in shared and sink(c) not in heard]
-    return own, shared, heard
-
-
 def own_output(channels: list[dict], routes: dict[str, list[str]], default: str,
                sinks: dict[str, str], player: str = "pw-play") -> dict | None:
     """The channel to play a sample on, or None if no output is the user's alone.
@@ -124,7 +95,7 @@ def own_output(channels: list[dict], routes: dict[str, list[str]], default: str,
     taken to be heard by others if it plays on the chat mix, is the squad's, or is only
     used when asking for the squad; whatever else shares its output is out too.
     """
-    own, shared, heard = _split_outputs(channels, routes, default, sinks, player)
+    own, shared, heard = split_outputs(channels, routes, default, sinks, player)
     names, alone = {c["app_name"] for c in shared}, routes.get("ask_voice", [])
     own.sort(key=lambda c: c["name"] not in alone)
     if own:
@@ -137,13 +108,6 @@ def own_output(channels: list[dict], routes: dict[str, list[str]], default: str,
     if chosen["app_name"] in names:  # the mixer sends streams places by this name
         chosen["app_name"] = "gamehail-preview"
     return chosen
-
-
-def heard_by_others(name: str, channels: list[dict], routes: dict[str, list[str]],
-                    default: str, sinks: dict[str, str], player: str = "pw-play") -> bool:
-    """Whether what the channel `name` plays may reach voice chat, as `own_output` sees it."""
-    own, _shared, _heard = _split_outputs(channels, routes, default, sinks, player)
-    return name not in {c["name"] for c in own}
 
 
 class Sampler(QtCore.QObject):

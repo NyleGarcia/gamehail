@@ -9,7 +9,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::{self, Write},
     panic::{AssertUnwindSafe, catch_unwind},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, Weak,
         atomic::{AtomicBool, AtomicU64, Ordering::SeqCst},
@@ -26,30 +26,35 @@ use gamehail_audio::{
     stt::Transcriber,
 };
 use gamehail_control::{
-    config::{BackendConfig, Config, GamesConfig, TtsChannel},
+    config::{BackendConfig, Config, GamesConfig, TtsChannel, TtsConfig},
     events::EventBus,
     games::{self, GameModule},
     paths,
     protocol::{
-        Action, Devices, Event, EventKind, InputDevice, LabPage, MicResult, MicTest, PROTOCOL,
-        Reloaded, Sample, SampleResult, ShowLast, Status, Surface, Warmup,
+        Action, Devices, Draft, Event, EventKind, InputDevice, LabPage, MicResult, MicTest,
+        PROTOCOL, PromptView, Reloaded, Sample, SampleResult, ShowLast, Status, Surface, Tried,
+        Warmup,
     },
     server::Engine,
 };
 use log::{debug, error, info, warn};
 use serde::Serialize;
 use serde_json::{
-    json,
+    Map, Value, json,
     ser::{Formatter, Serializer},
 };
 
 use crate::{
     Stop,
-    backend::{Backend, ToolCall},
+    advanced::{self, Advanced, Setup},
+    backend::{Backend, BackendError, Chunk, ToolCall},
+    drafts::{self, Drafted, Trials},
     hotkeys::{self, Listener},
     lab::Lab,
     lock,
     names::{self, Names},
+    notes,
+    outputs::{self, Desk},
     prewarm::Prewarmer,
     screen::Screenshotter,
 };
@@ -113,11 +118,18 @@ pub struct Host {
     pub shut_down: Box<dyn Fn() + Send + Sync>,
 }
 
+/// Makes the `claude` session that a question is tried in.
+pub type MakeBackend = Box<dyn Fn(BackendConfig) -> Arc<dyn Backend> + Send + Sync>;
+
 /// The parts a pipeline is built from. `gamehaild run` fills this from the config; tests
 /// fill it with fakes.
 pub struct Parts {
     pub cfg: Config,
     pub backend: Box<dyn Backend>,
+    /// Answers what other people will hear while `backend` has the player's private notes: a
+    /// conversation of its own that never had them. No child until it is first needed.
+    pub public_backend: Box<dyn Backend>,
+    pub try_backend: MakeBackend,
     pub recorder: Box<dyn Recorder>,
     pub transcriber: Box<dyn Transcriber>,
     pub speaker: Speaker,
@@ -153,6 +165,63 @@ struct State {
     last_calls: Option<Arc<[ToolCall]>>,
 }
 
+/// What a conversation was started with, as far as it matters to go on with it.
+#[derive(Clone, Default, PartialEq)]
+struct Known {
+    /// The prompt without the names of the notes, the tools, and what Read may open.
+    heard: (String, Vec<String>, Vec<PathBuf>, bool),
+    notes: Option<PathBuf>,
+}
+
+/// How the player, the game module, its server and the Advanced tab add up.
+struct Settings {
+    /// `[backend]` as the player has it. `State::cfg.backend` has everything else on top.
+    own: BackendConfig,
+    advanced: Advanced,
+    /// What of them was cut or left out.
+    problems: Vec<String>,
+    /// The notes named in the prompt of the next child,
+    listed: String,
+    /// and those that the conversation in progress knows of.
+    told: String,
+    /// What the next child is started with, and what the conversation in progress was.
+    next: Known,
+    known: Known,
+    /// The channels that an answer from the private notes is being spoken on.
+    private_route: Vec<String>,
+}
+
+impl Settings {
+    fn new(own: BackendConfig, work_dir: &Path) -> Self {
+        Self {
+            own: running_in(own, work_dir),
+            advanced: Advanced::default(),
+            problems: Vec::new(),
+            listed: String::new(),
+            told: String::new(),
+            next: Known::default(),
+            known: Known::default(),
+            private_route: Vec::new(),
+        }
+    }
+
+    /// The next question goes to a child with the settings as they are now. Whether that makes
+    /// a difference to the conversation, and to the one that others hear.
+    fn start_anew(&mut self) -> (bool, bool) {
+        let before = std::mem::replace(&mut self.known, self.next.clone());
+        self.told.clone_from(&self.listed);
+        (before != self.known, before.heard != self.known.heard)
+    }
+}
+
+/// A child runs in, and may read, the work directory that screenshots go to.
+fn running_in(mut backend: BackendConfig, work_dir: &Path) -> BackendConfig {
+    backend.cwd = Some(work_dir.to_owned());
+    backend.add_dirs.retain(|dir| dir != work_dir);
+    backend.add_dirs.push(work_dir.to_owned());
+    backend
+}
+
 /// A screenshot being taken. The picture, or `None`, arrives on `shot`.
 struct PendingShot {
     id: u64,
@@ -169,12 +238,17 @@ pub struct Pipeline {
     /// a streaming answer. Taken before `state`, never after.
     pinned: Mutex<Vec<usize>>,
     state: Mutex<State>,
+    /// Taken before `state` and `transcriber`, never after. One change at a time.
+    settings: Mutex<Settings>,
     /// The screenshot of the key being held. Taken before `pinned`, never after.
     pending_shot: Mutex<Option<PendingShot>>,
     shot_ids: AtomicU64,
     /// Set for the whole of a spoken question; a second one is dropped, not queued.
     busy: AtomicBool,
     backend: Box<dyn Backend>,
+    public_backend: Box<dyn Backend>,
+    try_backend: MakeBackend,
+    trials: Trials,
     recorder: Mutex<Box<dyn Recorder>>,
     transcriber: Mutex<Box<dyn Transcriber>>,
     speaker: Speaker,
@@ -227,6 +301,10 @@ impl Pipeline {
         let pipeline = Arc::new_cyclic(|me| Self {
             me: me.clone(),
             pinned: Mutex::default(),
+            settings: Mutex::new(Settings::new(
+                parts.cfg.backend.clone(),
+                &parts.cfg.work_dir,
+            )),
             state: Mutex::new(State {
                 cfg: parts.cfg,
                 state: "idle".to_owned(),
@@ -243,6 +321,9 @@ impl Pipeline {
             shot_ids: AtomicU64::new(0),
             busy: AtomicBool::new(false),
             backend: parts.backend,
+            public_backend: parts.public_backend,
+            try_backend: parts.try_backend,
+            trials: Trials::default(),
             recorder: Mutex::new(parts.recorder),
             transcriber: Mutex::new(parts.transcriber),
             speaker: parts.speaker,
@@ -328,34 +409,23 @@ impl Pipeline {
     ///
     /// Only non-empty module fields override the config: `system_prompt` (trimmed),
     /// `allowed_tools`, `model`, `effort`. `mcp_config` and `mcp_fallback` are always
-    /// replaced, with `None` when the module names no server. Vocabulary and respellings are always replaced.
+    /// replaced, with `None` when the module names no server. Vocabulary and respellings are
+    /// always replaced. The player's additions for this game go on top ([`advanced`]).
     /// When a module was already active, the warm session carries the old game's prompt
     /// and tools, so the backend is reset (and re-warmed).
     pub fn apply_module(&self, module: GameModule) {
         let (id, name) = (module.id.clone(), module.name.clone());
-        let taught = names::extend(module.clone(), &names::load(&self.cache_dir, &id));
-        let (vocabulary, pronounce) = (taught.vocabulary.clone(), taught.pronounce.clone());
         let previous = {
-            let mut state = lock(&self.state);
-            let mcp_config = module
-                .mcp_config_path(&state.cfg.work_dir)
-                .unwrap_or_else(|e| {
-                    error!("game module {id}: no MCP servers: {e}");
-                    None
-                });
-            state.last_calls = Some(Arc::default()); // the other game's records
-            let backend = &mut state.cfg.backend;
-            module_on_top(backend, &taught);
-            backend.mcp_config = mcp_config;
-            backend.mcp_fallback.clone_from(&module.mcp_fallback);
-            self.backend.configure(backend.clone());
-            state.cfg.stt.vocabulary.clone_from(&vocabulary);
-            state.cfg.tts.pronounce.clone_from(&pronounce);
-            state.module.replace(module).map(|m| m.id)
+            let mut settings = lock(&self.settings);
+            let previous = {
+                let mut state = lock(&self.state);
+                state.last_calls = Some(Arc::default()); // the other game's records
+                state.module.replace(module.clone()).map(|m| m.id)
+            };
+            self.apply_settings(&mut settings, &module);
+            settings.start_anew();
+            previous
         };
-        self.speaker.set_pronounce(pronounce);
-        // Last: it waits for a transcription in progress.
-        lock(&self.transcriber).set_vocabulary(vocabulary);
         let same = previous.as_ref() == Some(&id);
         match previous {
             Some(previous) => {
@@ -371,6 +441,216 @@ impl Pipeline {
         if !same {
             self.changed("game");
         }
+    }
+
+    /// Lay the names the server taught and the player's additions on the module, for the next
+    /// child, the recogniser and the voice (`_apply_settings`).
+    fn apply_settings(&self, settings: &mut Settings, module: &GameModule) {
+        let drafted = self.drafted(&settings.own, module.clone(), &Map::new());
+        settings.problems = drafted.warnings();
+        for problem in &settings.problems {
+            warn!("advanced settings of {}: {problem}", module.id);
+        }
+        let Drafted {
+            advanced,
+            setup,
+            listing,
+            ..
+        } = drafted;
+        settings.advanced = advanced;
+        settings.listed = listing.map_or_else(String::new, |listing| listing.text());
+        let public = &setup.public;
+        settings.next = Known {
+            heard: (
+                public.system_prompt.clone(),
+                public.allowed_tools.clone(),
+                public.add_dirs.clone(),
+                public.restricted,
+            ),
+            notes: setup.backend.notes.clone(),
+        };
+        self.backend.configure(setup.backend.clone());
+        self.public_backend.configure(setup.public);
+        {
+            let mut state = lock(&self.state);
+            state.cfg.backend = setup.backend;
+            state.cfg.stt.vocabulary.clone_from(&setup.vocabulary);
+            state.cfg.tts.pronounce.clone_from(&setup.pronounce);
+        }
+        self.speaker.set_pronounce(setup.pronounce);
+        // Last: it waits for a transcription in progress.
+        lock(&self.transcriber).set_vocabulary(setup.vocabulary);
+    }
+
+    /// `module` with the saved additions and those in `draft` over them, key by key.
+    fn drafted(
+        &self,
+        own: &BackendConfig,
+        module: GameModule,
+        draft: &Map<String, Value>,
+    ) -> Drafted {
+        let (mut raw, work_dir) = {
+            let cfg = &lock(&self.state).cfg;
+            let saved = cfg.advanced.get(&module.id).and_then(Value::as_object);
+            (saved.cloned().unwrap_or_default(), cfg.work_dir.clone())
+        };
+        raw.extend(draft.clone());
+        let mut advanced = Advanced::parse(&raw);
+        let mut listing = advanced.knowledge_dir.as_deref().map(notes::listing);
+        let folder = listing.as_ref().and_then(|listing| listing.root.as_deref());
+        if let Some(folder) = folder.or(advanced.knowledge_dir.as_deref())
+            && folder.starts_with(advanced::resolved(&work_dir))
+        {
+            // Every child may read there, also the one that answers for others.
+            let problem =
+                "knowledge_dir: inside the work directory, ignored; choose another folder";
+            advanced.problems.push(problem.to_owned());
+            advanced.knowledge_dir = None;
+            listing = None;
+        }
+        let mcp_config = module.mcp_config_path(&work_dir).unwrap_or_else(|e| {
+            error!("game module {}: no MCP servers: {e}", module.id);
+            None
+        });
+        let learned = names::load(&self.cache_dir, &module.id);
+        let setup = advanced::set_up(
+            own,
+            &module,
+            &learned,
+            &advanced,
+            listing.as_ref(),
+            mcp_config,
+        );
+        Drafted {
+            module,
+            advanced,
+            setup,
+            listing,
+        }
+    }
+
+    /// What a `prompt` or a `try` is about.
+    fn draft(&self, draft: &Draft) -> Result<Drafted, String> {
+        let active = lock(&self.state).module.clone();
+        let module = match active {
+            Some(module) if draft.game.is_empty() || draft.game == module.id => module,
+            None if draft.game.is_empty() => return Err("no game module is active".to_owned()),
+            _ => games::discover(&paths::user_games_dir())
+                .remove(&draft.game)
+                .ok_or_else(|| format!("unknown game '{}'", draft.game))?,
+        };
+        let own = lock(&self.settings).own.clone();
+        Ok(self.drafted(&own, module, &draft.advanced))
+    }
+
+    /// The config was read again (`settings_changed`). A conversation starts anew only if what
+    /// it was told no longer holds, and then with the next question: an answer in progress is
+    /// finished.
+    fn settings_changed(&self) {
+        let Some(module) = lock(&self.state).module.clone() else {
+            return;
+        };
+        let (changed, private) = {
+            let mut settings = lock(&self.settings);
+            let told = settings.told.clone();
+            self.apply_settings(&mut settings, &module);
+            let (changed, public) = settings.start_anew();
+            if changed {
+                self.backend.renew();
+            } else {
+                settings.told = told; // it goes on, and hears of other files with a question
+            }
+            if public {
+                self.public_backend.renew();
+            }
+            (changed, settings.advanced.knowledge_is_private())
+        };
+        if !private {
+            self.background("backend-rest", |me| me.public_backend.rest());
+        }
+        if changed {
+            info!("advanced settings changed; the next question starts a new conversation");
+            self.background("backend-rewarm", Self::warmup_backend);
+        }
+    }
+
+    /// Before `tts` takes effect: if others would hear the rest of an answer that may come
+    /// from the notes, it is no longer spoken.
+    fn channels_change(&self, tts: &TtsConfig) {
+        let route = lock(&self.settings).private_route.clone();
+        if !route.is_empty() && outputs::others_hear(tts, &route, Desk::look) {
+            warn!("no longer speaking that answer: others would hear the notes");
+            self.speaker.begin(&[]);
+            self.speaker.cancel();
+        }
+    }
+
+    /// Ask the conversation that may answer on this route (`_answer`).
+    ///
+    /// What others hear never comes from the player's notes, unless the player allows it: it is
+    /// answered by a child that has not got them and never had. Following an instruction is not
+    /// enough, and neither is a new prompt: earlier turns would still hold them.
+    fn answer(
+        &self,
+        question: &str,
+        images: &[PathBuf],
+        route: &[String],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        let (private, for_squad) = {
+            let mut settings = lock(&self.settings);
+            let private = settings.advanced.knowledge_is_private();
+            // Before looking who hears it: channels may be moved around at any moment, and
+            // channels_change goes by this.
+            settings.private_route = if private { route.to_vec() } else { Vec::new() };
+            (private, settings.advanced.knowledge_for_squad)
+        };
+        let desk = || {
+            if private {
+                Desk::look()
+            } else {
+                Desk::default()
+            }
+        };
+        let tts = lock(&self.state).cfg.tts.clone();
+        if !for_squad && outputs::others_hear(&tts, route, desk) {
+            lock(&self.settings).private_route.clear();
+            let asked = if lock(&self.state).cfg.backend.notes.is_none() {
+                self.backend.ask_aloud(question, images, on_chunk)
+            } else {
+                Err(BackendError::NotesPrivate)
+            };
+            return match asked {
+                // Or the notes came while this question was waiting.
+                Err(BackendError::NotesPrivate) => {
+                    self.public_backend.ask_aloud(question, images, on_chunk)
+                }
+                asked => asked,
+            };
+        }
+        self.backend
+            .ask(&self.with_news(question), images, on_chunk)
+    }
+
+    /// The question, with the names of the notes if they are not what the conversation was
+    /// told: files come and go without a restart (`_with_news`).
+    fn with_news(&self, question: &str) -> String {
+        let mut settings = lock(&self.settings);
+        let (folder, module) = {
+            let state = lock(&self.state);
+            (state.cfg.backend.notes.clone(), state.module.clone())
+        };
+        let Some((folder, module)) = folder.zip(module) else {
+            return question.to_owned();
+        };
+        let listing = notes::listing(&folder);
+        let text = listing.text();
+        if text == settings.told {
+            return question.to_owned();
+        }
+        self.apply_settings(&mut settings, &module); // for the next child
+        settings.told = text;
+        advanced::notes_changed(question, &listing)
     }
 
     /// The server has listed the names of the current build: keep them, and if they are news
@@ -446,7 +726,7 @@ impl Pipeline {
                 self.speaker.flush();
             }
         };
-        let asked = self.backend.ask(question, images, &mut |chunk| {
+        let asked = self.answer(question, images, &route, &mut |chunk| {
             calls.extend(chunk.calls);
             say(&chunk.text, chunk.last);
         });
@@ -544,6 +824,12 @@ impl Pipeline {
             return;
         }
 
+        // Before it is shown: the overlay has the question as it is asked.
+        let heard = question;
+        let question = lock(&self.settings).advanced.correct(&heard);
+        if heard != question {
+            info!("heard: {heard}");
+        }
         info!("Q: {question}");
         lock(&self.state).last_question.clone_from(&question);
         self.emit(EventKind::Status, &format!("» {question}"));
@@ -561,7 +847,9 @@ impl Pipeline {
     /// reset goes through here, so the next real question does not pay the cold-start
     /// cost.
     pub fn reset_backend(&self) {
+        lock(&self.settings).start_anew();
         self.backend.reset();
+        self.public_backend.reset();
         self.background("backend-rewarm", Self::warmup_backend);
     }
 
@@ -698,12 +986,14 @@ impl Pipeline {
         if !self.quitting.load(SeqCst) {
             self.bus.publish(Event::new(EventKind::Quit, ""));
         }
-        let steps: [(&str, &dyn Fn()); 5] = [
+        let steps: [(&str, &dyn Fn()); 7] = [
             ("hotkeys", &|| drop(lock(&self.hotkeys).listener.take())),
             ("prewarm", &|| drop(lock(&self.prewarmer).take())),
             ("microphone", &|| drop(lock(&self.recorder).stop())),
             ("speech", &|| self.speaker.close()),
+            ("tried question", &|| self.trials.stop()),
             ("claude session", &|| self.backend.close()),
+            ("squad's claude session", &|| self.public_backend.close()),
         ];
         for (step, shutdown) in steps {
             let started = Instant::now();
@@ -764,22 +1054,6 @@ pub fn lookups(calls: &[ToolCall]) -> String {
         format!("{tool} {args}")
     };
     calls.iter().map(one).collect::<Vec<_>>().join("; ")
-}
-
-/// The game module's settings over the user's own; empty ones leave them alone.
-fn module_on_top(backend: &mut BackendConfig, module: &GameModule) {
-    if !module.system_prompt.is_empty() {
-        backend.system_prompt = module.system_prompt.trim().to_owned();
-    }
-    if !module.allowed_tools.is_empty() {
-        backend.allowed_tools.clone_from(&module.allowed_tools);
-    }
-    if let Some(model) = module.model.as_ref().filter(|m| !m.is_empty()) {
-        backend.model.clone_from(model);
-    }
-    if module.effort.as_ref().is_some_and(|e| !e.is_empty()) {
-        backend.effort.clone_from(&module.effort);
-    }
 }
 
 /// A `level` payload. Five decimals: the overlay tells a silent microphone from a quiet room
@@ -1004,6 +1278,8 @@ impl Engine for Pipeline {
     fn reload(&self) -> Result<Reloaded, String> {
         let _one = lock(&self.reloading);
         let fresh = (self.host.load)()?;
+        self.channels_change(&fresh.tts);
+        let mut settings = lock(&self.settings);
         let (tts, hotkeys_changed, restart) = {
             let mut state = lock(&self.state);
             let state = &mut *state;
@@ -1025,20 +1301,15 @@ impl Engine for Pipeline {
             let restart = restart.iter().filter(|(_, differs)| *differs);
             let restart: Vec<String> = restart.map(|(key, _)| (*key).to_owned()).collect();
 
-            // The user's values first, then the module's on top, as at startup.
+            // The user's values first, then the module's and the player's additions on top, as
+            // at startup. The work directory is the one that screenshots go to until a restart.
             let mut backend = fresh.backend;
             backend.mode.clone_from(&running.backend.mode);
-            if !backend.add_dirs.contains(&running.work_dir) {
-                backend.add_dirs.push(running.work_dir.clone());
-            }
+            backend.add_dirs.retain(|dir| *dir != fresh.work_dir);
+            let backend = running_in(backend, &running.work_dir);
+            settings.own = backend.clone();
             let mut tts = fresh.tts;
-            if let Some(module) = state.module.clone() {
-                let names = names::load(&self.cache_dir, &module.id);
-                module_on_top(&mut backend, &names::extend(module, &names));
-                backend.mcp_config.clone_from(&running.backend.mcp_config);
-                backend
-                    .mcp_fallback
-                    .clone_from(&running.backend.mcp_fallback);
+            if state.module.is_some() {
                 tts.pronounce.clone_from(&running.tts.pronounce);
             }
 
@@ -1050,8 +1321,11 @@ impl Engine for Pipeline {
                 but_the_hold != running.hotkeys
             };
             let cfg = &mut state.cfg;
-            self.backend.configure(backend.clone());
-            cfg.backend = backend;
+            if state.module.is_none() {
+                self.backend.configure(backend.clone());
+                cfg.backend = backend;
+            }
+            cfg.advanced = fresh.advanced;
             cfg.tts = tts.clone();
             cfg.stt.input_device.clone_from(&fresh.stt.input_device);
             cfg.screen = fresh.screen.clone();
@@ -1063,11 +1337,13 @@ impl Engine for Pipeline {
             cfg.ui = fresh.ui;
             (tts, hotkeys_changed, restart)
         };
+        drop(settings);
         self.speaker.set_config(tts);
         lock(&self.recorder).set_device(&fresh.stt.input_device);
         self.shots.set_config(fresh.screen);
         self.lab.set_config(fresh.lab);
         self.refresh_module(true);
+        self.settings_changed();
         if hotkeys_changed && lock(&self.hotkeys).started {
             self.start_hotkeys();
         }
@@ -1077,7 +1353,8 @@ impl Engine for Pipeline {
             info!("config reloaded; a restart applies {}", restart.join(", "));
         }
         self.changed("config");
-        Ok(Reloaded { restart })
+        let warnings = lock(&self.settings).problems.clone();
+        Ok(Reloaded { restart, warnings })
     }
 
     fn quit(&self) -> Result<(), String> {
@@ -1152,6 +1429,35 @@ impl Engine for Pipeline {
 
     fn stop_sample(&self) -> Result<(), String> {
         self.speaker.stop_sample();
+        Ok(())
+    }
+
+    fn prompt(&self, draft: &Draft) -> Result<PromptView, String> {
+        let drafted = self.draft(draft)?;
+        let tts = lock(&self.state).cfg.tts.clone();
+        let heard = outputs::shared_channels(&tts, &Desk::look());
+        Ok(drafted.view(heard.into_iter().map(str::to_owned).collect()))
+    }
+
+    fn try_question(
+        &self,
+        question: &str,
+        draft: &Draft,
+        left: &dyn Fn() -> bool,
+    ) -> Result<Tried, String> {
+        let start = |setup: &Setup| (self.try_backend)(setup.backend.clone());
+        let over = || left() || self.closing.is_set();
+        self.trials.run(
+            || self.draft(draft),
+            start,
+            question,
+            drafts::TIME_LIMIT,
+            &over,
+        )
+    }
+
+    fn stop_trying(&self) -> Result<(), String> {
+        self.trials.stop();
         Ok(())
     }
 }

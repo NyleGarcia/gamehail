@@ -2,20 +2,24 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import threading
 import time
+from collections.abc import Iterator
 from concurrent.futures import Future
 from pathlib import Path
 from queue import Queue
 
+from .advanced import Advanced, Setup, notes_changed
 from .backends import make_backend
-from .backends.base import ToolCall
+from .backends.base import Chunk, ToolCall
+from .backends.claude_cli import NotesPrivate
 from .capture.audio import Recorder
 from .capture.screen import Screenshotter
-from .config import Config
-from . import gamemodules, names
+from .config import BackendConfig, Config, TtsConfig
+from . import drafts, gamemodules, notes, outputs
 from .hotkeys import HotkeyListener
 from .ipc import ControlServer
 from .lab import Lab, LabError
@@ -31,6 +35,19 @@ class Pipeline:
         self.cfg = cfg
         self.events = events or Queue()
         self.backend = make_backend(cfg.backend)
+        # Answers what other people will hear while `backend` has the player's private notes:
+        # a conversation of its own that never had them. No child until it is first needed.
+        self.public_backend = make_backend(cfg.backend)
+        self.set_own_backend(cfg.backend)
+        self.advanced = Advanced()
+        self.problems: tuple[str, ...] = ()  # what of them was cut or left out
+        self._setup: Setup | None = None  # None without a game module
+        self.trials = drafts.Trials()
+        self._setting = threading.RLock()  # one change of the settings at a time
+        self._listed = ""  # the notes named in the prompt of the next child
+        self._told = ""  # and those that the conversation in progress knows of
+        self._known: tuple = (None, None)  # the settings that conversation started with
+        self._private_route: list[str] = []  # where an answer from the notes is being spoken
         self.recorder = Recorder(cfg.stt.samplerate, cfg.stt.max_seconds, cfg.stt.input_device)
         self.transcriber = Transcriber(cfg.stt)
         self.speaker = Speaker(cfg.tts)
@@ -99,29 +116,82 @@ class Pipeline:
         previous = self.module.id if self.module else None
         self.module = module
         self.last_calls = ()  # the other game's records
-        # self.module stays the file as written; what the server taught is laid on top.
-        module = names.extend(module, names.load(module.id))
-        backend = self.cfg.backend
-        if module.system_prompt:
-            backend.system_prompt = module.system_prompt.strip()
-        if module.allowed_tools:
-            backend.allowed_tools = list(module.allowed_tools)
-        if module.model:
-            backend.model = module.model
-        if module.effort:
-            backend.effort = module.effort
-        backend.mcp_config = module.mcp_config_path(self.cfg.work_dir)
-        backend.mcp_fallback = module.mcp_fallback
-        self.cfg.stt.vocabulary = list(module.vocabulary)
-        self.cfg.tts.pronounce = dict(module.pronounce)
-        self.transcriber.cfg = self.cfg.stt
+        self._apply_settings(module)
         if previous is not None:
             # The warm session carries the old game's prompt and tools; start a new one.
             log.info("game module %s, restarting the session", module.id
                      if previous == module.id else f"{previous} -> {module.id}")
             self.reset_backend()
         else:
+            self._starts_anew()
             log.info("game module: %s (%s)", module.name, module.id)
+
+    def set_own_backend(self, own: BackendConfig) -> None:
+        """`[backend]` as the player has it; `cfg.backend` has the module and the rest on top.
+        The work directory is the one that screenshots go to until a restart."""
+        work_dir = self.cfg.work_dir
+        dirs = [d for d in own.add_dirs if d != work_dir]
+        self.own_backend = dataclasses.replace(own, cwd=work_dir, add_dirs=[*dirs, work_dir])
+
+    def _apply_settings(self, module: gamemodules.GameModule) -> None:
+        """Lay the names the server taught and the player's additions on the module, for the
+        next child, the recogniser and the voice."""
+        with self._setting:
+            drafted = drafts.draft(self.cfg, self.own_backend, module, "", {})
+            self.advanced, self.problems = drafted.advanced, tuple(drafted.warnings)
+            for problem in self.problems:
+                log.warning("advanced settings of %s: %s", module.id, problem)
+            self._setup = setup = drafted.setup
+            self._listed = drafted.listing.text() if drafted.listing else ""
+            self.cfg.backend = setup.backend
+            self.backend.configure(setup.backend)
+            self.public_backend.configure(setup.public)
+            self.cfg.stt.vocabulary = setup.vocabulary
+            self.cfg.tts.pronounce = setup.pronounce
+            self.transcriber.cfg = self.cfg.stt
+
+    def _starts_anew(self) -> tuple[bool, bool]:
+        """The next question goes to a child with the settings as they are now. Whether that
+        makes a difference to the conversation, and to the one that others hear."""
+        with self._setting:
+            if self._setup is None:
+                return False, False
+            public, private = self._setup.public, self._setup.backend
+            heard = (public.system_prompt, public.allowed_tools, public.add_dirs,
+                     public.restricted)
+            before, self._known = self._known, (heard, private.notes)
+            self._told = self._listed
+            return self._known != before, heard != before[0]
+
+    def settings_changed(self) -> None:
+        """The config was read again. A conversation starts anew only if what it was told no
+        longer holds, and then with the next question: an answer in progress is finished."""
+        if self.module is None:
+            return
+        with self._setting:
+            told = self._told
+            self._apply_settings(self.module)
+            changed, public = self._starts_anew()
+            if changed:
+                self.backend.renew()
+            else:
+                self._told = told  # it goes on, and hears of other files with a question
+            if public:
+                self.public_backend.renew()
+        if not self.advanced.knowledge_is_private:
+            threading.Thread(target=self.public_backend.rest, name="backend-rest",
+                             daemon=True).start()
+        if changed and self.cfg.backend.mode == "persistent":
+            threading.Thread(target=self.warmup_backend, name="backend-rewarm",
+                             daemon=True).start()
+
+    def channels_change(self, tts: TtsConfig) -> None:
+        """Before `tts` takes effect: if others would hear the rest of an answer that may
+        come from the notes, it is no longer spoken."""
+        if self._private_route and outputs.others_hear(tts, self._private_route):
+            log.warning("no longer speaking that answer: others would hear the notes")
+            self.speaker.begin([])
+            self.speaker.cancel()
 
     def names_learned(self, module_id: str) -> None:
         """New names are on disk: use them, but never by cutting off an answer."""
@@ -248,6 +318,10 @@ class Pipeline:
                     self._emit("answer", "heard nothing")
                 return
 
+            # Before it is shown: the overlay has the question as it is asked.
+            heard, question = question, self.advanced.correct(question)
+            if heard != question:
+                log.info("heard: %s", heard)
             log.info("Q: %s", question)
             self.last_question = question
             route = self.route_for(action)
@@ -259,6 +333,44 @@ class Pipeline:
         finally:
             self._busy.release()
             self.shots.prune()
+
+    def _others_hear(self, route: list[str]) -> bool:
+        return outputs.others_hear(self.cfg.tts, route,
+                                   look=self.advanced.knowledge_is_private)
+
+    def _answer(self, question: str, images: list[Path] | None,
+                route: list[str]) -> Iterator[Chunk]:
+        """Ask the conversation that may answer on this route.
+
+        What others hear never comes from the player's notes, unless the player allows it: it
+        is answered by a child that has not got them and never had. Following an instruction
+        is not enough, and neither is a new prompt: earlier turns would still hold them.
+        """
+        # Before looking who hears it: channels may be moved around at any moment, and
+        # channels_change goes by this.
+        self._private_route = list(route) if self.advanced.knowledge_is_private else []
+        if not self.advanced.knowledge_for_squad and self._others_hear(route):
+            self._private_route = []
+            try:
+                backend = self.public_backend if self.cfg.backend.notes else self.backend
+                yield from backend.ask(question, images, others_hear=True)
+            except NotesPrivate:  # the notes came while this question was waiting
+                yield from self.public_backend.ask(question, images, others_hear=True)
+            return
+        yield from self.backend.ask(self._with_news(question), images)
+
+    def _with_news(self, question: str) -> str:
+        """The question, with the names of the notes if they are not what the conversation
+        was told: files come and go without a restart."""
+        with self._setting:
+            if self.module is None or not self.cfg.backend.notes:
+                return question
+            listing = notes.listing(self.cfg.backend.notes)
+            if listing.text() == self._told:
+                return question
+            self._apply_settings(self.module)  # for the next child
+            self._told = listing.text()
+            return notes_changed(question, listing)
 
     def ask(
         self,
@@ -276,7 +388,7 @@ class Pipeline:
         calls: tuple[ToolCall, ...] = ()
         self.last_calls = None
         try:
-            for chunk in self.backend.ask(question, images):
+            for chunk in self._answer(question, images, route):
                 if chunk.text:
                     answer.append(chunk.text)
                     self._emit("append", chunk.text)
@@ -337,6 +449,16 @@ class Pipeline:
             raise LabError("still answering the last question")
         return self.lab.open(module.lab, calls)
 
+    # -- settings not saved yet ---------------------------------------------
+    def prompt(self, game: str = "", advanced: dict | None = None) -> dict:
+        """The prompt as it is used, by where each part comes from. Raises DraftError."""
+        return drafts.prompt(self.cfg, self.own_backend, self.module, game, advanced)
+
+    def try_question(self, question: str, game: str = "", advanced: dict | None = None) -> dict:
+        """Answer one question silently with unsaved settings. Raises DraftError."""
+        return self.trials.run(lambda: drafts.draft(
+            self.cfg, self.own_backend, self.module, game, advanced or {}), question)
+
     # -- lifecycle ---------------------------------------------------------
     def reset_backend(self) -> None:
         """Drop the warm session and re-warm it in the background.
@@ -346,7 +468,9 @@ class Pipeline:
         next real question does not pay the cold-start ToolSearch cost that a bare
         reset would otherwise hand it.
         """
+        self._starts_anew()
         self.backend.reset()
+        self.public_backend.reset()
         threading.Thread(target=self.warmup_backend, name="backend-rewarm",
                          daemon=True).start()
 
@@ -388,7 +512,9 @@ class Pipeline:
             ("prewarm", self.prewarmer.close),
             ("hotkeys", self.hotkeys.stop if self.cfg.hotkeys.enabled else lambda: None),
             ("speech", self.speaker.close),
+            ("tried question", self.trials.stop),
             ("claude session", self.backend.close),
+            ("squad's claude session", self.public_backend.close),
         ):
             started = time.monotonic()
             try:

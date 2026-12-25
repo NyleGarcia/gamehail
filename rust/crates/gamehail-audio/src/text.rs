@@ -23,23 +23,34 @@ fn is_word(c: char) -> bool {
 /// the longest entry first so `Nyx III` is not read as `Nyx I` plus leftovers. An empty
 /// table returns the text unchanged.
 pub fn respell(text: &str, table: &BTreeMap<String, String>) -> String {
-    let mut names: Vec<_> = table.iter().filter(|(k, _)| !k.is_empty()).collect();
+    let entries = table.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+    replace_words(text, entries, false)
+}
+
+/// [`respell`] with any entries, and in any case if `ignore_case`. One pass: what was put in is
+/// not looked at again.
+pub fn replace_words<'a>(
+    text: &str,
+    entries: impl Iterator<Item = (&'a str, &'a str)>,
+    ignore_case: bool,
+) -> String {
+    let mut names: Vec<_> = entries.filter(|(name, _)| !name.is_empty()).collect();
     names.sort_by_key(|(name, _)| std::cmp::Reverse(name.chars().count()));
 
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     let mut previous: Option<char> = None;
     while let Some(c) = rest.chars().next() {
-        let hit = names.iter().find(|(name, _)| {
-            !previous.is_some_and(is_word)
-                && rest
-                    .strip_prefix(name.as_str())
-                    .is_some_and(|after| !after.chars().next().is_some_and(is_word))
+        let hit = names.iter().find_map(|(name, spoken)| {
+            let after = after_prefix(rest, name, ignore_case)?;
+            let whole =
+                !previous.is_some_and(is_word) && !after.chars().next().is_some_and(is_word);
+            whole.then_some((spoken, after))
         });
-        if let Some((name, spoken)) = hit {
+        if let Some((spoken, after)) = hit {
             out.push_str(spoken);
-            previous = name.chars().next_back();
-            rest = &rest[name.len()..];
+            previous = rest[..rest.len() - after.len()].chars().next_back();
+            rest = after;
         } else {
             out.push(c);
             previous = Some(c);
@@ -47,6 +58,19 @@ pub fn respell(text: &str, table: &BTreeMap<String, String>) -> String {
         }
     }
     out
+}
+
+fn after_prefix<'t>(text: &'t str, prefix: &str, ignore_case: bool) -> Option<&'t str> {
+    if !ignore_case {
+        return text.strip_prefix(prefix);
+    }
+    let mut rest = text.chars();
+    let same = |p: char| {
+        rest.next()
+            .is_some_and(|t| t == p || t.to_lowercase().eq(p.to_lowercase()))
+    };
+    let found = prefix.chars().all(same);
+    found.then_some(rest.as_str())
 }
 
 /// Cuts a stream of text chunks into sentences as they complete.

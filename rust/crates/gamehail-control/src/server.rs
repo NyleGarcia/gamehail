@@ -32,8 +32,8 @@ use crate::{
     client::connect_timeout,
     events::EventBus,
     protocol::{
-        Action, Command, Devices, LabPage, MicResult, MicTest, Reloaded, Reply, Sample,
-        SampleResult, ShowLast, Status, SubscribeOptions, Surface, UNSUPPORTED,
+        Action, Command, Devices, Draft, LabPage, MicResult, MicTest, PromptView, Reloaded, Reply,
+        Sample, SampleResult, ShowLast, Status, SubscribeOptions, Surface, Tried, UNSUPPORTED,
     },
 };
 
@@ -52,8 +52,8 @@ const HANGUP_PROBE: Duration = Duration::from_millis(1);
 ///
 /// Every method is called from a connection thread and must return promptly, except
 /// [`ask`](Engine::ask), which the server calls on its own worker thread, and
-/// [`mic_test`](Engine::mic_test) and [`say`](Engine::say), which hold their own connection
-/// until they are done.
+/// [`mic_test`](Engine::mic_test), [`say`](Engine::say) and
+/// [`try_question`](Engine::try_question), which hold their own connection until they are done.
 ///
 /// The phase 2 methods have defaults that fail with [`UNSUPPORTED`], so an engine that
 /// has not got to one yet still answers the command by name.
@@ -149,6 +149,30 @@ pub trait Engine: Send + Sync + 'static {
 
     /// End the sample that is playing, if any.
     fn stop_sample(&self) -> Result<(), String> {
+        unsupported()
+    }
+
+    /// The prompt as it is used, or would be with these settings.
+    fn prompt(&self, draft: &Draft) -> Result<PromptView, String> {
+        let _ = draft;
+        unsupported()
+    }
+
+    /// Answer a question with these settings in a conversation of its own: no speech, no
+    /// events, and nothing the engine remembers. One at a time, and bounded in time. Asks
+    /// `left` now and then whether the client has gone, and gives up if so.
+    fn try_question(
+        &self,
+        question: &str,
+        draft: &Draft,
+        left: &dyn Fn() -> bool,
+    ) -> Result<Tried, String> {
+        let _ = (question, draft, left);
+        unsupported()
+    }
+
+    /// End the question being tried, if any.
+    fn stop_trying(&self) -> Result<(), String> {
         unsupported()
     }
 }
@@ -334,6 +358,13 @@ fn serve_client(
             Ok(Command::Subscribe(options)) => {
                 return stream_events(stream, engine, bus, stop, &options);
             }
+            Ok(command @ Command::Try { .. }) => {
+                // As with a UI's stream: the end of its sending side is the client leaving.
+                stream.set_read_timeout(Some(HANGUP_PROBE))?;
+                let reply = answer(command, engine, &|| hung_up(stream));
+                stream.set_read_timeout(None)?;
+                reply
+            }
             Ok(command) => handle(command, engine),
             Err(reply) => reply,
         };
@@ -407,9 +438,13 @@ fn send_line(mut stream: &UnixStream, mut line: String) -> io::Result<()> {
 /// command must not kill the daemon. `Command::Ask` is answered immediately and the
 /// question runs on a new `ipc-ask` thread, so the caller's key is not held open for it.
 /// `Command::Subscribe` is handled by the connection loop; here it is an error.
-/// `Command::MicTest` and `Command::Say` are answered when the engine is done, which is
-/// seconds later: the connection thread is theirs for that long.
+/// `Command::MicTest`, `Command::Say` and `Command::Try` are answered when the engine is done,
+/// which is seconds later: the connection thread is theirs for that long.
 pub fn handle(command: Command, engine: &Arc<dyn Engine>) -> Reply {
+    answer(command, engine, &|| false)
+}
+
+fn answer(command: Command, engine: &Arc<dyn Engine>, left: &dyn Fn() -> bool) -> Reply {
     guarded(|| match command {
         Command::Press(action) | Command::Release(action) => {
             let pressed = matches!(command, Command::Press(_));
@@ -468,6 +503,13 @@ pub fn handle(command: Command, engine: &Arc<dyn Engine>) -> Reply {
         Command::Say(sample) => engine
             .say(&sample)
             .map_or_else(Reply::Error, Reply::Sampled),
+        Command::Prompt(draft) => engine
+            .prompt(&draft)
+            .map_or_else(Reply::Error, |view| Reply::Prompt(Box::new(view))),
+        Command::Try { question, draft } => engine
+            .try_question(&question, &draft, left)
+            .map_or_else(Reply::Error, |tried| Reply::Tried(Box::new(tried))),
+        Command::StopTrying => done(engine.stop_trying()),
     })
 }
 

@@ -18,6 +18,7 @@ use std::{
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         LazyLock, Mutex,
+        atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     time::{Duration, Instant},
@@ -29,7 +30,7 @@ use regex::Regex;
 use serde_json::{Value, json};
 use tempfile::NamedTempFile;
 
-use crate::{bridge, find_on_path, lock, mcp, terminate};
+use crate::{bridge, find_on_path, lock, mcp, notes, terminate};
 
 /// How long a child gets to end after SIGTERM before it is killed.
 const STOP_GRACE: Duration = Duration::from_secs(5);
@@ -75,6 +76,9 @@ pub enum BackendError {
     /// Asked after [`Backend::close`]: the daemon is shutting down.
     #[error("the claude session is closed")]
     Closed,
+    /// Refused by [`Backend::ask_aloud`]: this conversation has the player's notes.
+    #[error("the notes are not for others to hear")]
+    NotesPrivate,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -94,9 +98,29 @@ pub trait Backend: Send + Sync {
         on_chunk: &mut dyn FnMut(Chunk),
     ) -> Result<(), BackendError>;
 
+    /// [`ask`](Self::ask) a question whose answer other people will hear. This is the last
+    /// gate for the player's notes: a child that has them, or had them for an earlier turn,
+    /// never gets such a question. With [`BackendConfig::notes`] set it is
+    /// [`BackendError::NotesPrivate`], before the first chunk. It is checked where the question
+    /// is handed over, so a setting that changes while questions are waiting cannot get past it.
+    fn ask_aloud(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError>;
+
     /// Drop conversation state: the next question starts a new session. A question in
     /// flight ends with what it has said so far.
     fn reset(&self);
+
+    /// Have the next question start a new session. The one being answered, if any, is left to
+    /// finish. After [`configure`](Self::configure), never before it.
+    fn renew(&self);
+
+    /// Stop the child once it has answered; a later question starts another. Blocks for that
+    /// long.
+    fn rest(&self);
 
     /// Stop the child: close stdin, SIGTERM, wait 5 s, SIGKILL. No child is started after
     /// this.
@@ -132,7 +156,8 @@ pub fn claude_bin() -> Result<PathBuf, BackendError> {
 /// --system-prompt S --permission-mode P --permission-prompts none --setting-sources ""
 /// --disable-slash-commands --no-session-persistence`, then `--input-format stream-json`
 /// when `streaming_stdin`, `--restricted` when set, `--effort E`, `--mcp-config PATH`,
-/// `--allowed-tools T...` (one flag, many values), and `--add-dir D` per directory.
+/// `--allowed-tools T...` (one flag, many values), and `--add-dir D` per directory. Paths are
+/// made absolute: the child does not run where this process does.
 pub fn build_argv(claude: &Path, cfg: &BackendConfig, streaming_stdin: bool) -> Vec<String> {
     let mut argv: Vec<String> = vec![claude.to_string_lossy().into_owned()];
     let mut add = |args: &[&str]| argv.extend(args.iter().map(|a| (*a).to_owned()));
@@ -153,8 +178,12 @@ pub fn build_argv(claude: &Path, cfg: &BackendConfig, streaming_stdin: bool) -> 
     if let Some(effort) = cfg.effort.as_deref().filter(|e| !e.is_empty()) {
         add(&["--effort", effort]);
     }
+    let absolute = |path: &Path| {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        path.to_string_lossy().into_owned()
+    };
     if let Some(path) = &cfg.mcp_config {
-        add(&["--mcp-config", &path.to_string_lossy()]);
+        add(&["--mcp-config", &absolute(path)]);
     }
     if !cfg.allowed_tools.is_empty() {
         add(&["--allowed-tools"]);
@@ -163,7 +192,7 @@ pub fn build_argv(claude: &Path, cfg: &BackendConfig, streaming_stdin: bool) -> 
         }
     }
     for dir in &cfg.add_dirs {
-        add(&["--add-dir", &dir.to_string_lossy()]);
+        add(&["--add-dir", &absolute(dir)]);
     }
     argv
 }
@@ -430,7 +459,10 @@ impl McpWatch {
             return None;
         }
         let failed = event["mcp_servers"].as_array()?.iter().find(|server| {
-            server.get("source").is_none_or(|s| s == "dynamic") && server["status"] == "failed"
+            // Without the notes the game's data is still there; a new child would not help.
+            server["name"] != notes::SERVER
+                && server.get("source").is_none_or(|s| s == "dynamic")
+                && server["status"] == "failed"
         })?;
         let name = failed["name"].as_str().unwrap_or("?");
         Some(format!("MCP server {name} not connected"))
@@ -462,17 +494,33 @@ struct Process {
     _config: Option<NamedTempFile>,
 }
 
-/// What to start a child with: its arguments, and the MCP config they name if that was
-/// written for it.
-type Start = (Vec<String>, Option<NamedTempFile>);
+/// What to start a child with.
+struct Start {
+    argv: Vec<String>,
+    /// The MCP config the arguments name, if it was written for this child.
+    config: Option<NamedTempFile>,
+    cwd: Option<PathBuf>,
+    /// Whether it gets the player's notes.
+    notes: bool,
+}
 
 impl Process {
     /// Start `argv` and a thread that pumps its stdout into a channel of its own: a
     /// replaced child's late output, and above all its end of stream, must not land in the
     /// next child's turn.
-    fn spawn((argv, config): Start, stdin: Stdio) -> io::Result<(Self, Receiver<Line>)> {
-        let mut child = Command::new(&argv[0])
-            .args(&argv[1..])
+    ///
+    /// It runs in the work directory. With `--restricted` its Read opens files below the
+    /// directory it runs in and each `--add-dir`, and nothing else (tried with 2.1.346: `..`
+    /// and symlinks do not get out). So it must not run where the daemon happens to: that was
+    /// the source checkout, or the whole home directory.
+    fn spawn(start: Start, stdin: Stdio) -> io::Result<(Self, Receiver<Line>)> {
+        let mut command = Command::new(&start.argv[0]);
+        if let Some(cwd) = &start.cwd {
+            std::fs::create_dir_all(cwd)?; // /tmp is tidied up now and then
+            command.current_dir(cwd);
+        }
+        let mut child = command
+            .args(&start.argv[1..])
             .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -484,7 +532,7 @@ impl Process {
             child,
             stdin,
             lines: tx.clone(),
-            _config: config,
+            _config: start.config,
         };
         let pump = std::thread::Builder::new()
             .name("claude-stdout".to_owned())
@@ -551,7 +599,10 @@ impl Session {
     /// The command line; with `on_fallback`, on the fallback server if there is one. Hosted
     /// servers are reached through [`bridge`], or the child would leave its session open.
     fn argv(&self, streaming_stdin: bool, on_fallback: bool) -> Result<Start, BackendError> {
-        let claude = self.claude.clone().map_or_else(claude_bin, Ok)?;
+        let mut claude = self.claude.clone().map_or_else(claude_bin, Ok)?;
+        if claude.components().count() > 1 {
+            claude = std::path::absolute(claude)?;
+        }
         let mut cfg = lock(&self.cfg).clone();
         if on_fallback && cfg.mcp_fallback.is_some() {
             cfg.mcp_config = cfg.mcp_fallback.take();
@@ -561,7 +612,24 @@ impl Session {
         if let Some(config) = &config {
             cfg.mcp_config = Some(config.path().to_owned());
         }
-        Ok((build_argv(&claude, &cfg, streaming_stdin), config))
+        let mut argv = build_argv(&claude, &cfg, streaming_stdin);
+        if let Some((folder, program)) = cfg.notes.as_deref().zip(self.gamehaild.as_deref()) {
+            let server = notes::server(program, folder).to_string();
+            match argv.iter().position(|arg| arg == "--mcp-config") {
+                Some(at) => argv.insert(at + 2, server), // one flag, many values
+                None => argv.extend(["--mcp-config".to_owned(), server]),
+            }
+        }
+        Ok(Start {
+            argv,
+            config,
+            cwd: cfg.cwd,
+            notes: cfg.notes.is_some(),
+        })
+    }
+
+    fn has_notes(&self) -> bool {
+        lock(&self.cfg).notes.is_some()
     }
 
     fn timeout(&self) -> Duration {
@@ -664,24 +732,29 @@ impl Oneshot {
     }
 }
 
-impl Backend for Oneshot {
-    fn ask(
+impl Oneshot {
+    fn answer(
         &self,
         prompt: &str,
         images: &[PathBuf],
+        aloud: bool,
         on_chunk: &mut dyn FnMut(Chunk),
     ) -> Result<(), BackendError> {
         let _turn = lock(&self.turn);
-        let (mut argv, config) = self.session.argv(false, false)?;
-        argv.extend(["--session-id".to_owned(), uuid::Uuid::new_v4().to_string()]);
-        argv.push(compose(prompt, images));
-        debug!("oneshot argv: {argv:?}");
+        let mut start = self.session.argv(false, false)?;
+        if aloud && start.notes {
+            return Err(BackendError::NotesPrivate);
+        }
+        let session = ["--session-id".to_owned(), uuid::Uuid::new_v4().to_string()];
+        start.argv.extend(session);
+        start.argv.push(compose(prompt, images));
+        debug!("oneshot argv: {:?}", start.argv);
         let lines = {
             let mut slot = lock(&self.session.slot);
             if slot.closed {
                 return Err(BackendError::Closed);
             }
-            let (process, lines) = Process::spawn((argv, config), Stdio::null())?;
+            let (process, lines) = Process::spawn(start, Stdio::null())?;
             slot.process = Some(process);
             lines
         };
@@ -689,8 +762,31 @@ impl Backend for Oneshot {
         self.session.stop();
         Ok(())
     }
+}
 
-    fn reset(&self) {} // stateless already
+impl Backend for Oneshot {
+    fn ask(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        self.answer(prompt, images, false, on_chunk)
+    }
+
+    fn ask_aloud(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        self.answer(prompt, images, true, on_chunk)
+    }
+
+    // Stateless already.
+    fn reset(&self) {}
+    fn renew(&self) {}
+    fn rest(&self) {}
 
     fn close(&self) {
         self.session.close();
@@ -732,6 +828,8 @@ pub struct Persistent {
     session: Session,
     /// Held for the whole of a question.
     turn: Mutex<Turns>,
+    /// The settings have changed since the current child was started.
+    renew: AtomicBool,
     /// Whether the hosted servers of an `mcp.json` answer.
     reachable: Reachable,
     recheck: Duration,
@@ -749,6 +847,8 @@ struct Turns {
     count: u32,
     /// Why this child must not take another question.
     stale: Option<String>,
+    /// This child has the player's notes.
+    notes: bool,
     /// The next child gets `mcp_fallback` instead of `mcp_config`.
     on_fallback: bool,
     /// When the hosted server was last tried.
@@ -764,6 +864,7 @@ impl Persistent {
         Self {
             session,
             turn: Mutex::default(),
+            renew: AtomicBool::new(false),
             reachable: Box::new(|config| mcp::reachable(config, REACH_TIMEOUT)),
             recheck: RECHECK,
         }
@@ -810,14 +911,24 @@ impl Persistent {
     }
 
     /// Write one question to the child, starting one if there is none.
-    fn send(&self, turns: &mut Turns, line: &str) -> Result<(), BackendError> {
+    fn send(&self, turns: &mut Turns, line: &str, aloud: bool) -> Result<(), BackendError> {
+        if aloud && self.session.has_notes() {
+            return Err(BackendError::NotesPrivate);
+        }
+        if aloud && turns.notes {
+            self.session.stop();
+        }
         let mut slot = lock(&self.session.slot);
         if slot.closed {
             return Err(BackendError::Closed);
         }
         if !slot.process.as_mut().is_some_and(Process::running) {
             let start = self.session.argv(true, turns.on_fallback)?;
-            debug!("persistent argv: {:?}", start.0);
+            if aloud && start.notes {
+                return Err(BackendError::NotesPrivate); // since the look above
+            }
+            debug!("persistent argv: {:?}", start.argv);
+            turns.notes = start.notes;
             let (process, lines) = Process::spawn(start, Stdio::piped())?;
             slot.process = Some(process);
             (turns.lines, turns.count, turns.stale) = (Some(lines), 0, None);
@@ -836,13 +947,14 @@ impl Persistent {
         &self,
         turns: &mut Turns,
         line: &str,
+        aloud: bool,
         may_retry: bool,
         on_chunk: &mut dyn FnMut(Chunk),
     ) -> Result<Option<String>, BackendError> {
-        match self.send(turns, line) {
+        match self.send(turns, line, aloud) {
             Err(BackendError::Io(e)) if e.kind() == io::ErrorKind::BrokenPipe => {
                 self.session.stop();
-                self.send(turns, line)?;
+                self.send(turns, line, aloud)?;
             }
             sent => sent?,
         }
@@ -877,18 +989,20 @@ impl Persistent {
             }
         }
     }
-}
 
-impl Backend for Persistent {
-    fn ask(
+    fn answer(
         &self,
         prompt: &str,
         images: &[PathBuf],
+        aloud: bool,
         on_chunk: &mut dyn FnMut(Chunk),
     ) -> Result<(), BackendError> {
         let mut turns = lock(&self.turn);
         let max_turns = lock(&self.session.cfg).max_turns;
-        if let Some(reason) = turns.stale.take() {
+        if self.renew.swap(false, SeqCst) {
+            info!("restarting the claude session: the settings have changed");
+            self.session.stop();
+        } else if let Some(reason) = turns.stale.take() {
             warn!("restarting claude session before this question: {reason}");
             self.pick_server(&mut turns);
             self.session.stop();
@@ -905,16 +1019,45 @@ impl Backend for Persistent {
             self.session.stop();
         }
         let line = user_line(prompt, images);
-        if let Some(lost) = self.turn(&mut turns, &line, true, on_chunk)? {
+        if let Some(lost) = self.turn(&mut turns, &line, aloud, true, on_chunk)? {
             warn!("restarting claude session and retrying the question: {lost}");
             self.pick_server(&mut turns);
             self.session.stop();
-            self.turn(&mut turns, &line, false, on_chunk)?;
+            self.turn(&mut turns, &line, aloud, false, on_chunk)?;
         }
         Ok(())
     }
+}
+
+impl Backend for Persistent {
+    fn ask(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        self.answer(prompt, images, false, on_chunk)
+    }
+
+    fn ask_aloud(
+        &self,
+        prompt: &str,
+        images: &[PathBuf],
+        on_chunk: &mut dyn FnMut(Chunk),
+    ) -> Result<(), BackendError> {
+        self.answer(prompt, images, true, on_chunk)
+    }
 
     fn reset(&self) {
+        self.session.stop();
+    }
+
+    fn renew(&self) {
+        self.renew.store(true, SeqCst);
+    }
+
+    fn rest(&self) {
+        let _turn = lock(&self.turn);
         self.session.stop();
     }
 

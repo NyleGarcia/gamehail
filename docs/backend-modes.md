@@ -1,7 +1,7 @@
 ---
 title: Backend modes
 tags: [backend, claude]
-updated: 2026-09-05
+updated: 2026-12-25
 ---
 
 # Backend modes
@@ -18,8 +18,12 @@ Common flags and why:
 | `--system-prompt` + `--setting-sources ""` + `--disable-slash-commands` | replaces the CLAUDE.md / skills preamble (~19k input tokens measured) with a short in-game prompt |
 | `--restricted` | removes Bash and the other code-running tools; the assistant only needs MCP + `Read` |
 | `--permission-mode dontAsk --permission-prompts none` | nothing can block on a prompt nobody will see mid-game |
+| `--mcp-config` | the game's servers, and the server for [your notes](games.md#your-notes) if there is a folder |
 | `--allowed-tools` | explicit allow list, e.g. `Read mcp__starorg-codex` |
 | `--no-session-persistence` | game chatter does not belong in the resume picker |
+
+The child runs in the work directory. With `--restricted`, Read opens only what is below that and
+each `--add-dir`.
 
 ## oneshot
 

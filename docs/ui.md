@@ -1,7 +1,7 @@
 ---
 title: Tray and settings UI
 tags: [ui, qt]
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # Tray and settings UI
@@ -155,6 +155,30 @@ the file to change them in, and disables the two boxes when that game is picked 
 They always show *your* values, never the module's, so saving does not copy a module's
 effort into your config.
 
+**Advanced tab** (`ui/advancedtab.py`) — what you add for one game, on top of its built-in
+prompt. The game is the one chosen on the Assistant tab, and the tab names it.
+
+- *Your instructions* — free text, up to 4000 characters.
+- *Words it mishears* and *How to say things* — rows of heard → meant and written → spoken.
+  Enter goes to the next field and starts a new row at the end, the arrow keys go up and down,
+  Ctrl+Delete removes a row. A row with an empty side, or a word that is there already, is
+  marked, left out when saving and named by the window; it stays on screen to be finished.
+- *Knowledge folder* — a folder of your notes, how many files in it can be used, and why others
+  are skipped. The window counts them itself, by the engine's rules, on a thread; it looks again
+  when it gets the focus back. The tick decides whether an answer that others hear may use them.
+- *Try it* — answers a typed question silently with everything on the tab, saved or not. It
+  shows the question as understood, the answer, how the voice would say it if that differs, the
+  lookups, the notes that were opened and the time. Cancel or Esc stops it, and so does closing
+  the window or changing the game. With no engine on the socket, or one that is too old, it says
+  so. `gamehail settings` by itself asks Claude from its own process.
+- *Built-in prompt* — read-only, with your additions after it as they would be sent. Without an
+  engine it shows the game's own file. *Clear my additions…* asks, empties the tab for this game,
+  and counts once saved.
+
+What these settings do is in [games](games.md#your-own-additions). Only settings that were
+changed are written, for the games they were changed for. Changes for several games can wait side
+by side: another game on the Assistant tab does not drop them, and the tab names what is unsaved.
+
 **Overlay tab** — on/off, text size, width, background opacity and hide delay (0 is
 never), with a preview of the real overlay over a bright and a dark scene. The corner is offered on X11 only,
 see [Moving the overlay](#moving-the-overlay).
@@ -163,6 +187,10 @@ Audio and overlay changes apply on save, model and effort with the next context.
 on/off, hotkeys on/off and the session mode are read at startup, and the window asks for a
 restart when one of them changed. A configured microphone or voice that is missing right
 now stays selected and marked, so saving does not replace it.
+
+Closing the window with unsaved changes on any tab asks whether to save, discard or keep
+editing. Quitting gamehail, or stopping its service, does not ask: a window that refuses to close
+would hold up the exit until systemd kills it.
 
 ## Where settings are written
 

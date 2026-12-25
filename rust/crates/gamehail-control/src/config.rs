@@ -20,7 +20,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use log::warn;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Map, Value as Json};
 
 use crate::paths;
 
@@ -70,6 +72,13 @@ pub struct BackendConfig {
     pub timeout_s: f64,
     /// Restart the persistent session after this many turns; 0 = never.
     pub max_turns: u32,
+    /// Where the child runs, which is a folder its Read may open: `work_dir`. Not a setting.
+    #[serde(skip_deserializing)]
+    pub cwd: Option<PathBuf>,
+    /// The player's notes, which the child opens through an MCP server of ours. Not a
+    /// setting: the pipeline takes it from `[advanced.<game>]`.
+    #[serde(skip_deserializing)]
+    pub notes: Option<PathBuf>,
 }
 
 impl Default for BackendConfig {
@@ -91,6 +100,8 @@ impl Default for BackendConfig {
             add_dirs: Vec::new(),
             timeout_s: 120.0,
             max_turns: 15,
+            cwd: None,
+            notes: None,
         }
     }
 }
@@ -366,6 +377,9 @@ pub struct Config {
     pub ui: UiConfig,
     pub games: GamesConfig,
     pub lab: LabConfig,
+    /// Game id -> the player's additions, an object as written; `gamehaild`'s `advanced.rs`
+    /// reads them. Nothing in here is ever an error.
+    pub advanced: Map<String, Json>,
     /// Screenshots and generated `mcp-<id>.json` files. Default `/tmp/gamehail`.
     pub work_dir: PathBuf,
 }
@@ -437,6 +451,7 @@ pub fn from_layers(
     if !backend.add_dirs.contains(&work_dir) {
         backend.add_dirs.push(work_dir.clone());
     }
+    backend.cwd = Some(work_dir.clone());
 
     Ok(Config {
         path,
@@ -449,6 +464,7 @@ pub fn from_layers(
         ui: section(&layers, "ui")?,
         games: section(&layers, "games")?,
         lab: section(&layers, "lab")?,
+        advanced: advanced(&layers),
         profile,
         work_dir,
     })
@@ -473,6 +489,48 @@ fn section<T: DeserializeOwned>(
     merged
         .try_into()
         .map_err(|e: toml::de::Error| error(e.to_string().trim_end().to_owned()))
+}
+
+/// `[advanced.<game>]`, key by key within a game, as in a section. A table (`mishears`) is one
+/// value: with parts of it merged, an entry deleted in the settings window would come back.
+fn advanced(layers: &[&toml::Table]) -> Map<String, Json> {
+    let mut games = Map::new();
+    for value in layers.iter().filter_map(|layer| layer.get("advanced")) {
+        let Some(tables) = value.as_table() else {
+            warn!("config: [advanced] is not a table, ignored");
+            continue;
+        };
+        for (game, table) in tables {
+            let Json::Object(table) = plain(table) else {
+                warn!("config: advanced.{game} is not a table, ignored");
+                continue;
+            };
+            match games
+                .entry(game)
+                .or_insert_with(|| Json::Object(Map::new()))
+            {
+                Json::Object(known) => known.extend(table),
+                _ => unreachable!("only tables are put in"),
+            }
+        }
+    }
+    games
+}
+
+/// TOML as JSON; what JSON has no form for (a date) is null.
+fn plain(value: &toml::Value) -> Json {
+    match value {
+        toml::Value::String(text) => Json::from(text.as_str()),
+        toml::Value::Integer(number) => Json::from(*number),
+        toml::Value::Float(number) => Json::from(*number),
+        toml::Value::Boolean(on) => Json::from(*on),
+        toml::Value::Datetime(_) => Json::Null,
+        toml::Value::Array(items) => items.iter().map(plain).collect(),
+        toml::Value::Table(table) => {
+            let entries = table.iter().map(|(key, item)| (key.clone(), plain(item)));
+            Json::Object(entries.collect())
+        }
+    }
 }
 
 /// An empty path means "not set" (`config._expand`).

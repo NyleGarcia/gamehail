@@ -637,6 +637,119 @@ fn a_result_carries_the_text_only_when_nothing_was_streamed() {
     );
 }
 
+// -- the player's notes, and settings that change --------------------------------
+fn with_notes(dir: &Path) -> BackendConfig {
+    BackendConfig {
+        notes: Some(dir.join("notes")),
+        cwd: Some(dir.join("made/for/it")),
+        ..config(20.0)
+    }
+}
+
+fn ask_aloud(backend: &dyn Backend, question: &str) -> Result<String, BackendError> {
+    let mut said = String::new();
+    backend.ask_aloud(question, &[], &mut |chunk| said.push_str(&chunk.text))?;
+    Ok(said)
+}
+
+#[test]
+fn what_others_hear_never_comes_from_a_child_with_the_notes() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = json!([[answer("one")], [answer("two"), answer("three")]]);
+    let fake = fake_with(plan, with_notes(dir.path()));
+    let refused = |asked| matches!(asked, Err(BackendError::NotesPrivate));
+    assert!(
+        refused(ask_aloud(&*fake.backend, "q0")),
+        "nor from a new one"
+    );
+    assert_eq!(fake.ask("q1"), "one");
+    assert!(refused(ask_aloud(&*fake.backend, "q2")));
+    // The folder was taken away, but this child has had it.
+    fake.backend.configure(config(20.0));
+    assert_eq!(ask_aloud(&*fake.backend, "q3").unwrap(), "two");
+    assert_eq!(fake.ask("q4"), "three");
+    assert_eq!(fake.asked(), asked(&[(0, "q1"), (1, "q3"), (1, "q4")]));
+
+    let argv = fake.claude.argv();
+    let servers = |argv: &Value| {
+        let argv: Vec<String> = serde_json::from_value(argv.clone()).unwrap();
+        let at = argv.iter().position(|a| a == "--mcp-config")?;
+        serde_json::from_str::<Value>(&argv[at + 1]).ok()
+    };
+    let server = servers(&argv[0]).unwrap()["mcpServers"]["gamehail-notes"].clone();
+    assert_eq!(
+        server["args"],
+        json!(["notes-mcp", "--", dir.path().join("notes")])
+    );
+    assert_eq!(servers(&argv[1]), None);
+
+    let claude = FakeClaude::new(dir.path());
+    claude.plan(json!([[answer("one")]]));
+    let oneshot = Oneshot::with_claude(with_notes(dir.path()), claude.program());
+    assert!(refused(ask_aloud(&oneshot, "q")));
+    assert_eq!(ask(&oneshot, "q"), "one");
+}
+
+/// Settings that change while questions are waiting cannot get past the gate either.
+#[test]
+fn a_question_that_waited_is_refused_if_the_notes_came_meanwhile() {
+    let fake = fake(json!([[[init(), wait("go"), text("one"), result("")]]]));
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| fake.ask("q1"));
+        eventually("q1", || fake.asked().len() == 1);
+        let second = scope.spawn(|| ask_aloud(&*fake.backend, "q2"));
+        std::thread::sleep(Duration::from_millis(50));
+        fake.backend.configure(with_notes(fake._dir.path()));
+        fake.backend.renew();
+        fake.claude.release("go");
+        assert_eq!(first.join().unwrap(), "one", "not cut off");
+        let second = second.join().unwrap();
+        assert!(matches!(second, Err(BackendError::NotesPrivate)));
+    });
+    assert_eq!(fake.asked(), asked(&[(0, "q1")]));
+}
+
+#[test]
+fn renewing_and_resting_wait_for_the_answer() {
+    let slow = json!([init(), text("one"), wait("go"), text(" two"), result("")]);
+    let fake = fake(json!([[slow], [answer("three")], [answer("four")]]));
+    std::thread::scope(|scope| {
+        let first = scope.spawn(|| fake.ask("q1"));
+        eventually("q1", || fake.asked().len() == 1);
+        fake.backend.renew();
+        let resting = scope.spawn(|| fake.backend.rest());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(!resting.is_finished());
+        fake.claude.release("go");
+        assert_eq!(first.join().unwrap(), "one two");
+    });
+    assert_eq!(fake.ask("q2"), "three", "a new session");
+    fake.backend.rest();
+    assert_eq!(fake.ask("q3"), "four");
+}
+
+/// `Read` opens what is below the directory a child runs in, so that is the work directory and
+/// not wherever the daemon was started.
+#[test]
+fn a_child_runs_in_the_work_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = dir.path().join("claude");
+    let said = format!("#!/bin/sh\npwd > {:?}\n", dir.path().join("where"));
+    common::script(&program, &said);
+    let backend = Oneshot::with_claude(with_notes(dir.path()), program);
+    assert_eq!(ask(&backend, "q"), "");
+    let ran = fs::read_to_string(dir.path().join("where")).unwrap();
+    let work = dir.path().join("made/for/it").canonicalize().unwrap();
+    assert_eq!(Path::new(ran.trim()), work);
+}
+
+#[test]
+fn notes_that_do_not_start_are_no_reason_for_a_new_child() {
+    let down = json!({"type": "system", "subtype": "init", "mcp_servers": [
+        {"name": "gamehail-notes", "status": "failed"}, {"name": "codex", "status": "connected"}]});
+    assert_eq!(McpWatch::failed_server(&down), None);
+}
+
 // -- argv --------------------------------------------------------------------
 /// The same settings through Python's `build_argv` and this one.
 #[test]

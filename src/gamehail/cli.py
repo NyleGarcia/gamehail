@@ -140,7 +140,11 @@ def cmd_ask(args) -> int:
         cfg.tts.enabled = False
     pipe = Pipeline(cfg)
     try:
-        images = [Path(p) for p in (args.image or [])]
+        try:
+            images = [pipe.shots.adopt(Path(p)) for p in (args.image or [])]
+        except OSError as exc:
+            print(f"cannot read the image: {exc}", file=sys.stderr)
+            return 1
         channels = args.channel or (pipe.route_for("ask_broadcast") if args.broadcast else None)
         answer = pipe.ask(" ".join(args.question), images or None, channels=channels)
         print(answer)

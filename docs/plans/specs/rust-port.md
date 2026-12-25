@@ -1,7 +1,7 @@
 ---
 title: Rust port
 tags: [plans, spec, rust]
-updated: 2026-12-24
+updated: 2026-12-25
 status: active
 ---
 
@@ -752,6 +752,96 @@ the voice). A newer `say` or `say` `stop` ends it and its reply says `"stopped":
 `played` false without `stopped` is "this voice made no sound". Which output is the
 user's alone (`own_output`) stays the UI's decision; the engine plays where it is told.
 
+**`prompt`**: the prompt as it is used, or would be with a draft of the Advanced tab.
+
+```
+-> {"cmd": "prompt"}
+-> {"cmd": "prompt", "game": "star-citizen", "advanced": {"instructions": "I fly a Prospector."}}
+<- {"ok": true, "game": "star-citizen", "name": "Star Citizen",
+    "parts": [{"from": "built-in", "text": "Live Star Citizen assistant. ..."},
+              {"from": "server", "text": "\nOres of this build not listed above: ..."},
+              {"from": "player", "text": "\n\nThe player added the following ..."},
+              {"from": "notes", "text": "\n\nThe player keeps notes of their own ..."}],
+    "notes": 12, "heard_by_others": ["squad"],
+    "warnings": ["instructions: only the first 4000 of 5120 characters are used"]}
+<- {"ok": false, "error": "unknown game 'pong'"}
+```
+
+- `game`: a module's id, default the active one. `advanced`: an object with any keys of
+  `[advanced.<game>]` ([below](#the-advanced-settings)). A key it has wins, whole, over the
+  saved one; a key it lacks is as saved, and `{}` is what is in use.
+- The `text`s joined without anything in between are the prompt, to the letter. A part with
+  nothing in it is left out. `built-in` is the module's own (read-only in the window),
+  `server` what the game's server taught, `player` instructions and misheard words, `notes`
+  what is said of the folder.
+- `notes`: how many files the assistant can open. `heard_by_others`: the channels where, with
+  `knowledge_for_squad` off, no answer comes from the notes.
+- `warnings`: what was cut or left out, each `<setting>: <why>`, for showing beside the field.
+- Takes some milliseconds; at most two seconds more for a folder that does not answer.
+
+**`try`**: answer one typed question with a draft. One reply, when it is answered.
+
+```
+-> {"cmd": "try", "question": "What does a Halsey carry?", "game": "star-citizen",
+    "advanced": {"mishears": {"Halsey": "Hull C"}}}
+<- {"ok": true, "question": "What does a Hull C carry?", "answer": "A Hull C carries 4,608 SCU.",
+    "lookups": [{"tool": "cargo", "args": {"ship": "Hull C"}}], "files": ["routes.md"],
+    "seconds": 5.4, "warnings": []}
+<- {"ok": false, "error": "empty text"}
+<- {"ok": false, "error": "a question is already being tried"}
+<- {"ok": false, "error": "no answer within 60 seconds"}
+<- {"ok": false, "error": "claude: <what it said>"}
+<- {"ok": false, "error": "cancelled"}                  after the next line, or if the client left
+-> {"cmd": "try", "stop": true}
+<- {"ok": true}
+```
+
+`game` and `advanced` are as in `prompt`. The answer comes from a `claude` session of its own that
+ends with it: no speech, no event, nothing in `status`, the last answer, the pin or the
+conversation. `question` is what was asked, with the misheard words put right as in a spoken one.
+`lookups` are those that worked, `files` the notes that were opened. The notes are in play whatever
+`knowledge_for_squad` says: only the player reads this. The client waits 75 s and keeps its sending
+side open, since end-of-file on it means it has left. `stop` with nothing being tried does nothing.
+
+**`reload`** gains `"warnings"`, as above and for the active game, only when there are any:
+
+```
+<- {"ok": true, "restart": [], "warnings": ["knowledge_dir: the folder is not there"]}
+```
+
+### The advanced settings
+
+Per game id, written by the UI with `config.save_patch` to `config.local.toml`, or by hand:
+
+```toml
+[advanced.star-citizen]
+instructions = "I fly a Prospector."
+mishears = { "Halsey" = "Hull C" }        # heard -> meant
+pronounce = { "Hull C" = "Hull See" }     # written -> spoken
+knowledge_dir = "~/notes/star-citizen"
+knowledge_for_squad = false
+```
+
+```python
+config.save_patch({"advanced": {"star-citizen": {"mishears": {"Halsey": "Hull C"}}}}, cfg.path)
+engine.reload()
+```
+
+- `cfg.advanced.get(game, {})` is the table **as written**, with nothing cut: that is what the
+  window edits. What is made of it is `advanced.Advanced.parse(table)`; the limits are
+  `MAX_INSTRUCTIONS`, `MAX_MISHEARS`, `MAX_PRONOUNCE` and `MAX_WORDS` in that module, which is
+  light enough for the attached UI.
+- `save_patch` replaces `mishears` and `pronounce` whole, so a patch has the full table and a
+  deleted row stays deleted. Keys that are not in the patch stay.
+- Reset is saving empty values (`""`, `{}`, `false`), which also hides what a hand-written
+  `config.toml` says.
+- A wrong type or an unknown key is a warning, never an error.
+- In Python: `EngineClient.prompt(game, advanced)` gives a `PromptView`,
+  `try_question(question, game, advanced)` a `Tried` or an `EngineError`, and `stop_trying()`.
+  All three work in-process, over the socket and in the settings window by itself. The first
+  two block: call them off the Qt thread. `tests/fake_engine.py` answers them
+  (`try_answers.clear()` makes a question take its time).
+
 ### `status`, and the greeting
 
 Five keys after the phase 1 ones. The Python daemon sends none of them.
@@ -814,6 +904,8 @@ Three extra kinds, only on a stream that asked for them:
 | reconnected | greeting carries `state`, `key_held`, `pinned` | adopt it: `engine` `online`, `changed` `config`; replay `status` if a question is in progress; a `listening` with `key_held` false is hidden, not replayed (`SocketEngine._on_greeting`) |
 | overlay dragged, then engine restarts | nothing | the position lives in the UI process and survives |
 | two UIs | both get every event; `show-last` pins if either has an overlay | each renders; one saves and sends `reload`, the other gets `changed` `config` and reads the files |
+| the settings change during an answer | the answer is finished; if the conversation was told something that no longer holds, the next question starts a new one | |
+| channels are moved during an answer that may come from the notes, so that others would hear the rest | it stops being spoken; the overlay still shows it | |
 | UI absent | deck keys, `ask`, speech all work; `show-last` replies `{"ok": true, "pinned": false, "has_answer": true, "state": "no overlay running"}` and pins nothing; `move-overlay` replies `{"ok": true}` and shows nothing | |
 | only a tray attached | `show-last` replies `"state": "shown in the tray"`, pins nothing | shows the `show_last` payload as a notification, as now |
 | the overlay UI leaves while an answer is pinned | the pin ends: `status.pinned` false, the next `show-last` shows again | |

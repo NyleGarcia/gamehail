@@ -145,9 +145,11 @@ class LabPage:
 @dataclass(frozen=True)
 class Reloaded:
     """`reload`. `restart` lists config keys (`hotkeys.enabled`, `backend.mode`) whose
-    saved value only a restart of the engine applies."""
+    saved value only a restart of the engine applies. `warnings`: what was cut or left out
+    of the active game's advanced settings, in words."""
 
     restart: tuple[str, ...] = ()
+    warnings: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,61 @@ class SampleResult:
 
     played: bool
     stopped: bool
+
+
+@dataclass(frozen=True)
+class PromptPart:
+    """`source` is `built-in` (the game module), `server` (names the game's server taught),
+    `player` (instructions and misheard words) or `notes` (what is said of the folder)."""
+
+    source: str
+    text: str
+
+
+@dataclass(frozen=True)
+class PromptView:
+    """`prompt`. The parts one after the other are the prompt, to the letter."""
+
+    game: str
+    name: str
+    parts: tuple[PromptPart, ...]
+    notes: int = 0  # usable files in the knowledge folder
+    heard_by_others: tuple[str, ...] = ()  # channels where the notes stay out of the answer
+    warnings: tuple[str, ...] = ()  # what was cut or left out, `<setting>: <why>`
+
+    @classmethod
+    def from_reply(cls, reply: dict[str, Any]) -> PromptView:
+        return cls(str(reply.get("game") or ""), str(reply.get("name") or ""),
+                   tuple(PromptPart(str(p.get("from") or ""), str(p.get("text") or ""))
+                         for p in reply.get("parts") or ()),
+                   int(reply.get("notes") or 0), tuple(reply.get("heard_by_others") or ()),
+                   tuple(reply.get("warnings") or ()))
+
+
+@dataclass(frozen=True)
+class Lookup:
+    tool: str  # `uex_commodity_prices`
+    args: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Tried:
+    """`try`, answered."""
+
+    question: str  # with the misheard words put right
+    answer: str
+    lookups: tuple[Lookup, ...] = ()  # those that worked, in order
+    files: tuple[str, ...] = ()  # notes that were opened
+    seconds: float = 0.0
+    warnings: tuple[str, ...] = ()
+
+    @classmethod
+    def from_reply(cls, reply: dict[str, Any]) -> Tried:
+        return cls(str(reply.get("question") or ""), str(reply.get("answer") or ""),
+                   tuple(Lookup(str(c.get("tool") or ""), dict(c.get("args") or {}))
+                         for c in reply.get("lookups") or ()),
+                   tuple(reply.get("files") or ()), float(reply.get("seconds") or 0.0),
+                   tuple(reply.get("warnings") or ()))
 
 
 # -- the interface -----------------------------------------------------------------
@@ -321,6 +378,26 @@ class EngineClient(abc.ABC):
     def stop_sample(self) -> None:
         """End the sample that is playing; its `say` returns with `stopped`."""
 
+    # -- the Advanced tab (these block as well) ----------------------------
+    #
+    # `advanced` is a draft of `[advanced.<game>]`: the keys it has win over the saved ones,
+    # each as a whole. `game` "" is the active one.
+    @abc.abstractmethod
+    def prompt(self, game: str = "", advanced: dict[str, Any] | None = None) -> PromptView:
+        """The prompt as it is used, or would be with these settings. Quick, unless the
+        knowledge folder is slow (2 s at most)."""
+
+    @abc.abstractmethod
+    def try_question(self, question: str, game: str = "",
+                     advanced: dict[str, Any] | None = None) -> Tried:
+        """Answer a typed question with these settings: no speech, nothing on the overlay,
+        the conversation untouched. Blocks for some seconds, 60 at most. One at a time.
+        Raises :class:`EngineError` with the reason: `cancelled` after :meth:`stop_trying`."""
+
+    @abc.abstractmethod
+    def stop_trying(self) -> None:
+        """End the question being tried, if any: its `try_question` raises."""
+
     def samples_done(self) -> None:
         """The window that plays samples was closed: free what only they needed."""
         self.stop_sample()
@@ -342,6 +419,7 @@ def adopt_config(cfg, fresh) -> None:
         for f in dataclasses.fields(old):
             if (section, f.name) not in fixed:
                 setattr(old, f.name, getattr(new, f.name))
+    cfg.advanced = fresh.advanced
     cfg.path, cfg.profile = fresh.path, fresh.profile
 
 
@@ -371,6 +449,15 @@ def _local_mic_test(cfg, transcriber, device: str, seconds: float) -> MicResult:
         return MicResult(peak, length, transcriber().transcribe(audio) or "")
     except Exception as exc:  # noqa: BLE001 - shown in the window
         return MicResult(peak, length, failed=str(exc))
+
+
+def _drafted(call, *args) -> dict[str, Any]:
+    from .drafts import DraftError
+
+    try:
+        return call(*args)
+    except DraftError as exc:
+        raise EngineError(str(exc)) from exc
 
 
 class LocalEngine(EngineClient):
@@ -461,26 +548,43 @@ class LocalEngine(EngineClient):
 
         pipe, cfg = self.pipeline, self.pipeline.cfg
         fresh = cfgmod.load(cfg.path, cfg.profile)
+        if pipe.module is not None:
+            pipe.channels_change(fresh.tts)
         for name in ("channels", "voice_model", "length_scale", "peak", "routes", "enabled"):
             setattr(cfg.tts, name, getattr(fresh.tts, name))
         cfg.stt.input_device = fresh.stt.input_device
         cfg.screen.enabled = fresh.screen.enabled
         cfg.hotkeys.enabled = fresh.hotkeys.enabled
         cfg.games.override = fresh.games.override
-        # The user's values first, then the module's on top, as at startup.
-        for name in ("mode", "model", "effort"):
-            setattr(cfg.backend, name, getattr(fresh.backend, name))
-        pipe.refresh_module(force=True)
+        # The user's values first, then the module's and the advanced settings on top, as at
+        # startup.
         if pipe.module is not None:
-            cfg.backend.model = pipe.module.model or cfg.backend.model
-            cfg.backend.effort = pipe.module.effort or cfg.backend.effort
+            fresh.backend.add_dirs = [d for d in fresh.backend.add_dirs if d != fresh.work_dir]
+            pipe.set_own_backend(fresh.backend)
+        cfg.advanced = fresh.advanced
+        pipe.refresh_module(force=True)
+        warnings: tuple[str, ...] = ()
+        if pipe.module is not None:
+            pipe.settings_changed()
+            warnings = pipe.problems
         pipe.recorder.device = cfg.stt.input_device or None
         for f in dataclasses.fields(cfg.overlay):
             if f.name != "enabled":
                 setattr(cfg.overlay, f.name, getattr(fresh.overlay, f.name))
         self.events.put(("changed", "config"))
         now = {"hotkeys.enabled": fresh.hotkeys.enabled, "backend.mode": fresh.backend.mode}
-        return Reloaded(tuple(k for k, v in now.items() if v != self._started_with[k]))
+        return Reloaded(tuple(k for k, v in now.items() if v != self._started_with[k]),
+                        warnings)
+
+    def prompt(self, game: str = "", advanced: dict[str, Any] | None = None) -> PromptView:
+        return PromptView.from_reply(_drafted(self.pipeline.prompt, game, advanced))
+
+    def try_question(self, question: str, game: str = "",
+                     advanced: dict[str, Any] | None = None) -> Tried:
+        return Tried.from_reply(_drafted(self.pipeline.try_question, question, game, advanced))
+
+    def stop_trying(self) -> None:
+        self.pipeline.trials.stop()
 
     def quit(self) -> None:
         self.events.put(("quit", ""))
@@ -528,12 +632,42 @@ class NoEngine(EngineClient):
         self.cfg = cfg
         self.events = Queue()
         self._samples = None
+        self._tries = None
+        self._lock = threading.Lock()
 
     def _refuse(self, *_args, **_kwargs):
         raise EngineOffline("gamehail is not running")
 
     trigger = ask = cancel = stop_speaking = reset = set_muted = _refuse
     toggle_last_answer = move_overlay = open_page = _refuse
+
+    def _draft(self, game: str, advanced: dict[str, Any] | None):
+        from . import drafts, gamemodules
+
+        games = self.cfg.games
+        active = gamemodules.resolve(games.default, games.auto_switch, games.override or None)
+        return drafts.draft(self.cfg, self.cfg.backend, active, game, advanced or {})
+
+    def prompt(self, game: str = "", advanced: dict[str, Any] | None = None) -> PromptView:
+        from . import drafts
+
+        return PromptView.from_reply(_drafted(
+            lambda: drafts.view(self.cfg, self._draft(game, advanced))))
+
+    def try_question(self, question: str, game: str = "",
+                     advanced: dict[str, Any] | None = None) -> Tried:
+        return Tried.from_reply(_drafted(
+            self._trials().run, lambda: self._draft(game, advanced), question))
+
+    def stop_trying(self) -> None:
+        self._trials().stop()
+
+    def _trials(self):
+        from .drafts import Trials
+
+        with self._lock:
+            self._tries = self._tries or Trials()
+            return self._tries
 
     def status(self) -> Status:
         return Status()
@@ -1007,7 +1141,7 @@ class SocketEngine(EngineClient):
         finally:
             if not told:  # no event will come back, and this UI has new settings too
                 self.events.put(("changed", "config"))
-        return Reloaded(tuple(reply.get("restart") or ()))
+        return Reloaded(tuple(reply.get("restart") or ()), tuple(reply.get("warnings") or ()))
 
     def sync_config(self, cfg) -> None:
         """Read the files the engine runs on, so both halves use the same layers."""
@@ -1063,3 +1197,25 @@ class SocketEngine(EngineClient):
 
     def stop_sample(self) -> None:
         self.request({"cmd": "say", "stop": True})
+
+    def prompt(self, game: str = "", advanced: dict[str, Any] | None = None) -> PromptView:
+        return PromptView.from_reply(self.request(self._draft("prompt", game, advanced),
+                                                  timeout=15.0))
+
+    def try_question(self, question: str, game: str = "",
+                     advanced: dict[str, Any] | None = None) -> Tried:
+        # The engine stops when this connection ends, as it does with this process.
+        return Tried.from_reply(self.request(
+            {**self._draft("try", game, advanced), "question": question}, timeout=75.0))
+
+    def stop_trying(self) -> None:
+        self.request({"cmd": "try", "stop": True})
+
+    @staticmethod
+    def _draft(cmd: str, game: str, advanced: dict[str, Any] | None) -> dict[str, Any]:
+        msg: dict[str, Any] = {"cmd": cmd}
+        if game:
+            msg["game"] = game
+        if advanced:
+            msg["advanced"] = advanced
+        return msg

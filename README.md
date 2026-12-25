@@ -167,6 +167,10 @@ which hotkey speaks on which channel.
 It also picks the **voice** — per channel, with a preview button, and a browser that
 downloads any voice from piper's published catalogue.
 
+The **Advanced** tab adds to what the assistant knows, per game: your own instructions, words
+it mishears, how to say names, and a folder of your notes it may read. **Try it** answers a typed
+question silently with those settings before you save them.
+
 It writes to `config.local.toml`, which layers on top of `config.toml` — so the UI never
 rewrites the file you hand-edited, comments included. Details in
 [docs/ui.md](docs/ui.md).
@@ -223,6 +227,7 @@ src/gamehail/
   overlay.py               frameless Qt overlay
   ui/tray.py               tray icon, status colour, quick actions
   ui/settings.py           mic picker, channel routing, backend options
+  ui/advancedtab.py        your own instructions, words and notes per game, and Try it
   ui/app.py                Qt entry point and the single event dispatcher
   ipc.py                   control socket (deck keys, `gamehail ctl`, macros)
   voices.py                installed voices, piper's catalogue, downloads

@@ -177,6 +177,30 @@ const CONFIGS: &[(&str, &str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "advanced settings: a game's keys are layered, its tables are not merged",
+        r#"
+        work_dir = "WORK"
+        [advanced.star-citizen]
+        instructions = """I "fly"
+        a Prospector"""
+        knowledge_dir = "~/notes"
+        mishears = { "b" = "2", "a" = "1", "c.d" = "\u0000é" }
+        [advanced.minecraft.pronounce]
+        x = "y"
+        [profiles.default.advanced.star-citizen]
+        knowledge_for_squad = true
+        "#,
+        "[advanced.star-citizen]\nmishears = { z = 'q' }\ninstructions = ''\n[advanced.new]\nx = 1.5",
+        None,
+    ),
+    (
+        "broken advanced settings do not stop it",
+        "work_dir = 'WORK'\nadvanced = 3\n[profiles.default.advanced]\nstar-citizen = 'x'\n\
+         minecraft = { instructions = 5, mishears = [1, { a = 2 }], colour = 'red' }",
+        "[advanced.star-citizen]\npronounce = 'x'",
+        None,
+    ),
+    (
         "CRLF line endings",
         "work_dir = 'WORK'\r\n[backend]\r\nsystem_prompt = \"\"\"\r\none\r\ntwo \\\r\n  three\"\"\"\r\n",
         "",
@@ -192,6 +216,12 @@ const CONFIGS: &[(&str, &str, &str, Option<&str>)] = &[
     (
         "unknown key",
         "work_dir = 'WORK'\n[backend]\nmodle = 'x'",
+        "",
+        None,
+    ),
+    (
+        "what is filled in is no setting",
+        "work_dir = 'WORK'\n[backend]\nnotes = '/x'",
         "",
         None,
     ),
@@ -259,7 +289,7 @@ fn configs_load_to_the_same_values() {
             }
         }
     }
-    assert_eq!(refused, 5);
+    assert_eq!(refused, 6);
 }
 
 /// User files covering the merge rules and the odd shapes.
@@ -500,6 +530,9 @@ fn the_python_daemon_shrugs_at_the_phase_2_commands() {
         r#"{"cmd": "mic-test", "device": "", "seconds": 3.0}"#,
         r#"{"cmd": "say", "sentences": ["hi"]}"#,
         r#"{"cmd": "say", "stop": true}"#,
+        r#"{"cmd": "prompt", "game": "star-citizen", "advanced": {"instructions": "x"}}"#,
+        r#"{"cmd": "try", "question": "where", "advanced": {"mishears": {"a": "b"}}}"#,
+        r#"{"cmd": "try", "stop": true}"#,
         r#"{"cmd": "cancel", "speech_only": true}"#,
         r#"{"cmd": "status"}"#,
     ];
@@ -507,19 +540,19 @@ fn the_python_daemon_shrugs_at_the_phase_2_commands() {
     let job = json!([{"kind": "protocol", "socket": dir.path().join("py.sock"), "lines": NEW}]);
     let replies = &ask_python(python(), &job)[0];
     let replies = replies.as_array().expect("replies");
-    for (line, reply) in NEW.iter().zip(replies).take(8) {
+    for (line, reply) in NEW.iter().zip(replies).take(11) {
         let name = line.split('"').nth(3).unwrap();
         let refusal = json!([["ok", false], ["error", format!("unknown cmd '{name}'")]]);
         assert_same(line, &refusal, reply);
     }
-    assert_same(NEW[8], &json!([["ok", true]]), &replies[8]);
+    assert_same(NEW[11], &json!([["ok", true]]), &replies[11]);
     // Still serving, and the stub was not muted, reset or asked anything on the way.
-    assert_eq!(replies[9][0], json!(["ok", true]));
+    assert_eq!(replies[12][0], json!(["ok", true]));
 
     // The same lines to an engine that knows the names and can do none of it yet.
     let path = dir.path().join("rs.sock");
     let _server = ControlServer::start(&path, Stub::new(), EventBus::new()).unwrap();
-    for line in &NEW[1..9] {
+    for line in &NEW[1..12] {
         let mut stream = UnixStream::connect(&path).unwrap();
         stream.write_all(format!("{line}\n").as_bytes()).unwrap();
         let mut reply = String::new();

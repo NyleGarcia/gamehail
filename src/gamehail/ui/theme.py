@@ -165,21 +165,26 @@ QPushButton:default:pressed {{ background: {QUIET}; }}
 QPushButton:default:focus {{ border-color: {TEXT}; }}
 QPushButton:default:disabled {{ background: {CARD}; color: {OFF}; border-color: {LINE}; }}
 
-QLineEdit, QAbstractSpinBox, QComboBox, VoiceButton {{
+QLineEdit, QAbstractSpinBox, QComboBox, VoiceButton, QTextEdit, QPlainTextEdit {{
     background: {WELL}; color: {TEXT}; border: 1px solid {EDGE};
     border-radius: {RADIUS_CONTROL}px; padding: 4px {S}px; min-height: {line}px;
     selection-background-color: {SELECTED}; selection-color: {TEXT};
 }}
-QLineEdit:hover, QAbstractSpinBox:hover, QComboBox:hover, VoiceButton:hover {{
+QLineEdit:hover, QAbstractSpinBox:hover, QComboBox:hover, VoiceButton:hover,
+QTextEdit:hover, QPlainTextEdit:hover {{
     background: {WELL}; border-color: {QUIET};
 }}
 QLineEdit:focus, QAbstractSpinBox:focus, QComboBox:focus, QComboBox:on,
-VoiceButton:focus {{
+VoiceButton:focus, QTextEdit:focus, QPlainTextEdit:focus {{
     border: 2px solid {ACCENT}; padding: 3px {S - 1}px;
 }}
 QLineEdit:disabled, QAbstractSpinBox:disabled, QComboBox:disabled,
-VoiceButton:disabled {{
+VoiceButton:disabled, QTextEdit:disabled, QPlainTextEdit:disabled {{
     background: {CARD}; color: {OFF}; border-color: {LINE};
+}}
+QLineEdit[wrong="true"] {{ border-color: {AMBER}; }}
+QFrame#tried {{
+    background: {WELL}; border: 1px solid {LINE}; border-radius: {RADIUS_CONTROL}px;
 }}
 QComboBox QLineEdit, QAbstractSpinBox QLineEdit {{
     background: transparent; border: 0; padding: 0; min-height: 0;

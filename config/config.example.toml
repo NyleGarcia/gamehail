@@ -88,6 +88,15 @@ mode = "active"                        # active window (the game) | full desktop
 max_width = 1280                       # downscale: ~1.2k input tokens instead of ~2.8k
 quality = 4
 
+# Your own additions for one game, on top of its module (docs/games.md). The Advanced tab in
+# settings writes the same keys.
+# [advanced.star-citizen]
+# instructions = "I fly a Prospector."
+# mishears = { "Halsey" = "Hull C" }        # heard -> meant
+# pronounce = { "Hull C" = "Hull See" }     # written -> spoken
+# knowledge_dir = "~/notes/star-citizen"    # text files the assistant may open
+# knowledge_for_squad = false               # true: also for answers that the squad hears
+
 [ui]
 tray = true                            # system tray icon + settings window
 show_answers_in_tray = true            # notify with the answer when the overlay is off
