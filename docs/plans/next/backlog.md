@@ -21,3 +21,17 @@ updated: 2026-09-05
   files are the shortest path — line-delimited JSON under the Proton prefix)
 - Detect games by focused window class as well as process name
 - Answer history pane in the overlay
+
+## Mining and data cards (agreed 2026-12-25)
+
+Builds on the info cards ([cards](../../cards.md)): in the game and as OBS sources.
+
+- Signature sheet: every ore's scanner number for 1 to 4 rocks, pinnable
+- Ore card: add break difficulty (resistance, instability, optimal window) from the
+  `mining` dataset's `mineableElements`
+- Refining methods, ranked by yield, cost and speed (`refine`)
+- What to mine here: a body's ores ranked by price (`planet`, `uex_commodity_prices`)
+- Trade run by cargo size, travel, shopping list for a craft
+- Rock value from a screenshot: needs real scan screenshots first
+- Scan questions sometimes call `scan_signature` without the number, which returns the
+  whole table instead of the match; make the prompt pass it
