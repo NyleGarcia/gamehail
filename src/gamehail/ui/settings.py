@@ -35,7 +35,7 @@ from .advancedtab import AdvancedTab, in_words
 from .jobs import Jobs, explain
 from .voicepicker import (Sampler, VoiceButton, VoicePicker, own_output, voice_info,
                           voice_label)
-from .widgets import hint, row_of, say, sentence
+from .widgets import hint, later, row_of, say, sentence
 
 log = logging.getLogger(__name__)
 
@@ -58,6 +58,9 @@ CORNERS = {
 # What `reload` says only a restart of the engine applies, in the window's words.
 RESTART_KEYS = {"hotkeys.enabled": "hotkeys", "backend.mode": "session"}
 MIC_TEST_S = 3.0
+# The pages for OBS (docs/cards.md): what each shows, its path, and the size it is made for.
+OBS_PAGES = (("Answer and card", "all", 720, 900), ("Answer only", "answer", 720, 300),
+             ("Card only", "card", 500, 700))
 
 
 # -- names people can read ---------------------------------------------------------
@@ -360,6 +363,7 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         self.advanced.set_engine(state)
         self.move_overlay.setEnabled(here and self.cfg.overlay.enabled)
         self.move_note.setVisible(not here)
+        self._show_obs()
         if here or self.engine.in_process:
             self._jobs.call(self.engine.input_devices, self._list_mics)
 
@@ -836,6 +840,14 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
         self.overlay_enabled = QtWidgets.QCheckBox("Show answers on screen")
         self.overlay_enabled.setChecked(cfg.enabled)
         layout.addWidget(self.overlay_enabled)
+        self.overlay_card = QtWidgets.QCheckBox(
+            "Show an info card under an answer about one thing")
+        self.overlay_card.setChecked(cfg.card)
+        self.overlay_card.setToolTip("Prices, stats and where to find it, as the game's data "
+                                     "has them.")
+        self.overlay_card.setEnabled(cfg.enabled)
+        self.overlay_enabled.toggled.connect(self.overlay_card.setEnabled)
+        layout.addWidget(self.overlay_card)
 
         look = QtWidgets.QGroupBox("Look")
         look_layout = QtWidgets.QVBoxLayout(look)
@@ -879,6 +891,7 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
                               "gamehail is running.")
         form.add("", self.move_note)
         layout.addWidget(behaviour)
+        layout.addWidget(self._obs_box())
         layout.addStretch(1)
 
         for signal in (self.font_size.valueChanged, self.overlay_width.valueChanged,
@@ -886,6 +899,74 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             signal.connect(self._refresh_preview)
         self._refresh_preview()
         return page
+
+    def _obs_box(self) -> QtWidgets.QGroupBox:
+        cfg = self.cfg.obs
+        box = QtWidgets.QGroupBox("Stream with OBS")
+        layout = QtWidgets.QVBoxLayout(box)
+        self.obs_enabled = QtWidgets.QCheckBox("Offer the answers and cards as pages for OBS")
+        self.obs_enabled.setChecked(cfg.enabled)
+        self.obs_squad_only = QtWidgets.QCheckBox("Only answers the squad heard")
+        self.obs_squad_only.setChecked(cfg.squad_only)
+        self.obs_squad_only.setEnabled(cfg.enabled)
+        self.obs_enabled.toggled.connect(self.obs_squad_only.setEnabled)
+        self.obs_enabled.toggled.connect(self._show_obs)
+        layout.addWidget(self.obs_enabled)
+        layout.addWidget(self.obs_squad_only)
+        self.obs_note = hint()
+        layout.addWidget(self.obs_note)
+
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(theme.L)
+        grid.setVerticalSpacing(theme.S)
+        for column, text in enumerate(("Shows", "URL", "Width", "Height")):
+            heading = hint(text)
+            heading.setWordWrap(False)
+            grid.addWidget(heading, 0, column)
+        self.obs_urls: dict[str, QtWidgets.QLabel] = {}
+        self.obs_copy: dict[str, QtWidgets.QPushButton] = {}
+        for row, (shows, path, width, height) in enumerate(OBS_PAGES, start=1):
+            url = self.obs_urls[path] = QtWidgets.QLabel()
+            url.setTextInteractionFlags(QtCore.Qt.TextInteractionFlag.TextSelectableByMouse)
+            copy = self.obs_copy[path] = QtWidgets.QPushButton("Copy")
+            copy.setAccessibleName(f"Copy the URL of {shows.lower()}")
+            copy.setMinimumWidth(copy.fontMetrics().horizontalAdvance("Copied") + 2 * theme.L)
+            copy.clicked.connect(lambda _checked, path=path: self._copy_obs(path))
+            for column, widget in enumerate((QtWidgets.QLabel(shows), url,
+                                             QtWidgets.QLabel(str(width)),
+                                             QtWidgets.QLabel(str(height)), copy)):
+                grid.addWidget(widget, row, column)
+        grid.setColumnStretch(1, 1)
+        layout.addLayout(grid)
+        layout.addWidget(hint(
+            "In OBS, add a Browser source, paste a URL and set its width and height. It stays "
+            "empty until you ask something. Answers that may come from your knowledge folder "
+            "never appear there."))
+        self._show_obs()
+        return box
+
+    def _show_obs(self, *_args) -> None:
+        """The addresses, and why they do not work if they should."""
+        obs = "" if self.engine.in_process else self.engine.status().obs
+        base = obs if obs.startswith("http") else f"http://127.0.0.1:{self.cfg.obs.port}"
+        for path, url in self.obs_urls.items():
+            url.setText(f"{base}/{path}")
+        wrong = ""
+        if self.obs_enabled.isChecked():
+            if obs.startswith("failed: "):
+                why = sentence(obs.removeprefix("failed: "))
+                wrong = (f"Not working. {why}. Close that program and press Save, or set another "
+                         "port under [obs] in config.toml, press Save and copy the URLs again.")
+            elif self.engine.in_process and self.engine.connected:  # the Python daemon's own
+                wrong = "Not available here: gamehail run has no pages. They need gamehaild."
+        theme.tint(self.obs_note, theme.RED if wrong else theme.QUIET)
+        say(self.obs_note, wrong)
+
+    def _copy_obs(self, path: str) -> None:
+        QtWidgets.QApplication.clipboard().setText(self.obs_urls[path].text())
+        button = self.obs_copy[path]
+        button.setText("Copied")
+        later(button, 1500, lambda: button.setText("Copy"))
 
     def _overlay_values(self) -> dict:
         return {
@@ -895,6 +976,7 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             "font_size": self.font_size.value(),
             "opacity": round(self.opacity.value() / 100, 2),
             "hide_after_s": float(self.hide_after.value()),
+            "card": self.overlay_card.isChecked(),
         }
 
     def _refresh_preview(self, *_args) -> None:
@@ -971,6 +1053,8 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             "hotkeys": {"enabled": self.hotkeys_enabled.isChecked()},
             "games": {"override": self.game.currentData() or ""},
             "overlay": self._overlay_values(),
+            "obs": {"enabled": self.obs_enabled.isChecked(),
+                    "squad_only": self.obs_squad_only.isChecked()},
         }
 
     def save(self) -> bool:
@@ -1010,6 +1094,7 @@ class SettingsWindow(theme.SpaceWindow, QtWidgets.QWidget):
             parts.append("Showing the overlay changes when gamehail ui is restarted.")
         parts += [f"{in_words(warning)}." for warning in reloaded.warnings]
         self.status.setText(" ".join(parts) + self._left_out_note())
+        self._jobs.call(self.engine.refresh, self._show_obs)
 
     def _saved_only(self, exc: Exception) -> None:
         self.status.setText((

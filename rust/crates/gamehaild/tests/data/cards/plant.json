@@ -1,0 +1,206 @@
+{
+ "tool": "where_found",
+ "args": {
+  "item": "Sunset Berries"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 8,
+  "results": [
+   {
+    "item": {
+     "key": "Harvestable_SunsetBerry",
+     "name": "Sunset Berries"
+    },
+    "loot": {
+     "canLoot": true,
+     "rarity": "Common"
+    },
+    "areas": {
+     "total": 117,
+     "rows": [
+      {
+       "area": "lootgeneration slotpreset generic",
+       "place": null,
+       "spawnPoint": "Harvestables Large",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": null,
+       "slotShare": 1,
+       "oddsPerBox": 0.6309339136647489
+      },
+      {
+       "area": "lootgeneration slotpreset kaboos",
+       "place": null,
+       "spawnPoint": "Harvestables Large",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": null,
+       "slotShare": 1,
+       "oddsPerBox": 0.6309339136647489
+      },
+      {
+       "area": "lootgeneration slotpreset orbageddon",
+       "place": null,
+       "spawnPoint": "Harvestables Large",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": null,
+       "slotShare": 1,
+       "oddsPerBox": 0.6309339136647489
+      },
+      {
+       "area": "lootgeneration slotpreset stormbreaker",
+       "place": null,
+       "spawnPoint": "Harvestables Large",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": null,
+       "slotShare": 1,
+       "oddsPerBox": 0.6309339136647489
+      },
+      {
+       "area": "lootgeneration slotpreset asddelving",
+       "place": null,
+       "spawnPoint": "Harvestables Large",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": null,
+       "slotShare": 1,
+       "oddsPerBox": 0.6305537350926046
+      },
+      {
+       "area": "v3slotpreset battaglia",
+       "place": null,
+       "spawnPoint": "Harvestables Large Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.5890549064905777
+      },
+      {
+       "area": "v3slotpreset contestedzones",
+       "place": null,
+       "spawnPoint": "Harvestables Large Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.5890549064905777
+      },
+      {
+       "area": "v3slotpreset dcdelving",
+       "place": null,
+       "spawnPoint": "Harvestables Large Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.5890549064905777
+      },
+      {
+       "area": "v3slotpreset distributioncentres highsecurtiy",
+       "place": null,
+       "spawnPoint": "Harvestables Large Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.5890549064905777
+      },
+      {
+       "area": "v3slotpreset distributioncentres lowsecurity",
+       "place": null,
+       "spawnPoint": "Harvestables Large Common",
+       "kind": "loot",
+       "container": "Standard Container",
+       "contents": "Harvestables",
+       "size": "Large",
+       "rarity": "Common",
+       "slotShare": 1,
+       "oddsPerBox": 0.5890549064905777
+      }
+     ],
+     "nextCursor": "10"
+    },
+    "harvested": [
+     {
+      "body": "microTech",
+      "system": "Stanton",
+      "key": "Stanton4",
+      "from": "spawn table",
+      "spawnShare": 8.642,
+      "patch": [
+       3,
+       5
+      ]
+     },
+     {
+      "body": "Nyx I",
+      "system": "Nyx",
+      "key": "Nyx1",
+      "from": "planet file",
+      "grounds": [
+       "Deciduous Tree"
+      ],
+      "density": 100
+     }
+    ]
+   },
+   {
+    "item": {
+     "key": "Carryable_TBO_FL_1SCU_Commodity_Organic_SunsetBerry",
+     "name": "Sunset Berries"
+    },
+    "loot": {},
+    "areas": {
+     "total": 0,
+     "rows": []
+    }
+   },
+   {
+    "item": {
+     "key": "Carryable_TBO_FL_2SCU_Commodity_Organic_SunsetBerry",
+     "name": "Sunset Berries"
+    },
+    "loot": {},
+    "areas": {
+     "total": 0,
+     "rows": []
+    }
+   },
+   {
+    "item": {
+     "key": "Carryable_TBO_FL_4SCU_Commodity_Organic_SunsetBerry",
+     "name": "Sunset Berries"
+    },
+    "loot": {},
+    "areas": {
+     "total": 0,
+     "rows": []
+    }
+   }
+  ],
+  "note": "odds are rough: an even pick inside a loot pool is assumed, not stated by the game data"
+ }
+}

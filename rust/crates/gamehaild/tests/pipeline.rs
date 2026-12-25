@@ -30,6 +30,7 @@ use gamehaild::{
     backend::{Backend, BackendError, Chunk, ToolCall},
     lab::{FetchError, Lab, Limits, Machine},
     names::Names,
+    obs::Stage,
     pipeline::{Host, Parts, Pipeline, WARMUP_PROMPT},
     screen::Screenshotter,
 };
@@ -120,9 +121,12 @@ impl Backend for FakeBackend {
             return Err(BackendError::NotFound);
         }
         let chunks = world.chunks.lock().unwrap().clone();
+        let configured = world.configured.lock().unwrap().clone();
+        let notes = configured.is_some_and(|cfg| cfg.notes.is_some());
         for text in chunks {
             on_chunk(Chunk {
                 text,
+                notes,
                 ..Chunk::default()
             });
             if let Some(during) = &mut *world.during.lock().unwrap() {
@@ -1350,4 +1354,208 @@ fn status_says_when_the_speech_models_are_loaded() {
     assert_eq!(warmup().stt, "loading");
     rig.world.loaded.store(true, SeqCst);
     eventually("speech-to-text", || warmup().stt == "ready");
+}
+
+// -- the info card (cards.rs has what is on it) ----------------------------------------
+
+/// A lookup with nothing left to look up, so that no test reaches for a server.
+fn scan() -> ToolCall {
+    let rock = json!({"rocks": 2, "signature": 3585, "names": ["Gold (Ore)"], "holds": ["Gold"]});
+    ToolCall {
+        name: "mcp__starorg-codex__scan_signature".to_owned(),
+        args: json!({"signature": 7170}),
+        result: json!({"build": "5.0.205.1", "signature": 7170, "matches": [rock]}).to_string(),
+    }
+}
+
+#[test]
+fn an_answer_brings_its_card_before_it_ends_and_show_last_brings_it_back() {
+    let rig = rig();
+    let cards = rig
+        .bus
+        .subscribe_with(&ui(Surface::Tray, &[EventKind::Card]));
+    *rig.world.calls.lock().unwrap() = vec![scan()];
+    rig.ask("what reads 7170");
+    let events: Vec<Event> =
+        std::iter::from_fn(|| cards.recv_timeout(Duration::ZERO).unwrap()).collect();
+    let at = |kind: EventKind| events.iter().rposition(|e| e.kind == kind).unwrap();
+    assert!(at(EventKind::Card) < at(EventKind::Answer), "{events:?}");
+    let card: Value = serde_json::from_str(&events[at(EventKind::Card)].payload).unwrap();
+    assert_eq!(card["name"], "Gold (Ore)");
+    assert!(events.iter().all(|e| !e.private && !e.squad));
+
+    // Those who did not ask for cards saw none, but the answer has one to bring back.
+    assert!(rig.drain().iter().all(|(kind, _)| *kind != EventKind::Card));
+    assert_eq!(
+        rig.pipe.card().unwrap().payload,
+        events[at(EventKind::Card)].payload
+    );
+    rig.pipe.toggle_last_answer();
+    let mut want = shown("what reads 7170", "Port Olisar");
+    want["card"] = card;
+    assert_eq!(last_shown(&rig.drain()), want);
+
+    // About nothing in particular: none, also for whoever comes later.
+    rig.world.calls.lock().unwrap().clear();
+    rig.ask("tell me a joke");
+    assert_eq!(rig.pipe.card(), None);
+}
+
+#[test]
+fn an_answer_found_to_be_private_is_marked_to_its_end_and_when_it_is_shown_again() {
+    let rig = rig();
+    let watch = rig
+        .bus
+        .subscribe_with(&ui(Surface::Tray, &[EventKind::Card, EventKind::Changed]));
+    let pipe = Arc::clone(&rig.pipe);
+    *rig.world.during.lock().unwrap() = Some(Box::new(move || pipe.keep_private()));
+    *rig.world.calls.lock().unwrap() = vec![scan()];
+    Engine::ask(&*rig.pipe, "where is my base", &["me".to_owned()]);
+    rig.pipe.toggle_last_answer();
+    let events: Vec<Event> =
+        std::iter::from_fn(|| watch.recv_timeout(Duration::ZERO).unwrap()).collect();
+    let known = events.iter().position(|e| e.private).unwrap();
+    assert_eq!(
+        events[known],
+        Event {
+            private: true,
+            ..Event::new(EventKind::Changed, "private")
+        }
+    );
+    assert_eq!(events[known - 1], Event::new(EventKind::Append, "Port "));
+    assert!(events[known..].iter().all(|e| e.private), "{events:?}");
+    assert_eq!(events.last().unwrap().kind, EventKind::ShowLast);
+    // And the next one is not.
+    *rig.world.during.lock().unwrap() = None;
+    rig.ask("and yours");
+    let next = std::iter::from_fn(|| watch.recv_timeout(Duration::ZERO).unwrap());
+    assert!(next.map(|e| e.private).all(|private| !private));
+}
+
+/// The rule for the squad, for everyone who watches a stream: by the conversation that answers,
+/// whatever it says it has read.
+#[test]
+fn what_may_come_from_the_notes_never_reaches_the_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("routes.md"), "x").unwrap();
+    let mut started = None;
+    let rig = rig_with("exit 1", |cfg| {
+        cfg.tts.channels[0].target = "mine".to_owned();
+        cfg.tts.channels[1].enabled = true;
+        advanced(
+            cfg,
+            json!({"knowledge_dir": dir.path(), "mishears": {"halsey": "Hull C"}}),
+        );
+        started = Some(cfg.clone());
+    });
+    *rig.world.calls.lock().unwrap() = vec![scan()];
+    let watch = rig
+        .bus
+        .subscribe_with(&ui(Surface::Tray, &[EventKind::Card, EventKind::Changed]));
+    let mut stage = Stage::new(false);
+    // Whatever was up at any moment, as question, answer and whether there was a card.
+    let mut shown = || {
+        let mut seen = Vec::new();
+        while let Some(event) = watch.recv_timeout(Duration::ZERO).unwrap() {
+            stage.follow(&event);
+            if let Some(scene) = &stage.scene {
+                let card = scene.card.is_some();
+                seen.push((scene.question.clone(), scene.answer.clone(), card));
+            }
+        }
+        seen
+    };
+    let scene = |question: &str, answer: &str, card| (question.to_owned(), answer.to_owned(), card);
+    let none: [(String, String, bool); 0] = [];
+    let me = ["me".to_owned()];
+    let squad = ["squad".to_owned()];
+
+    rig.pipe.ask("what reads 7170", &me);
+    assert_eq!(rig.pipe.status().answer, "Port Olisar");
+    assert!(rig.pipe.card().unwrap().private, "for whoever comes later");
+    rig.pipe.toggle_last_answer();
+    assert_eq!(shown(), none);
+    // The squad's conversation never had them. Nor does it take over the private one's card.
+    rig.pipe.ask("what reads 7170 then", &squad);
+    assert_eq!(
+        shown().last(),
+        Some(&scene("what reads 7170 then", "Aloud.", false))
+    );
+    // A held key: the question is private from its answer's first word.
+    rig.pipe.trigger(Action::AskVoice, true);
+    rig.pipe.trigger(Action::AskVoice, false);
+    eventually("the end of it", || {
+        let status = rig.pipe.status();
+        !status.busy && status.answer == "Port Olisar"
+    });
+    let seen = shown();
+    assert!(seen.iter().all(|(q, _, _)| q == "what reads 7170 then"));
+
+    // Leave for the squad to hear them is not leave to publish them.
+    let mut files: Config = started.unwrap();
+    let reload = |files: &Config| {
+        *rig.world.files.lock().unwrap() = Some(Ok(files.clone()));
+        rig.pipe.reload().unwrap()
+    };
+    advanced(
+        &mut files,
+        json!({"knowledge_dir": dir.path(), "knowledge_for_squad": true}),
+    );
+    reload(&files);
+    rig.pipe.ask("allowed", &squad);
+    assert_eq!(rig.pipe.status().answer, "Port Olisar");
+    assert_eq!(shown(), none);
+
+    // Without a folder everything is shown, with the words that were meant.
+    advanced(&mut files, json!({"mishears": {"halsey": "Hull C"}}));
+    reload(&files);
+    *rig.world.hears.lock().unwrap() = Some("Does a Halsey read 7170?".to_owned());
+    rig.pipe.trigger(Action::AskVoice, true);
+    rig.pipe.trigger(Action::AskVoice, false);
+    eventually("the end of it", || {
+        !rig.pipe.status().busy && rig.pipe.status().question.contains("Hull C")
+    });
+    let seen = shown();
+    let want = scene("Does a Hull C read 7170?", "Port Olisar", true);
+    assert_eq!(seen.last(), Some(&want));
+    assert!(seen.iter().all(|(question, _, _)| *question == want.0));
+}
+
+#[test]
+fn the_pages_for_obs_follow_the_config() {
+    let rig = rig();
+    assert_eq!(rig.pipe.status().obs, "");
+    let reload = |enabled: bool, port: u16| {
+        let mut cfg = rig_config(&rig);
+        (cfg.obs.enabled, cfg.obs.port) = (enabled, port);
+        *rig.world.files.lock().unwrap() = Some(Ok(cfg));
+        assert_eq!(rig.pipe.reload().unwrap(), Reloaded::default());
+        rig.pipe.status().obs
+    };
+    let url = reload(true, 0);
+    let port: u16 = url
+        .strip_prefix("http://127.0.0.1:")
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(reload(true, 0), url, "nothing changed, no page is cut off");
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let busy = taken.local_addr().unwrap().port();
+    assert_eq!(
+        reload(true, busy),
+        format!("failed: port {busy} is used by another program")
+    );
+    assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
+    assert_eq!(reload(false, 0), "");
+}
+
+/// The config the rig was built with.
+fn rig_config(rig: &Rig) -> Config {
+    let none = toml::Table::new();
+    let mut cfg =
+        gamehail_control::config::from_layers(PathBuf::new(), &none, &none, None).unwrap();
+    cfg.work_dir = rig.dir.path().to_owned();
+    cfg.hotkeys.min_hold_ms = 0;
+    cfg.tts.enabled = false;
+    cfg
 }

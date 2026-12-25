@@ -53,7 +53,7 @@ const STOP_POLL: Duration = Duration::from_millis(250);
 const NICE: i32 = 10;
 
 /// Whether the assistant may call this tool of this server.
-fn may_use(allowed: &[String], server: &str, tool: &str) -> bool {
+pub(crate) fn may_use(allowed: &[String], server: &str, tool: &str) -> bool {
     let whole = format!("mcp__{server}");
     let one = format!("{whole}__{tool}");
     allowed.iter().any(|a| *a == whole || *a == one)

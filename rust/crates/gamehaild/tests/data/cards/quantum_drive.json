@@ -1,0 +1,161 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "Atlas"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "QDRV_RSI_S01_Atlas_SCItem",
+   "name": "Atlas",
+   "id": "934ac478-9c87-48d1-8fd3-e5359171983c",
+   "type": "QuantumDrive",
+   "subType": null,
+   "manufacturer": "RSI",
+   "unnamedTemplate": false,
+   "loot": {},
+   "tags": [],
+   "ammoItems": null
+  },
+  "stats": {
+   "dataset": "game-ship-components",
+   "collection": "quantumDrives",
+   "record": {
+    "name": "Atlas",
+    "nameKey": "item_Name_QDRV_RSI_S01_Atlas",
+    "descriptionKey": "item_Desc_QDRV_RSI_S01_Atlas",
+    "recordName": "EntityClassDefinition.QDRV_RSI_S01_Atlas_SCItem",
+    "id": "934ac478-9c87-48d1-8fd3-e5359171983c",
+    "category": "quantumDrives",
+    "type": "QuantumDrive",
+    "size": 1,
+    "grade": 1,
+    "manufacturer": "RSI",
+    "power": 2,
+    "em": 18000,
+    "ir": 0,
+    "health": 200,
+    "mass": 210,
+    "distortionMax": 2950,
+    "volume": 84000,
+    "stats": {
+     "quantumFuelRequirement": 0.007546,
+     "disconnectRange": 19248,
+     "driveSpeed": 259054500,
+     "cooldownTime": 7.6,
+     "stageOneAccelRate": 9990736,
+     "stageTwoAccelRate": 26053770,
+     "spoolUpTime": 4.2,
+     "engageSpeed": 1500,
+     "calibrationRate": 1000,
+     "minCalibrationRequirement": 5000,
+     "maxCalibrationRequirement": 10000,
+     "inFlightThermalEnergyDraw": 735,
+     "splineDriveSpeed": 500000,
+     "splineCooldownTime": 10,
+     "splineStageOneAccelRate": 250,
+     "splineStageTwoAccelRate": 50000,
+     "splineEngageSpeed": 1500,
+     "splineSpoolUpTime": 4,
+     "splineInterdictionEffectTime": 5,
+     "splineCalibrationRate": 1000,
+     "splineMinCalibrationRequirement": 5000,
+     "splineMaxCalibrationRequirement": 10000,
+     "splineCalibrationProcessAngleLimit": 5,
+     "splineCalibrationWarningAngleLimit": 8,
+     "splineCalibrationDelayInSeconds": 1.5,
+     "interdictionEffectTime": 1.6,
+     "calibrationProcessAngleLimit": 5,
+     "calibrationWarningAngleLimit": 8,
+     "calibrationDelayInSeconds": 1.5
+    },
+    "powerPriority": 10,
+    "powerMin": 1
+   }
+  },
+  "crafted": {
+   "blueprint": {
+    "name": "Atlas",
+    "record": "CraftingBlueprintRecord.BP_CRAFT_QDRV_RSI_S01_Atlas_SCItem"
+   },
+   "materials": [
+    {
+     "slot": "Case",
+     "materials": [
+      "Torite"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Injector Nozzles",
+     "materials": [
+      "Tungsten"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Containment Matrix",
+     "materials": [
+      "Bexalite"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    }
+   ],
+   "stats": [
+    {
+     "stat": "driveSpeed",
+     "base": 259054500,
+     "q0": 207243600,
+     "q1000": 310865400,
+     "min": 207243600,
+     "max": 310865400,
+     "atMaterialLow": 259054500,
+     "atMaterialHigh": 310865400,
+     "from": [
+      "gpp_quantum_speed"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "quantumFuelRequirement",
+     "base": 0.007546,
+     "q0": 0.009055,
+     "q1000": 0.006037,
+     "min": 0.006037,
+     "max": 0.009055,
+     "atMaterialLow": 0.007546,
+     "atMaterialHigh": 0.006037,
+     "from": [
+      "gpp_quantum_fuelrequirement"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "health",
+     "base": 200,
+     "q0": 160,
+     "q1000": 240,
+     "min": 160,
+     "max": 240,
+     "atMaterialLow": 200,
+     "atMaterialHigh": 240,
+     "from": [
+      "gpp_health_maxhealth"
+     ],
+     "estimated": false
+    }
+   ]
+  }
+ }
+}

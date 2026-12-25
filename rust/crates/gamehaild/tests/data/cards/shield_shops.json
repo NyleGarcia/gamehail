@@ -1,0 +1,24 @@
+{
+ "tool": "where_to_buy",
+ "args": {
+  "item": "FR-76"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "item": {
+     "key": "SHLD_GODI_S02_FR76_SCItem",
+     "name": "FR-76"
+    },
+    "shops": {
+     "total": 0,
+     "rows": []
+    }
+   }
+  ],
+  "source": "UEX (player-reported), not game files"
+ }
+}

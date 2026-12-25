@@ -1,0 +1,163 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "CF-337 Panther Repeater"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "KLWE_LaserRepeater_S3",
+   "name": "CF-337 Panther Repeater",
+   "id": "bd13235d-1261-4b71-b32f-aed1a8beb526",
+   "type": "WeaponGun",
+   "subType": "Gun",
+   "manufacturer": "KLWE",
+   "unnamedTemplate": false,
+   "loot": {},
+   "tags": [],
+   "ammoItems": null
+  },
+  "stats": {
+   "dataset": "game-weapons",
+   "collection": "shipWeapons",
+   "record": {
+    "name": "CF-337 Panther Repeater",
+    "recordName": "EntityClassDefinition.KLWE_LaserRepeater_S3",
+    "id": "bd13235d-1261-4b71-b32f-aed1a8beb526",
+    "class": "ship",
+    "nameKey": "item_NameKLWE_LaserRepeater_S3",
+    "descriptionKey": "item_DescKLWE_LaserRepeater_S3",
+    "type": "WeaponGun",
+    "subType": "Gun",
+    "size": 3,
+    "grade": 1,
+    "manufacturer": "KLWE",
+    "damageType": "energy",
+    "dps": 1470.5,
+    "alpha": 117.64,
+    "fireRate": 750,
+    "range": 1924,
+    "speed": 1480,
+    "spread": 0.6,
+    "penetration": 0.085,
+    "power": 1,
+    "em": 0,
+    "ir": 0,
+    "ammoCapacity": 75,
+    "health": 1500,
+    "mass": 200,
+    "heatPerShot": 0,
+    "capacitor": {
+     "shots": 75,
+     "regenPerSecond": 15,
+     "regenCooldown": 0.74,
+     "costPerShot": 48.5,
+     "requestedRegenPerSecond": 3031
+    },
+    "burst": {
+     "shots": 75,
+     "seconds": 6,
+     "damage": 8823,
+     "limit": "capacitor"
+    },
+    "sustainedDps": 751.53,
+    "volume": 756000,
+    "ammo": {
+     "recordName": "AmmoParams.KLWE_LaserRepeater_S3_AMMO",
+     "speed": 1480,
+     "lifetime": 1.3,
+     "range": 1924,
+     "damage": {
+      "energy": 117.64
+     },
+     "damagePerShot": 117.64,
+     "penetration": 0.085
+    }
+   }
+  },
+  "crafted": {
+   "blueprint": {
+    "name": "CF-337 Panther Repeater",
+    "record": "CraftingBlueprintRecord.BP_CRAFT_KLWE_LaserRepeater_S3"
+   },
+   "materials": [
+    {
+     "slot": "Reinforced Frame",
+     "materials": [
+      "Agricium"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Emitter",
+     "materials": [
+      "harvestable_mineral_1h_hadanite"
+     ],
+     "quality": [
+      201,
+      1000
+     ]
+    },
+    {
+     "slot": "Thermal Sink",
+     "materials": [
+      "Pressurized_Ice"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    }
+   ],
+   "stats": [
+    {
+     "stat": "alpha",
+     "base": 117.64,
+     "q0": 106.17,
+     "q1000": 129.7,
+     "min": 106.17,
+     "max": 129.7,
+     "atMaterialLow": 114.13,
+     "atMaterialHigh": 129.7,
+     "from": [
+      "gpp_weapon_damage"
+     ],
+     "estimated": true
+    },
+    {
+     "stat": "dps",
+     "base": 1470.5,
+     "q0": 1327.13,
+     "q1000": 1621.23,
+     "min": 1327.13,
+     "max": 1621.23,
+     "atMaterialLow": 1426.68,
+     "atMaterialHigh": 1621.23,
+     "from": [
+      "gpp_weapon_damage"
+     ],
+     "estimated": true
+    },
+    {
+     "stat": "health",
+     "base": 1500,
+     "q0": 1350,
+     "q1000": 1650,
+     "min": 1350,
+     "max": 1650,
+     "atMaterialLow": 1500.3,
+     "atMaterialHigh": 1650,
+     "from": [
+      "gpp_health_maxhealth"
+     ],
+     "estimated": false
+    }
+   ]
+  }
+ }
+}

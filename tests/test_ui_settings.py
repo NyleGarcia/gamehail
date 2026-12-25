@@ -97,13 +97,16 @@ def test_saving_untouched_settings_changes_nothing(cfg):
     assert out["backend"] == {"mode": "persistent", "model": "opus", "effort": "medium"}
     assert out["games"] == {"override": "star-citizen"}
     assert out["overlay"] == {"enabled": True, "corner": "top-right", "width": 620,
-                              "font_size": 9, "opacity": 0.5, "hide_after_s": 20.0}
+                              "font_size": 9, "opacity": 0.5, "hide_after_s": 20.0,
+                              "card": True}
+    assert out["obs"] == {"enabled": False, "squad_only": False}
 
 
 def test_every_key_is_still_written(cfg):
     SettingsWindow(cfg).save()
     out = saved(cfg)
-    assert set(out) == {"stt", "tts", "backend", "screen", "hotkeys", "games", "overlay"}
+    assert set(out) == {"stt", "tts", "backend", "screen", "hotkeys", "games", "overlay",
+                        "obs"}
     assert set(out["tts"]) == {"enabled", "channels", "routes", "voice_model",
                                "length_scale", "peak"}
     assert set(out["tts"]["routes"]) == {"ask_voice", "ask_screen", "ask_broadcast"}
@@ -161,6 +164,13 @@ def test_changes_that_need_a_restart_say_so(cfg):
     # The overlay window still exists, so an answer can still be pinned on it.
     assert cfg.overlay.enabled is True
     assert saved(cfg)["overlay"]["enabled"] is False
+
+
+def test_the_python_engine_has_no_pages_for_obs(cfg):
+    window = SettingsWindow(cfg, LocalEngine(fake_pipeline(cfg)))
+    assert window.obs_note.isHidden()
+    window.obs_enabled.setChecked(True)
+    assert "gamehaild" in window.obs_note.text()
 
 
 def test_outputs_go_by_description_but_save_the_node_name(cfg):

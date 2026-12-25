@@ -119,6 +119,7 @@ impl Engine for Stub {
             protocol: gamehail_control::protocol::PROTOCOL,
             config: "/etc/gamehail/config.toml".to_owned(),
             warmup: Warmup::default(),
+            obs: String::new(),
         }
     }
 }

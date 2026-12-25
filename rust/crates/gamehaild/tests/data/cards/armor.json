@@ -1,0 +1,162 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "ADP Core"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "cds_legacy_armor_heavy_core_01_01_01",
+   "name": "ADP Core",
+   "id": "cf98d3f9-24d1-47b2-9cb9-f7ba09e3571f",
+   "type": "Char_Armor_Torso",
+   "subType": "Heavy",
+   "manufacturer": "CDS",
+   "unnamedTemplate": false,
+   "loot": {
+    "canLoot": true,
+    "rarity": "Common"
+   },
+   "tags": [],
+   "ammoItems": null
+  },
+  "stats": {
+   "dataset": "game-armor",
+   "collection": "armor",
+   "record": {
+    "name": "ADP Core",
+    "recordName": "EntityClassDefinition.cds_legacy_armor_heavy_core_01_01_01",
+    "id": "cf98d3f9-24d1-47b2-9cb9-f7ba09e3571f",
+    "slot": "Core",
+    "weight": "Heavy",
+    "manufacturer": "CDS",
+    "grade": 1,
+    "mass": 28.5,
+    "temperatureMin": -75,
+    "temperatureMax": 105,
+    "radiationCapacity": 26800,
+    "radiationDissipationRate": 145.8,
+    "gForceResistance": -0.5,
+    "storageMicroScu": 10500,
+    "resistanceProfile": "HeavyArmor",
+    "resistances": {
+     "physical": {
+      "multiplier": 0.6
+     },
+     "energy": {
+      "multiplier": 0.6
+     },
+     "thermal": {
+      "multiplier": 0.6
+     },
+     "biochemical": {
+      "multiplier": 0.6
+     },
+     "stun": {
+      "multiplier": 0.4
+     }
+    },
+    "impactForceResistance": 0.4,
+    "emSignature": 30
+   }
+  },
+  "crafted": {
+   "blueprint": {
+    "name": "ADP Core",
+    "record": "CraftingBlueprintRecord.BP_CRAFT_cds_legacy_armor_heavy_core_01_01_01"
+   },
+   "materials": [
+    {
+     "slot": "Armored Carapace",
+     "materials": [
+      "Ouratite"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Insulative Liner",
+     "materials": [
+      "Aslarite"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    }
+   ],
+   "stats": [
+    {
+     "stat": "damageTaken",
+     "of": [
+      "physical",
+      "energy",
+      "distortion",
+      "thermal",
+      "biochemical"
+     ],
+     "base": 0.6,
+     "q0": 0.66,
+     "q1000": 0.54,
+     "min": 0.54,
+     "max": 0.66,
+     "atMaterialLow": 0.5999,
+     "atMaterialHigh": 0.54,
+     "from": [
+      "gpp_armor_damagemitigation"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "damageTaken",
+     "of": [
+      "stun"
+     ],
+     "base": 0.4,
+     "q0": 0.49,
+     "q1000": 0.31,
+     "min": 0.31,
+     "max": 0.49,
+     "atMaterialLow": 0.3998,
+     "atMaterialHigh": 0.31,
+     "from": [
+      "gpp_armor_damagemitigation"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "temperatureMin",
+     "base": -75,
+     "q0": -75,
+     "q1000": -93,
+     "min": -93,
+     "max": -75,
+     "atMaterialLow": -75.04,
+     "atMaterialHigh": -93,
+     "from": [
+      "gpp_armor_temperaturemin"
+     ],
+     "estimated": false
+    },
+    {
+     "stat": "temperatureMax",
+     "base": 105,
+     "q0": 105,
+     "q1000": 123,
+     "min": 105,
+     "max": 123,
+     "atMaterialLow": 105.04,
+     "atMaterialHigh": 123,
+     "from": [
+      "gpp_armor_temperaturemax"
+     ],
+     "estimated": false
+    }
+   ]
+  }
+ }
+}

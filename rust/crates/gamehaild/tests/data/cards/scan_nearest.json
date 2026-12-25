@@ -1,0 +1,57 @@
+{
+ "tool": "scan_signature",
+ "args": {
+  "signature": 3333
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "signature": 3333,
+  "matches": [
+   {
+    "rocks": 1,
+    "signature": 3370,
+    "kind": "ship",
+    "tier": "Epic",
+    "names": [
+     "Ouratite"
+    ],
+    "holds": [
+     "Ouratite",
+     "Agricium"
+    ],
+    "off": -37
+   },
+   {
+    "rocks": 1,
+    "signature": 3385,
+    "kind": "ship",
+    "tier": "Epic",
+    "names": [
+     "Riccite (Ore)"
+    ],
+    "holds": [
+     "Riccite",
+     "Laranite"
+    ],
+    "off": -52
+   },
+   {
+    "rocks": 1,
+    "signature": 3400,
+    "kind": "ship",
+    "tier": "Epic",
+    "names": [
+     "Lindinium (Ore)"
+    ],
+    "holds": [
+     "Lindinium",
+     "Tungsten"
+    ],
+    "off": -67
+   }
+  ],
+  "note": "rocks x one rock's signature = the number scanned (a cluster shows the sum; that is how the scanner behaves, not a record). Several rows can fit one number",
+  "inexact": "no rock count adds up to this signature exactly: these are the closest, each `off` by that much"
+ }
+}

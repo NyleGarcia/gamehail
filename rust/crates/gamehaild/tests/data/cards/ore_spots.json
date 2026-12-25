@@ -1,0 +1,47 @@
+{
+ "tool": "where_mined",
+ "args": {
+  "ore": "Carinite"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "ore": "minableelement_groundvehicle_carinite",
+    "name": "Carinite",
+    "belts": {
+     "total": 0,
+     "rows": []
+    },
+    "spots": {
+     "total": 1,
+     "rows": [
+      {
+       "area": "caves: loot caves unoccupied sand stanton orbageddon",
+       "place": null,
+       "rock": "MineableRock_GroundVehicle_Carinite_small",
+       "slotShare": 0.5,
+       "slots": 1,
+       "slotsTotal": 3
+      }
+     ]
+    },
+    "quality": {
+     "resource": "ResourceType.Carinite",
+     "name": "Carinite",
+     "tier": "FPSMineable",
+     "range": {
+      "min": 501,
+      "max": 1000,
+      "mean": 203,
+      "stddev": 270
+     },
+     "overrides": []
+    }
+   }
+  ],
+  "note": "belt spawnShare is a weight comparable only between rows of one kind; spots are loot areas whose slots can place the rock; quality steps are the values the game shows, with shares estimated from a normal curve cut to min-max"
+ }
+}

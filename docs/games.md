@@ -214,6 +214,9 @@ questions and `ctl ask --channel` alike. Others hear a channel that is switched 
 - is used by *Ask for the squad* but not by *Ask*, or
 - shares its output with one of those.
 
+Viewers of a stream count as others too, even with `knowledge_for_squad` on: see
+[what your viewers can see](cards.md#what-your-viewers-can-see).
+
 What a mixer or voice app does with other outputs cannot be seen from here. If your own output is also
 sent to voice chat, call that channel `squad`.
 

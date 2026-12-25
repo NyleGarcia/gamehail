@@ -1,0 +1,51 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "MedPen"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "crlf_consumable_healing_01",
+   "name": "MedPen (Hemozal)",
+   "id": "7d50411f-088c-4c99-b85a-a6eaf95504c3",
+   "type": "FPS_Consumable",
+   "subType": "MedPack",
+   "manufacturer": "CRLF",
+   "unnamedTemplate": false,
+   "loot": {
+    "canLoot": true,
+    "rarity": "Common"
+   },
+   "tags": [],
+   "ammoItems": null
+  },
+  "stats": {
+   "dataset": "game-consumables",
+   "collection": "consumables",
+   "record": {
+    "name": "MedPen (Hemozal)",
+    "recordName": "EntityClassDefinition.crlf_consumable_healing_01",
+    "id": "7d50411f-088c-4c99-b85a-a6eaf95504c3",
+    "itemType": "FPS_Consumable",
+    "subType": "MedPack",
+    "volumeMicroScu": 30,
+    "contents": [
+     {
+      "subtype": "Coagulant",
+      "type": "Medical",
+      "ratio": 1
+     }
+    ],
+    "health": 112.5,
+    "stats": {
+     "BloodDrugLevel": 30
+    },
+    "oneShot": true,
+    "discardWhenConsumed": true
+   }
+  }
+ }
+}

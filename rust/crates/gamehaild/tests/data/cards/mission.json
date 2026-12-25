@@ -1,0 +1,98 @@
+{
+ "tool": "mission",
+ "args": {
+  "query": "Clear the Board"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "missions": {
+   "total": 0,
+   "rows": []
+  },
+  "contracts": {
+   "total": 1,
+   "rows": [
+    {
+     "contract": "CB_MG_R_Eckhart_LocateMultiChain-KillHVT_Multi_M",
+     "missions": [
+      "Clear the Board"
+     ],
+     "blueprints": [
+      {
+       "name": "Model-K2 \"Adder Camo\" Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 \"Copse Camo\" Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 \"Dark Gray\" Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 \"Dark Matter\" Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 \"Dire Camo\" Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 \"Metallic Gray\" Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 \"Red and Black\" Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 Rifle Battery (40 cap)",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      },
+      {
+       "name": "Model-K2 \"Urban Camo\" Rifle",
+       "pool": "BP_MISSIONREWARD_NYX_Missionboard_37",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 10
+      }
+     ],
+     "items": []
+    }
+   ]
+  }
+ }
+}

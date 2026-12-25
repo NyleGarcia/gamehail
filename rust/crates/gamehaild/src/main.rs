@@ -9,7 +9,7 @@
 //!                |stop-speaking|unpin|reload|quit|devices|mic-test|say|stop-sample
 //!                |prompt|try|stop-trying>
 //!               [ARG...] [--route R] [--channel C]... [--socket PATH] [--json]
-//! gamehaild events [--ui overlay|tray] [--events key,level,changed] [--socket PATH]
+//! gamehaild events [--ui overlay|tray] [--events key,level,changed,card] [--socket PATH]
 //!                                           print the subscribe stream, one JSON per line
 //! gamehaild games | channels | devices      what `gamehail games` / `channels` / `devices` print
 //! ```
@@ -178,6 +178,7 @@ enum ExtraEvent {
     Key,
     Level,
     Changed,
+    Card,
 }
 
 #[derive(Args)]
@@ -443,6 +444,7 @@ fn run(
         }
     };
     pipeline.start_hotkeys();
+    pipeline.start_pages();
     if !no_warmup {
         pipeline.warmup();
     }
@@ -789,6 +791,7 @@ fn dispatch(command: Sub) -> Result<ExitCode> {
                         ExtraEvent::Key => EventKind::Key,
                         ExtraEvent::Level => EventKind::Level,
                         ExtraEvent::Changed => EventKind::Changed,
+                        ExtraEvent::Card => EventKind::Card,
                     })
                     .collect(),
             };

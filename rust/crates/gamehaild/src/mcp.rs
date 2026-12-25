@@ -207,7 +207,16 @@ impl<'a> Hosted<'a> {
 
     /// One tool call without arguments: its `result`, or `None` for an error reply.
     pub fn call(&mut self, tool: &str) -> Result<Option<Value>, HostedError> {
-        let params = json!({"name": tool, "arguments": {}});
+        self.call_with(tool, &json!({}))
+    }
+
+    /// One tool call: its `result`, or `None` for an error reply.
+    pub fn call_with(
+        &mut self,
+        tool: &str,
+        arguments: &Value,
+    ) -> Result<Option<Value>, HostedError> {
+        let params = json!({"name": tool, "arguments": arguments});
         let call = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params});
         Ok(self.post(&call)?.get("result").cloned())
     }

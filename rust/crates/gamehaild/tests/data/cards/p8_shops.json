@@ -1,0 +1,24 @@
+{
+ "tool": "where_to_buy",
+ "args": {
+  "item": "P8-AR Rifle"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "item": {
+     "key": "behr_rifle_ballistic_02_civilian",
+     "name": "P8-AR Rifle"
+    },
+    "shops": {
+     "total": 0,
+     "rows": []
+    }
+   }
+  ],
+  "source": "UEX (player-reported), not game files"
+ }
+}

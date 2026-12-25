@@ -698,3 +698,55 @@ fn games_and_channels_print_what_python_prints() {
         assert_eq!(lines(&ours), lines(&theirs), "{args:?}");
     }
 }
+
+#[test]
+fn the_card_reaches_a_late_subscriber_and_the_page() {
+    use std::io::{Read, Write};
+    let home = Home::new();
+    let config = home.path("config/gamehail/config.toml");
+    let written = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        format!("{written}\n[obs]\nenabled = true\nport = 0\n"),
+    )
+    .unwrap();
+    let rock = json!({"rocks": 1, "signature": 3170, "names": ["Quantainium (Raw)"]});
+    let found = json!({"build": "5.0.205.1", "signature": 3170, "matches": [rock]}).to_string();
+    let lookup = json!({"type": "assistant", "message": {"content": [{"type": "tool_use",
+        "id": "t0", "name": "mcp__codex__scan_signature", "input": {"signature": 3170}}]}});
+    let result = json!({"type": "user", "message": {"content": [{"type": "tool_result",
+        "tool_use_id": "t0", "content": found}]}});
+    let done = common::result("");
+    let turn = json!([init(), lookup, result, text("Quantainium."), done]);
+    home.claude.plan(json!([[turn]]));
+    let _daemon = home.start(&["--no-warmup"]);
+    let url = home.send(&Ask::Status)["obs"].as_str().unwrap().to_owned();
+    home.send(&Ask::Ask {
+        text: "what is 3170".to_owned(),
+        route: None,
+        channels: None,
+    });
+    eventually("the answer", || {
+        let status = home.send(&Ask::Status);
+        status["state"] == "idle" && status["answer"] == "Quantainium."
+    });
+    // As `gamehaild events --events card` sees it.
+    let first = home.attach(Surface::None).next_event().unwrap().unwrap();
+    assert_eq!(first.kind, EventKind::Card);
+    let card: Value = serde_json::from_str(&first.payload).unwrap();
+    assert_eq!(card["name"], "Quantainium (Raw)");
+
+    let host = url.strip_prefix("http://").unwrap();
+    let mut page = std::net::TcpStream::connect(host).unwrap();
+    page.set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(page, "GET /events HTTP/1.1\r\nHost: {host}\r\n\r\n").unwrap();
+    let mut told = String::new();
+    while !told.contains("Quantainium.") {
+        let mut some = [0; 4096];
+        let read = page.read(&mut some).unwrap();
+        assert!(read > 0, "{told}");
+        told.push_str(&String::from_utf8_lossy(&some[..read]));
+    }
+    assert!(told.contains("what is 3170") && told.contains("Quantainium (Raw)"));
+}

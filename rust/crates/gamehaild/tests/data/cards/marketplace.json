@@ -1,0 +1,119 @@
+{
+ "tool": "uex_marketplace",
+ "args": {
+  "item": "Pure Carinite"
+ },
+ "result": {
+  "item": "Carinite (Pure)",
+  "operation": "sell",
+  "currency": "aUEC",
+  "soldOutDays": 90,
+  "prices": [
+   {
+    "unit": "unit",
+    "open": {
+     "count": 58,
+     "lowest": 14000000,
+     "median": 17500000,
+     "highest": 25000000
+    },
+    "soldOut": {
+     "count": 36,
+     "lowest": 11000000,
+     "median": 16000000,
+     "highest": 30000000,
+     "withoutPrice": 1
+    }
+   },
+   {
+    "unit": "set",
+    "open": {
+     "count": 1,
+     "lowest": 60000000,
+     "median": 60000000,
+     "highest": 60000000
+    },
+    "soldOut": {
+     "count": 0
+    }
+   }
+  ],
+  "notes": [
+   "asking prices of players on UEX's marketplace, not confirmed sales; sold-out offers are closer to what was paid"
+  ],
+  "listings": {
+   "total": 59,
+   "rows": [
+    {
+     "unit": "unit",
+     "added": "2026-11-29",
+     "price": 14000000,
+     "inStock": 1,
+     "location": "Landing Services - New Babbage"
+    },
+    {
+     "unit": "unit",
+     "added": "2026-12-25",
+     "price": 15000000,
+     "inStock": 5
+    },
+    {
+     "unit": "unit",
+     "added": "2026-12-08",
+     "price": 15000000,
+     "inStock": 2
+    },
+    {
+     "unit": "unit",
+     "added": "2026-11-29",
+     "price": 15000000,
+     "inStock": 4
+    },
+    {
+     "unit": "unit",
+     "added": "2026-11-28",
+     "price": 15000000,
+     "inStock": 2,
+     "location": "Admin - Seraphim"
+    },
+    {
+     "unit": "unit",
+     "added": "2026-11-19",
+     "price": 15000000,
+     "inStock": 4
+    },
+    {
+     "unit": "unit",
+     "added": "2026-11-09",
+     "price": 15000000,
+     "inStock": 4,
+     "location": "Seraphim Station"
+    },
+    {
+     "unit": "unit",
+     "added": "2026-12-25",
+     "price": 16000000,
+     "inStock": 2,
+     "location": "Landing Services - Everus Harbor"
+    },
+    {
+     "unit": "unit",
+     "added": "2026-12-19",
+     "price": 16000000,
+     "quality": 1,
+     "inStock": 6,
+     "location": "Admin - Seraphim"
+    },
+    {
+     "unit": "unit",
+     "added": "2026-12-10",
+     "price": 16000000,
+     "inStock": 17,
+     "location": "Landing Services - Orison"
+    }
+   ],
+   "nextCursor": "10"
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

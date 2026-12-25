@@ -1,0 +1,39 @@
+{
+ "tool": "where_to_buy",
+ "args": {
+  "item": "Coda Pistl"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "item": {
+     "key": "ksar_pistol_ballistic_01",
+     "name": "Coda Pistol"
+    },
+    "shops": {
+     "total": 0,
+     "rows": []
+    }
+   }
+  ],
+  "source": "UEX (player-reported), not game files",
+  "inexact": {
+   "asked": "Coda Pistl",
+   "used": {
+    "key": "ksar_pistol_ballistic_01",
+    "name": "Coda Pistol"
+   },
+   "others": [
+    {
+     "key": "ksar_pistol_ballistic_01_spc",
+     "name": "Coda Pistol (Modified)",
+     "kind": "item"
+    }
+   ],
+   "note": "no item or ship named \"Coda Pistl\"; this answer is about the closest match, Coda Pistol (ksar_pistol_ballistic_01). If that is not the one meant, use one of `others` or the search tool."
+  }
+ }
+}

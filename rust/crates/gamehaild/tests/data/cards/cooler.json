@@ -1,0 +1,119 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "Bracer"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "COOL_AEGS_S01_Bracer_SCItem",
+   "name": "Bracer",
+   "id": "4ec3037b-4b6f-4837-b00d-cd9b4836a82a",
+   "type": "Cooler",
+   "subType": null,
+   "manufacturer": "AEGS",
+   "unnamedTemplate": false,
+   "loot": {},
+   "tags": [],
+   "ammoItems": null
+  },
+  "stats": {
+   "dataset": "game-ship-components",
+   "collection": "coolers",
+   "record": {
+    "name": "Bracer",
+    "nameKey": "item_NameCOOL_AEGS_S01_Bracer",
+    "descriptionKey": "item_DescCOOL_AEGS_S01_Bracer",
+    "recordName": "EntityClassDefinition.COOL_AEGS_S01_Bracer_SCItem",
+    "id": "4ec3037b-4b6f-4837-b00d-cd9b4836a82a",
+    "category": "coolers",
+    "type": "Cooler",
+    "size": 1,
+    "grade": 3,
+    "manufacturer": "AEGS",
+    "power": 3,
+    "em": 1490,
+    "ir": 7260,
+    "health": 180,
+    "mass": 210,
+    "distortionMax": 2700,
+    "volume": 84000,
+    "stats": {
+     "coolantOutput": 34
+    },
+    "powerPriority": 30,
+    "powerMin": 0.3333333
+   }
+  },
+  "crafted": {
+   "blueprint": {
+    "name": "Bracer",
+    "record": "CraftingBlueprintRecord.BP_CRAFT_COOL_AEGS_S01_Bracer_SCItem"
+   },
+   "materials": [
+    {
+     "slot": "Shell",
+     "materials": [
+      "Borase"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Coolant",
+     "materials": [
+      "Pressurized_Ice"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Pump Impeller",
+     "materials": [
+      "Agricium"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    }
+   ],
+   "stats": [
+    {
+     "stat": "coolantOutput",
+     "base": 34,
+     "q0": 27.46,
+     "q1000": 41.06,
+     "min": 27.46,
+     "max": 41.06,
+     "atMaterialLow": 34,
+     "atMaterialHigh": 41.06,
+     "from": [
+      "gpp_itemresource_coolantgeneration"
+     ],
+     "estimated": true
+    },
+    {
+     "stat": "health",
+     "base": 180,
+     "q0": 144,
+     "q1000": 216,
+     "min": 144,
+     "max": 216,
+     "atMaterialLow": 180,
+     "atMaterialHigh": 216,
+     "from": [
+      "gpp_health_maxhealth"
+     ],
+     "estimated": false
+    }
+   ]
+  }
+ }
+}

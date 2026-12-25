@@ -51,6 +51,10 @@
 //! {"cmd": "try", "stop": true}                -> {"ok": true}
 //! ```
 //!
+//! The info card (`docs/cards.md`): `card` is one more kind for `subscribe.events`, and such a
+//! stream begins with the card that is up, if one is. An event about an answer may carry
+//! `"private": true` or `"squad": true` beside its payload.
+//!
 //! Sent to the Python daemon, each new `cmd` is answered `unknown cmd '...'` and does
 //! nothing; `cancel` with `speech_only` is an ordinary cancel there (the overlay hides too).
 //!
@@ -712,6 +716,10 @@ pub struct Status {
     /// How loading the speech models went. The socket answers before they are loaded.
     #[serde(default)]
     pub warmup: Warmup,
+    /// Where the pages for OBS are served, `http://127.0.0.1:47811`; `failed: <why>` when they
+    /// should be and cannot; `""` when they are off.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub obs: String,
 }
 
 /// Each is `loading`, `ready` or `failed: <why>`, and says how it went at the start only.
@@ -834,7 +842,7 @@ pub enum EventKind {
     /// Show the overlay empty so it can be dragged.
     MoveOverlay,
     /// Payload: `{"question": ..., "answer": ...}` as a JSON string, or `""` when there is
-    /// no answer yet.
+    /// no answer yet. With `"card"`, a card as in [`Card`](Self::Card), when it had one.
     ShowLast,
     /// The daemon is shutting down. Payload `user`: someone asked for all of gamehail to
     /// quit (`quit`), so a UI exits too. Payload `""`, or the stream just ending: the
@@ -853,12 +861,19 @@ pub enum EventKind {
     Level,
     /// Something `status` reports has changed without an event of its own; the payload
     /// says what: `config` (a `reload` was applied), `muted`, `game`. Ask `status` again.
+    /// `private` is for whatever shows answers to others: the current one turned out to be
+    /// for the user alone, as the event's own mark says.
     Changed,
+    /// The info card of the current answer: payload a [`Card`](crate::card::Card) as a JSON
+    /// string, or `""` when the answer is about nothing that has one. Every question brings at
+    /// least one, before its closing `answer`; until then the card before it stands. The same
+    /// card (same `id`) may come again, filled in further, also after the answer has ended.
+    Card,
 }
 
 impl EventKind {
     /// The kinds a subscriber has to ask for.
-    pub const EXTRA: [Self; 3] = [Self::Key, Self::Level, Self::Changed];
+    pub const EXTRA: [Self; 4] = [Self::Key, Self::Level, Self::Changed, Self::Card];
 
     /// The wire name.
     pub fn as_str(self) -> &'static str {
@@ -873,6 +888,7 @@ impl EventKind {
             Self::Key => "key",
             Self::Level => "level",
             Self::Changed => "changed",
+            Self::Card => "card",
         }
     }
 
@@ -888,6 +904,12 @@ impl EventKind {
 pub struct Event {
     pub kind: EventKind,
     pub payload: String,
+    /// This is of an answer for the user's own eyes: nothing others can see may show it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
+    /// This is of an answer that is also spoken to the squad.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub squad: bool,
 }
 
 impl Event {
@@ -895,6 +917,8 @@ impl Event {
         Self {
             kind,
             payload: payload.into(),
+            private: false,
+            squad: false,
         }
     }
 }
@@ -1145,6 +1169,7 @@ mod tests {
             (EventKind::Key, "key"),
             (EventKind::Level, "level"),
             (EventKind::Changed, "changed"),
+            (EventKind::Card, "card"),
         ] {
             assert_eq!(kind.as_str(), name);
             assert_eq!(
@@ -1152,5 +1177,12 @@ mod tests {
                 format!(r#"{{"kind":"{name}","payload":"x"}}"#)
             );
         }
+        let private = Event {
+            private: true,
+            ..Event::new(EventKind::Append, "x")
+        };
+        let line = r#"{"kind":"append","payload":"x","private":true}"#;
+        assert_eq!(serde_json::to_string(&private).unwrap(), line);
+        assert_eq!(serde_json::from_str::<Event>(line).unwrap(), private);
     }
 }

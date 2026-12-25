@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>gamehail</title>
+<style>
+/* The colours are those of the overlay (src/gamehail/ui/theme.py), and the card is the one it
+   draws in the game (src/gamehail/ui/infocard.py): change both. Every size is in rem, and the
+   root's size is the one thing that `scale` changes. */
+:root {
+  --panel: #080d18f0; --line: #24324a; --edge: #35597f;
+  --text: #eef3fb; --quiet: #b9c6da; --accent: #7cc8ff;
+  --better: #7fe3a1; --price: #ffc45c; --old: #ff9a90;
+  --common: #eef3fb; --uncommon: #7fe3a1; --rare: #7cc8ff; --epic: #cda6ff; --legendary: #ffb45e;
+}
+* { box-sizing: border-box; margin: 0; }
+html, body { background: transparent; height: 100%; overflow: hidden; }
+body {
+  color: var(--text); font: 1rem/1.38 "Noto Sans", "Inter", "Segoe UI", system-ui, sans-serif;
+  display: flex; flex-direction: column; gap: .8rem; padding: .5rem;
+  font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+body.right { align-items: flex-end; }
+body.center { align-items: center; }
+body.bottom { justify-content: flex-end; }
+section {
+  max-width: 100%; background: var(--panel); border: 1px solid var(--line);
+  border-radius: .6rem; transition: opacity .25s; flex: none;
+}
+section[hidden] { display: none; }
+section.going { opacity: 0; }
+#answer { width: 34rem; border-color: var(--edge); padding: .7rem 1rem .8rem; }
+#question { color: var(--quiet); font-size: .84rem; margin-bottom: .1rem; }
+#text { font-size: 1.1rem; white-space: pre-wrap; }
+/* The tier's line lies inside the dark edge, or white would be lost on a bright scene. */
+#card {
+  width: 23rem; padding: .8rem 1rem .75rem;
+  background: linear-gradient(var(--tier) 0 0) top / 100% 2px no-repeat padding-box, var(--panel);
+}
+#card.wide { width: 28rem; }
+h1, .small, .row, .detail { text-wrap: balance; }
+h1 { font-size: 1.3rem; font-weight: 700; line-height: 1.22; color: var(--name); }
+.pair { display: flex; justify-content: space-between; gap: .8rem; }
+.pair > :last-child { text-align: right; }
+.pair > :first-child { flex: 0 1 auto; }
+.pair.small > :last-child { flex: none; max-width: 50%; }
+.soft { color: var(--quiet); }
+.small { color: var(--quiet); font-size: .86rem; }
+.near { color: var(--price); font-size: .86rem; }
+hr { border: 0; height: 1px; background: var(--line); margin: .6rem 0; }
+.figures { flex-wrap: wrap; row-gap: 0; }
+.figure { font-size: 1.5rem; font-weight: 700; line-height: 1.2; }
+.figure .unit { font-size: .84rem; font-weight: 600; color: var(--quiet); white-space: nowrap; }
+.detail { color: var(--quiet); font-size: .84rem; line-height: 1.3; }
+.row { padding: .06rem 0; }
+.row .soft { flex-shrink: 0; max-width: 45%; }
+.better { color: var(--better); } .price { color: var(--price); } .old { color: var(--old); }
+table { width: 100%; border-collapse: collapse; }
+td, th { padding: .08rem 0 .08rem .7rem; text-align: right; font-weight: 400; vertical-align: top; }
+td:first-child, th:first-child { padding-left: 0; text-align: left; color: var(--quiet); }
+th { vertical-align: bottom; color: var(--text); font-weight: 600; font-size: .9rem; }
+.foot { color: var(--quiet); font-size: .8rem; }
+/* theme=off: only the text, with an edge that holds on any background. */
+.plain { --quiet: #eef3fb; font-weight: 600; -webkit-text-stroke: .2em #05080f; paint-order: stroke fill; }
+.plain #answer, .plain #card { background: none; border: 0; padding: 0; }
+.plain hr { background: none; margin: .25rem 0; }
+</style>
+<body>
+<section id="answer" hidden><div id="question"></div><div id="text"></div></section>
+<section id="card" hidden></section>
+<script nonce="{{nonce}}">
+"use strict";
+(() => {
+  const VERSION = "{{version}}";
+  const options = new URLSearchParams(location.search);
+  const number = (name, usual, least, most) => {
+    const text = options.get(name), value = Number(text);
+    return text === null || text === "" || !Number.isFinite(value) ? usual
+      : Math.min(most, Math.max(least, value));
+  };
+  const path = location.pathname;
+  const shows = { answer: path !== "/card", card: path !== "/answer" };
+  const stay = number("seconds", 20, 0, 3600) * 1000;
+  document.documentElement.style.fontSize = 20 * number("scale", 1, .3, 6) + "px";
+  for (const [name, known] of [["side", ["right", "center"]], ["edge", ["bottom"]]])
+    if (known.includes(options.get(name))) document.body.classList.add(options.get(name));
+  if (options.get("theme") === "off") document.body.classList.add("plain");
+
+  const el = (id) => document.getElementById(id);
+  // All text goes in through here, as text.
+  const make = (tag, kind, ...inside) => {
+    const node = document.createElement(tag);
+    if (kind) node.className = kind;
+    node.append(...inside.filter((part) => part !== null && part !== ""));
+    return node;
+  };
+  const list = (value) => (Array.isArray(value) ? value : []);
+  const text = (value) => (typeof value === "string" ? value : "");
+  const TONES = ["better", "price", "old"];
+  const TIERS = ["common", "uncommon", "rare", "epic", "legendary"];
+  const tone = (value) => (TONES.includes(value) ? value : "");
+
+  function drawCard(card) {
+    const box = el("card"), parts = [];
+    const tier = TIERS.includes(card.tier) ? card.tier : "accent";
+    box.style.setProperty("--tier", `var(--${tier})`);
+    box.style.setProperty("--name", tier === "accent" ? "var(--text)" : `var(--${tier})`);
+    const columns = list(card.columns).map(text);
+    box.classList.toggle("wide", columns.length > 2);
+    parts.push(make("h1", "", text(card.name)));
+    const subtitle = text(card.subtitle), aside = text(card.aside);
+    const rarity = tier === "accent" ? "" : tier[0].toUpperCase() + tier.slice(1);
+    if (subtitle || aside || rarity)
+      parts.push(make("div", "pair small", make("span", "", subtitle),
+        make("span", "", aside || rarity)));
+    if (aside && rarity) parts.push(make("div", "small", rarity));
+    if (text(card.nearest_to))
+      parts.push(make("div", "near", `Nearest match for “${text(card.nearest_to)}”`));
+
+    const figures = list(card.figures);
+    if (figures.length) parts.push(make("hr"));
+    let pair = null;
+    for (const figure of figures) {
+      const value = text(figure.value), label = text(figure.label), detail = text(figure.detail);
+      if (detail) {
+        pair = null;
+        parts.push(make("div", "pair", make("span", "soft", label),
+          make("span", "figure " + tone(figure.tone), value)));
+        parts.push(make("div", "pair", make("span"), make("span", "detail", detail)));
+      } else {
+        if (!pair) parts.push(pair = make("div", "pair figures"));
+        pair.append(make("span", "figure " + tone(figure.tone), value, " ",
+          make("span", "unit", label)));
+      }
+    }
+
+    if (figures.length) parts.at(-1).style.paddingBottom = ".15rem";
+    if (columns.length) {
+      parts.push(make("hr"));
+      const table = make("table", "", make("tr", "", make("th"),
+        ...columns.map((name) => make("th", "", name))));
+      for (const row of list(card.rows))
+        table.append(make("tr", "", make("td", "", text(row.label)),
+          ...columns.map((_, i) => make("td", "", text(list(row.values)[i]) || "–"))));
+      parts.push(table);
+    } else {
+      let group = null;
+      for (const row of list(card.rows)) {
+        if (row.group !== group && !(group === null && figures.length && row.group === "stats"))
+          parts.push(make("hr"));
+        group = row.group;
+        const value = make("span", tone(row.tone), text(row.value));
+        const to = text(row.to) && make("span", "better", " → " + text(row.to));
+        const detail = text(row.detail) && make("div", "detail", text(row.detail));
+        parts.push(make("div", "pair row", make("span", "soft", text(row.label)),
+          make("div", "", value, to, detail)));
+      }
+    }
+    const foot = [...list(card.notes).map(text), text(card.footer)].filter(Boolean);
+    if (foot.length) parts.push(make("hr"), ...foot.map((line) => make("div", "foot", line)));
+    box.replaceChildren(...parts);
+  }
+
+  let leaving = 0, gone = 0;
+  function put(id, shown) {
+    const box = el(id);
+    box.classList.remove("going");
+    box.hidden = !shown;
+  }
+  function clear() {
+    // At once: this is also what a cancel does.
+    clearTimeout(leaving); clearTimeout(gone);
+    for (const id of ["answer", "card"]) put(id, false);
+    el("question").textContent = el("text").textContent = "";
+    el("card").replaceChildren();
+  }
+  function leave() {
+    for (const id of ["answer", "card"]) el(id).classList.add("going");
+    gone = setTimeout(clear, 300);
+  }
+  function draw(scene) {
+    clearTimeout(leaving); clearTimeout(gone);
+    if (!scene) return clear();
+    // An answer that never ends (the engine went away) does not stay either.
+    const left = scene.pinned || !stay ? Infinity
+      : stay + (scene.done ? 0 : 15000) - Math.max(0, Number(scene.age) || 0);
+    if (left <= 0) return clear();
+    if (shows.answer) {
+      const question = options.get("question") === "off" ? "" : text(scene.question);
+      el("question").textContent = question;
+      el("question").hidden = !question;
+      el("text").textContent = text(scene.answer).trim();
+      put("answer", true);
+    }
+    if (shows.card) {
+      if (scene.card) drawCard(scene.card);
+      put("card", Boolean(scene.card));
+    }
+    if (left !== Infinity) leaving = setTimeout(leave, left);
+  }
+
+  // Reconnecting is done here: a browser gives up on its own after some kinds of failure.
+  let wait = 500;
+  const only = options.get("only") === "squad" ? "?only=squad" : "";
+  (function connect() {
+    const events = new EventSource("/events" + only);
+    events.onmessage = (event) => {
+      wait = 500;
+      const told = JSON.parse(event.data);
+      if (told.page !== VERSION) return location.reload();
+      draw(told.scene);
+    };
+    events.onerror = () => {
+      events.close();
+      setTimeout(connect, wait);
+      wait = Math.min(wait * 2, 5000);
+    };
+  })();
+})();
+</script>
+</body>
+</html>

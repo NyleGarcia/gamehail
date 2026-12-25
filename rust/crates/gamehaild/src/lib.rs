@@ -12,12 +12,15 @@ use std::{
 pub mod advanced;
 pub mod backend;
 pub mod bridge;
+pub mod card;
+pub mod cards;
 pub mod drafts;
 pub mod hotkeys;
 pub mod lab;
 pub mod mcp;
 pub mod names;
 pub mod notes;
+pub mod obs;
 pub mod outputs;
 pub mod pipeline;
 pub mod prewarm;

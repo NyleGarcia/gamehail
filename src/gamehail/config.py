@@ -155,6 +155,7 @@ class OverlayConfig:
     font_size: int = 15
     opacity: float = 0.92
     hide_after_s: float = 20.0
+    card: bool = True  # the info card under an answer (gamehaild only, see docs/cards.md)
 
 
 @dataclass
@@ -170,6 +171,16 @@ class GamesConfig:
 class UiConfig:
     tray: bool = True
     show_answers_in_tray: bool = True
+
+
+@dataclass
+class ObsConfig:
+    """Pages for OBS, served by gamehaild (docs/cards.md). Nothing here acts on it; the
+    settings window writes it. The address in use is `Status.obs`."""
+
+    enabled: bool = False
+    port: int = 47811
+    squad_only: bool = False  # only answers that were also spoken to the squad
 
 
 @dataclass
@@ -194,6 +205,7 @@ class Config:
     screen: ScreenConfig = field(default_factory=ScreenConfig)
     overlay: OverlayConfig = field(default_factory=OverlayConfig)
     ui: UiConfig = field(default_factory=UiConfig)
+    obs: ObsConfig = field(default_factory=ObsConfig)
     games: GamesConfig = field(default_factory=GamesConfig)
     lab: LabConfig = field(default_factory=LabConfig)
     # Game id -> the player's additions, as written: `advanced.Advanced.parse` reads them.
@@ -293,7 +305,7 @@ def load(path: Path | None = None, profile: str | None = None) -> Config:
     cfg = Config(path=path, profile=profile)
     for layer in layers:
         for section in ("backend", "hotkeys", "stt", "tts", "screen", "overlay", "ui",
-                        "games", "lab"):
+                        "games", "lab", "obs"):
             if section in layer:
                 setattr(cfg, section, _merge(getattr(cfg, section), _coerce(section, layer[section])))
         _add_advanced(cfg.advanced, layer)

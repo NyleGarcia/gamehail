@@ -58,8 +58,12 @@ pub struct ToolCall {
 pub struct Chunk {
     pub text: String,
     pub last: bool,
-    /// On the last chunk: the turn's successful MCP calls, oldest first.
+    /// The MCP calls that have worked since the chunk before, oldest first: those an answer
+    /// was made from come with its first words. Each comes once.
     pub calls: Vec<ToolCall>,
+    /// It comes from a conversation that has the player's notes, or had them for an earlier
+    /// turn, whether or not it opened one.
+    pub notes: bool,
 }
 
 /// Why a backend could not be used at all. Failures *during* a turn are not errors: they
@@ -277,7 +281,7 @@ impl TurnParser {
         (Some(event), step)
     }
 
-    /// The MCP calls that have worked in this turn, oldest first.
+    /// The MCP calls that have worked and were not handed over yet, oldest first.
     pub fn take_calls(&mut self) -> Vec<ToolCall> {
         std::mem::take(&mut self.log.calls)
     }
@@ -294,6 +298,8 @@ impl TurnParser {
                     self.streamed = true;
                     return Step::Chunk(Chunk {
                         text: text.to_owned(),
+                        last: false,
+                        calls: self.take_calls(),
                         ..Chunk::default()
                     });
                 }
@@ -312,6 +318,7 @@ impl TurnParser {
                     text,
                     last: true,
                     calls: self.take_calls(),
+                    ..Chunk::default()
                 })
             }
             _ => Step::Skip,
@@ -319,7 +326,7 @@ impl TurnParser {
     }
 }
 
-/// Keeps a turn's successful MCP calls (`_CallLog`), for Open Lab Page.
+/// Keeps a turn's successful MCP calls (`_CallLog`), for Open Lab Page and the info card.
 #[derive(Debug, Default)]
 struct CallLog {
     /// tool_use id -> name and arguments, until the result arrives.
@@ -745,6 +752,7 @@ impl Oneshot {
         if aloud && start.notes {
             return Err(BackendError::NotesPrivate);
         }
+        let notes = start.notes;
         let session = ["--session-id".to_owned(), uuid::Uuid::new_v4().to_string()];
         start.argv.extend(session);
         start.argv.push(compose(prompt, images));
@@ -758,7 +766,8 @@ impl Oneshot {
             slot.process = Some(process);
             lines
         };
-        read_turn(&lines, self.session.timeout(), |_, _| None, on_chunk);
+        let mut on_chunk = |chunk| on_chunk(Chunk { notes, ..chunk });
+        read_turn(&lines, self.session.timeout(), |_, _| None, &mut on_chunk);
         self.session.stop();
         Ok(())
     }
@@ -962,6 +971,8 @@ impl Persistent {
         turns.count += 1;
         // With a fallback to turn to, a server that is down is worth knowing at once.
         let swappable = self.has_fallback() && !turns.on_fallback;
+        let notes = turns.notes;
+        let mut on_chunk = |chunk| on_chunk(Chunk { notes, ..chunk });
         let Turns { lines, stale, .. } = turns;
         let lines = lines.as_ref().ok_or(BackendError::Closed)?; // set by send
         let mut watch = McpWatch::new();
@@ -979,7 +990,7 @@ impl Persistent {
             // down, and a second child would fail the same way.
             ((reused || swappable) && may_retry && !streamed).then_some(reason)
         };
-        match read_turn(lines, self.session.timeout(), on_event, on_chunk) {
+        match read_turn(lines, self.session.timeout(), on_event, &mut on_chunk) {
             TurnEnd::Done => Ok(None),
             TurnEnd::Abandoned(reason) => Ok(Some(reason)),
             TurnEnd::TimedOut => {

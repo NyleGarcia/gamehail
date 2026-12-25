@@ -1,0 +1,28 @@
+{
+ "tool": "scan_signature",
+ "args": {
+  "signature": 7170
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "signature": 7170,
+  "matches": [
+   {
+    "rocks": 2,
+    "signature": 3585,
+    "kind": "ship",
+    "tier": "Rare",
+    "names": [
+     "Gold (Ore)"
+    ],
+    "holds": [
+     "Gold",
+     "Bexalite",
+     "Borase"
+    ]
+   }
+  ],
+  "note": "rocks x one rock's signature = the number scanned (a cluster shows the sum; that is how the scanner behaves, not a record). Several rows can fit one number"
+ }
+}

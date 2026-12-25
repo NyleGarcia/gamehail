@@ -303,6 +303,29 @@ def test_saving_writes_the_file_and_tells_the_engine(window, tmp_path):
     pump(lambda: ui.overlay.cfg.font_size == 22)
 
 
+def test_the_card_and_the_pages_for_obs(window, tmp_path):
+    window, ui, fake = window
+    assert not window.obs_squad_only.isEnabled() and window.obs_note.isHidden()
+    window.overlay_card.setChecked(False)
+    window.obs_enabled.setChecked(True)
+    window.obs_squad_only.setChecked(True)
+    fake.state["obs"] = "failed: port 47811 is used by another program"
+    window.save()
+    pump(lambda: not window.obs_note.isHidden())
+    assert "Port 47811 is used by another program." in window.obs_note.text()
+    saved = tomllib.loads((tmp_path / "config.local.toml").read_text())
+    assert saved["obs"] == {"enabled": True, "squad_only": True}
+    pump(lambda: ui.overlay.cfg.card is False)
+
+    # Another port, set in the file.
+    fake.state["obs"] = "http://127.0.0.1:5000"
+    window.save()
+    pump(window.obs_note.isHidden)
+    window.obs_copy["all"].click()
+    assert QtWidgets.QApplication.clipboard().text() == "http://127.0.0.1:5000/all"
+    assert window.obs_copy["all"].text() == "Copied"
+
+
 def test_saving_without_an_engine_still_saves_and_shows(window, tmp_path):
     window, ui, fake = window
     fake.stop()

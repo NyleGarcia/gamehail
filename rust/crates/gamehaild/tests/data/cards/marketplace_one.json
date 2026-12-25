@@ -1,0 +1,42 @@
+{
+ "tool": "uex_marketplace",
+ "args": {
+  "item": "Pyro RYT Multi-Tool"
+ },
+ "result": {
+  "item": "Pyro RYT Multi-Tool",
+  "operation": "sell",
+  "currency": "aUEC",
+  "soldOutDays": 90,
+  "prices": [
+   {
+    "unit": "unit",
+    "open": {
+     "count": 1,
+     "lowest": 100000,
+     "median": 100000,
+     "highest": 100000
+    },
+    "soldOut": {
+     "count": 0
+    }
+   }
+  ],
+  "notes": [
+   "asking prices of players on UEX's marketplace, not confirmed sales; sold-out offers are closer to what was paid"
+  ],
+  "listings": {
+   "total": 1,
+   "rows": [
+    {
+     "unit": "unit",
+     "added": "2026-10-09",
+     "price": 100000,
+     "inStock": 100,
+     "location": "New Babbage"
+    }
+   ]
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

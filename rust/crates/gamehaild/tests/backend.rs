@@ -690,6 +690,31 @@ fn what_others_hear_never_comes_from_a_child_with_the_notes() {
     assert_eq!(ask(&oneshot, "q"), "one");
 }
 
+/// By what the child was started with, not by the settings of the moment, nor by what it opened.
+#[test]
+fn every_word_of_a_child_with_the_notes_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let marks = |backend: &dyn Backend| {
+        let mut marks = Vec::new();
+        let asked = backend.ask("q", &[], &mut |chunk| marks.push(chunk.notes));
+        asked.unwrap();
+        assert!(!marks.is_empty());
+        marks
+    };
+    let plan = json!([[answer("one"), answer("two")], [answer("three")]]);
+    let fake = fake_with(plan, with_notes(dir.path()));
+    assert!(marks(&*fake.backend).iter().all(|notes| *notes));
+    fake.backend.configure(config(20.0));
+    assert!(marks(&*fake.backend).iter().all(|notes| *notes));
+    fake.backend.renew();
+    assert!(marks(&*fake.backend).iter().all(|notes| !*notes));
+
+    let claude = FakeClaude::new(dir.path());
+    claude.plan(json!([[answer("one")]]));
+    let oneshot = Oneshot::with_claude(with_notes(dir.path()), claude.program());
+    assert!(marks(&oneshot).iter().all(|notes| *notes));
+}
+
 /// Settings that change while questions are waiting cannot get past the gate either.
 #[test]
 fn a_question_that_waited_is_refused_if_the_notes_came_meanwhile() {
@@ -815,7 +840,7 @@ print(json.dumps([out, _compose("q", None), _compose("q", [Path("/a.jpg"), Path(
 }
 
 // -- what a turn looked up (tests/test_lab.py) -------------------------------
-/// The calls handed over on the last chunk of a turn that made this one.
+/// The calls handed over with the first words of a turn that made this one.
 fn calls_of(name: &str, is_error: bool) -> Vec<gamehaild::backend::ToolCall> {
     let events = [
         json!({"type": "assistant", "message": {"content": [
@@ -827,22 +852,19 @@ fn calls_of(name: &str, is_error: bool) -> Vec<gamehaild::backend::ToolCall> {
         result("Yes."),
     ];
     let mut parser = TurnParser::new();
-    let mut last = None;
+    let mut chunks = Vec::new();
     for event in events {
         if let (_, gamehaild::backend::Step::Chunk(chunk)) = parser.line(&event.to_string()) {
-            assert!(last.is_none(), "nothing after the last chunk");
-            if chunk.last {
-                last = Some(chunk.calls);
-            } else {
-                assert!(chunk.calls.is_empty());
-            }
+            chunks.push(chunk);
         }
     }
-    last.unwrap()
+    let [first, last] = chunks.try_into().unwrap();
+    assert!(last.last && last.calls.is_empty(), "handed over once");
+    first.calls
 }
 
 #[test]
-fn successful_mcp_calls_come_with_the_last_chunk() {
+fn successful_mcp_calls_come_with_the_first_words() {
     let calls = calls_of("mcp__codex__item", false);
     assert_eq!(calls.len(), 1);
     assert_eq!(calls[0].name, "mcp__codex__item");

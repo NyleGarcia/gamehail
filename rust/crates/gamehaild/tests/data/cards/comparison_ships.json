@@ -1,0 +1,138 @@
+{
+ "tool": "compare",
+ "args": {
+  "keys": [
+   "Gladius",
+   "Cutlass Black"
+  ]
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "items": [
+   {
+    "key": "AEGS_Gladius",
+    "name": "Aegis Gladius",
+    "kind": "ship"
+   },
+   {
+    "key": "DRAK_Cutlass_Black",
+    "name": "Drake Cutlass Black",
+    "kind": "ship"
+   }
+  ],
+  "rows": {
+   "total": 74,
+   "rows": [
+    {
+     "field": "crewSize",
+     "values": [
+      1,
+      3
+     ]
+    },
+    {
+     "field": "size",
+     "values": [
+      2,
+      3
+     ]
+    },
+    {
+     "field": "hull.damageNormalization",
+     "values": [
+      2134,
+      6750
+     ]
+    },
+    {
+     "field": "hull.health",
+     "values": [
+      2350,
+      6500
+     ]
+    },
+    {
+     "field": "hull.vitalHealthMin",
+     "values": [
+      2350,
+      6500
+     ]
+    },
+    {
+     "field": "damageModel.componentPenetrationDamageMultiplier",
+     "values": [
+      0.4,
+      0.5
+     ]
+    },
+    {
+     "field": "damageModel.fusePenetrationDamageMultiplier",
+     "values": [
+      0,
+      0.7
+     ]
+    },
+    {
+     "field": "loadoutPorts",
+     "values": [
+      28,
+      45
+     ]
+    },
+    {
+     "field": "totals.weaponDps",
+     "values": [
+      4035.4,
+      8070.8
+     ]
+    },
+    {
+     "field": "totals.weapons",
+     "values": [
+      3,
+      7
+     ]
+    }
+   ],
+   "nextCursor": "10"
+  },
+  "alsoMatches": [
+   {
+    "asked": "Gladius",
+    "matches": [
+     {
+      "key": "AEGS_Gladius_Dunlevy",
+      "name": "Aegis Gladius Dunlevy",
+      "kind": "ship"
+     },
+     {
+      "key": "AEGS_Gladius_Valiant",
+      "name": "Aegis Gladius Valiant",
+      "kind": "ship"
+     },
+     {
+      "key": "AEGS_Gladius_PIR",
+      "name": "Aegis Gladius Pirate",
+      "kind": "ship"
+     },
+     {
+      "key": "Carryable_2H_SQ_gladius_model_1_stand_a",
+      "name": "Gladius Dunlevy Model",
+      "kind": "item"
+     },
+     {
+      "key": "Controller_Flight_AEGS_Gladius_Blade_HND",
+      "name": "Gladius PHB Flight Blade",
+      "kind": "item"
+     },
+     {
+      "key": "Controller_Flight_AEGS_Gladius_Blade_SPD",
+      "name": "Gladius TSB Flight Blade",
+      "kind": "item"
+     }
+    ]
+   }
+  ]
+ }
+}

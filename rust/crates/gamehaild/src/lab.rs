@@ -145,7 +145,7 @@ impl Entity {
 }
 
 /// Lower case, accents and punctuation off: how the site's own search compares.
-fn fold(text: &str) -> String {
+pub(crate) fn fold(text: &str) -> String {
     let plain: String = text.nfkd().filter(char::is_ascii).collect();
     plain
         .to_ascii_lowercase()
@@ -156,7 +156,7 @@ fn fold(text: &str) -> String {
 }
 
 /// Python's `str(value or "")` for what these files hold: text and numbers.
-fn text(value: &Value) -> String {
+pub(crate) fn text(value: &Value) -> String {
     match value {
         Value::String(text) => text.clone(),
         Value::Number(number) if number.as_f64() != Some(0.0) => number.to_string(),
@@ -165,17 +165,17 @@ fn text(value: &Value) -> String {
 }
 
 /// The objects in a list; anything else has none.
-fn dicts(value: &Value) -> Vec<&Value> {
+pub(crate) fn dicts(value: &Value) -> Vec<&Value> {
     let items = value.as_array().map_or(&[][..], Vec::as_slice);
     items.iter().filter(|item| item.is_object()).collect()
 }
 
-fn rows(value: &Value) -> Vec<&Value> {
+pub(crate) fn rows(value: &Value) -> Vec<&Value> {
     dicts(&value["rows"])
 }
 
 /// A record's identity, `""` for none.
-fn key(record: &Value) -> String {
+pub(crate) fn key(record: &Value) -> String {
     ["key", "className", "ore"]
         .into_iter()
         .map(|field| text(&record[field]))
@@ -184,7 +184,7 @@ fn key(record: &Value) -> String {
 }
 
 /// First occurrences only, in order.
-fn unique(items: impl Iterator<Item = String>) -> Vec<String> {
+pub(crate) fn unique(items: impl Iterator<Item = String>) -> Vec<String> {
     let mut seen = Vec::new();
     for item in items {
         if !seen.contains(&item) {
@@ -199,7 +199,12 @@ fn unique(items: impl Iterator<Item = String>) -> Vec<String> {
 ///
 /// A list of loose matches ("gladius" -> 65 items, seats and posters first) resolves to
 /// nothing: its first row is not what was asked.
-fn pick(records: &[&Value], asked: &Value, data: &Value, total: &Value) -> Option<usize> {
+pub(crate) fn pick(
+    records: &[&Value],
+    asked: &Value,
+    data: &Value,
+    total: &Value,
+) -> Option<usize> {
     let known: Vec<usize> = (0..records.len())
         .filter(|&i| !key(records[i]).is_empty())
         .collect();

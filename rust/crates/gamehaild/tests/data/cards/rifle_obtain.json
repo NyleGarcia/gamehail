@@ -1,0 +1,48 @@
+{
+ "tool": "how_to_obtain",
+ "args": {
+  "item": "Model-K2 Rifle"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "item": {
+     "className": "asad_rifle_energy_01",
+     "name": "Model-K2 Rifle"
+    },
+    "rows": [
+     {
+      "method": "craft",
+      "effort": 2,
+      "where": "blueprint Model-K2 Rifle",
+      "detail": "blueprint from Clear the Board"
+     },
+     {
+      "method": "loot",
+      "effort": 3,
+      "where": "lootgeneration slotpreset asddelving",
+      "detail": "Standard Container, 3.57% per box; best of 100 areas",
+      "odds": 0.03573878610739645
+     },
+     {
+      "method": "loot",
+      "effort": 3,
+      "where": "lootgeneration slotpreset generic",
+      "detail": "Standard Container, 3.57% per box",
+      "odds": 0.03573878610739645
+     }
+    ],
+    "notes": [],
+    "blueprints": [
+     {
+      "name": "Model-K2 Rifle",
+      "record": "CraftingBlueprintRecord.BP_CRAFT_asad_rifle_energy_01"
+     }
+    ]
+   }
+  ]
+ }
+}

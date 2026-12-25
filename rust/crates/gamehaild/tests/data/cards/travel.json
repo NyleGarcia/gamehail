@@ -1,0 +1,26 @@
+{
+ "tool": "travel",
+ "args": {
+  "from": "Orison",
+  "to": "Lorville"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "from": {
+   "name": "Orison",
+   "system": "Stanton",
+   "positionOf": "Crusader"
+  },
+  "to": {
+   "name": "Lorville",
+   "system": "Stanton",
+   "positionOf": "Hurston"
+  },
+  "distance": {
+   "km": 31924060,
+   "gm": 31.92
+  },
+  "note": "straight-line distance between system positions; a surface place or a station without its own position uses its parent's (positionOf), so the figure is off by up to that body's size. Quantum time is an estimate: top speed with stage-one acceleration up and down plus spool, no routing around planets,"
+ }
+}

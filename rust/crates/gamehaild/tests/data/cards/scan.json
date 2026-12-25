@@ -1,0 +1,27 @@
+{
+ "tool": "scan_signature",
+ "args": {
+  "signature": 3170
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "signature": 3170,
+  "matches": [
+   {
+    "rocks": 1,
+    "signature": 3170,
+    "kind": "ship",
+    "tier": "Legendary",
+    "names": [
+     "Quantainium (Raw)"
+    ],
+    "holds": [
+     "Quantainium",
+     "Beryl"
+    ]
+   }
+  ],
+  "note": "rocks x one rock's signature = the number scanned (a cluster shows the sum; that is how the scanner behaves, not a record). Several rows can fit one number"
+ }
+}

@@ -95,6 +95,42 @@ event-loop pass, so the window was always one text behind.
 
 `opacity` fades only the background; the text stays solid.
 
+### The info card
+
+When an answer is about one thing, or compares a few, a card with its numbers opens under the
+box: what it is, one or two headline numbers, the rest in lines, and where the data is from.
+The engine makes it ([[cards]], [cards](cards.md)), so the Python daemon has none.
+`ui/infocard.py` draws it, with the measures and colours of the page for OBS;
+`tests/test_ui_infocard.py` compares the two.
+
+- It is there while the answer is: while it streams, until it hides, and with Show Last
+  Answer. "Listening" takes it away. When the engine finds out more, it is redrawn in place.
+- The name has the colour of the rarity (`TIERS` in `theme.py`), which is also written out. A
+  thing without one has a white name under a blue line.
+- It is 23 times the text size wide (345 px at 15), 28 for three things side by side, and never
+  wider than the box.
+- With too little room it loses lines, each time the last of the longest group, then the notes,
+  then the source, and says how many are missing. With no room for the name and the headline
+  numbers it does not open.
+- A right-click on the card hides the card alone, until the next answer. A right-click on the
+  box hides both. The box is what you drag; the card goes along.
+- *Show an info card…* on the Overlay tab (`[overlay] card`) turns it off. That applies on save, without a restart.
+
+The card is a second window, a popup of the box, because a Wayland client cannot place its own
+windows or learn where they are. The compositor places a popup relative to its parent: under
+it, above it if the card fits only there, shortened if it fits in neither place. One window for
+both could not tell when to open upwards. It would also change size with every card, and KWin
+6.8 grows a window about its middle, so the answer would jump. This way the remembered position
+is that of the box, with a card or without. The popup never takes the keyboard and lies over a
+fullscreen game, with no KWin rule of its own.
+
+Qt has no public API for such a placement. The card sets the `_q_waylandPopup…` window
+properties of Qt's Wayland plugin; without them it still opens under the box, but does not
+avoid the edge of the screen. On X11 the card places itself by the same rules.
+
+To check the placement without a window on the desktop, run the overlay in a KWin of its own
+(`dbus-run-session kwin_wayland --virtual`) and read the windows' places with a KWin script.
+
 Two things move, each on a timer that runs only for as long as its state is up. An idle
 overlay, or one showing an answer, has no timer but the one that hides it.
 
@@ -182,6 +218,11 @@ by side: another game on the Assistant tab does not drop them, and the tab names
 **Overlay tab** — on/off, text size, width, background opacity and hide delay (0 is
 never), with a preview of the real overlay over a bright and a dark scene. The corner is offered on X11 only,
 see [Moving the overlay](#moving-the-overlay).
+
+*Stream with OBS*, on the same tab, switches the pages on (`[obs]`), limits them to answers the
+squad heard, and has their URLs to copy with the size each is made for. The URLs are the engine's
+own (`Status.obs`), so another port in the file shows after saving. When the pages cannot be
+served, the reason is there in red. See [cards](cards.md#showing-it-in-obs).
 
 Audio and overlay changes apply on save, model and effort with the next context. Overlay
 on/off, hotkeys on/off and the session mode are read at startup, and the window asks for a

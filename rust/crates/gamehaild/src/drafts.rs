@@ -134,7 +134,7 @@ impl Trials {
                 }
             });
         let outcome = spawned.map_err(|e| e.to_string()).and_then(|_| {
-            let mut answer = String::new();
+            let (mut answer, mut calls) = (String::new(), Vec::new());
             loop {
                 match chunks.recv_timeout(Duration::from_millis(100)) {
                     Ok(Ok(chunk)) => {
@@ -149,8 +149,9 @@ impl Trials {
                             return Err("claude did not answer in time".to_owned());
                         }
                         answer.push_str(&chunk.text);
+                        calls.extend(chunk.calls);
                         if chunk.last {
-                            return Ok((answer, chunk.calls));
+                            return Ok((answer, calls));
                         }
                     }
                     Ok(Err(why)) => return Err(why),

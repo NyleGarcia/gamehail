@@ -1,0 +1,207 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "Cutlass Black"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "ship",
+   "key": "DRAK_Cutlass_Black",
+   "name": "Drake Cutlass Black",
+   "manufacturer": "drak",
+   "role": "Light Freight / Medium Fighter",
+   "career": "Multi-Role"
+  },
+  "alsoMatches": [
+   {
+    "key": "DRAK_Cutlass_Black_Exec_Military",
+    "name": "Cutlass Black PYAM Exec",
+    "kind": "ship"
+   }
+  ],
+  "stats": {
+   "name": "Drake Cutlass Black",
+   "recordName": "EntityClassDefinition.DRAK_Cutlass_Black",
+   "id": "b58f7735-9454-4a0a-b724-2bc8d61961d7",
+   "displayName": "Drake Cutlass Black",
+   "nameKey": "vehicle_NameDRAK_Cutlass_Black",
+   "descriptionKey": "vehicle_DescDRAK_Cutlass_Black",
+   "manufacturer": "drak",
+   "manufacturerCode": "DRAK",
+   "manufacturerName": "Drake Interplanetary",
+   "movementClass": "Spaceship",
+   "career": "Multi-Role",
+   "role": "Light Freight / Medium Fighter",
+   "crewSize": 3,
+   "size": 3,
+   "hull": {
+    "damageNormalization": 6750,
+    "health": 6500,
+    "vitalHealthMin": 6500,
+    "definition": "drak_cutlass_black"
+   },
+   "loadoutPorts": 45,
+   "capabilities": {
+    "mining": false,
+    "salvage": false,
+    "refuel": false,
+    "tractor": true,
+    "guns": true,
+    "scan": true,
+    "quantum": true,
+    "qed": false,
+    "emp": false,
+    "missiles": true,
+    "cargo": true,
+    "cargo_scu": 46
+   },
+   "totals": {
+    "weaponDps": 8070.8,
+    "weapons": 7,
+    "missiles": 16,
+    "missileDamage": 96040,
+    "shieldHealth": 6912,
+    "shieldRegen": 1778.4,
+    "armorHealth": 8821,
+    "powerOutput": 18,
+    "fuel": 7.8,
+    "quantumFuel": 4.6,
+    "cargoScu": 46,
+    "thrustMain": 18830926,
+    "thrustRetro": 2920000,
+    "thrustManeuver": 69364795,
+    "countermeasures": {
+     "chaff": 5,
+     "flare": 48
+    },
+    "byStateEstimate": {
+     "Online": {
+      "powerDraw": 25.2,
+      "coolantDraw": 0,
+      "em": 36417,
+      "ir": 11000
+     }
+    }
+   },
+   "flight": {
+    "controller": "Controller_Flight_DRAK_Cutlass_Black",
+    "scmSpeed": 217,
+    "maxSpeed": 1150,
+    "boostSpeedForward": 465,
+    "boostSpeedBackward": 230,
+    "pitch": 39,
+    "yaw": 35,
+    "roll": 110,
+    "boostCapacitor": {
+     "max": 20,
+     "regenPerSecond": 0.75,
+     "regenDelay": 0.2
+    },
+    "stunThresholdGs": 50,
+    "positiveLinearScale": {
+     "x": 1,
+     "y": 1,
+     "z": 1
+    },
+    "negativeLinearScale": {
+     "x": 1,
+     "y": 1,
+     "z": 1
+    },
+    "positiveAngularScale": {
+     "x": 0.141,
+     "y": 0.2228,
+     "z": 0.1574
+    },
+    "negativeAngularScale": {
+     "x": 0.293,
+     "y": 0.2228,
+     "z": 0.1574
+    },
+    "positiveLinearTimeToFullSpeed": {
+     "x": 3,
+     "y": 3,
+     "z": 3
+    },
+    "negativeLinearTimeToFullSpeed": {
+     "x": 3,
+     "y": 3,
+     "z": 3
+    },
+    "linearAccelDecay": 3,
+    "angularAccelDecay": 10.5,
+    "boost": {
+     "idleCost": 1,
+     "linearCost": 0,
+     "angularCost": 0,
+     "thresholdRatio": 0.25,
+     "accelMultiplierPositive": {
+      "x": 1.35,
+      "y": 1.5,
+      "z": 1.35
+     },
+     "accelMultiplierNegative": {
+      "x": 1.35,
+      "y": 1.2,
+      "z": 1.35
+     },
+     "linSpeedMultiplierPositive": {
+      "x": 1,
+      "y": 1,
+      "z": 1
+     },
+     "linSpeedMultiplierNegative": {
+      "x": 1,
+      "y": 1,
+      "z": 1
+     },
+     "angAccelMultiplier": {
+      "x": 1.15,
+      "y": 1,
+      "z": 1.15
+     },
+     "angVelocityMultiplier": {
+      "x": 1.15,
+      "y": 1,
+      "z": 1.15
+     },
+     "rampUpTime": 0.6,
+     "rampDownTime": 0.3,
+     "durationEstimate": 20
+    }
+   },
+   "armor": {
+    "item": "ARMR_DRAK_Cutlass_Black",
+    "health": 8821,
+    "deflection": {
+     "physical": 52,
+     "energy": 52,
+     "thermal": 0,
+     "biochemical": 0,
+     "stun": 0
+    },
+    "damageMultiplier": {
+     "physical": 0.75,
+     "energy": 0.6,
+     "thermal": 1,
+     "biochemical": 1,
+     "stun": 1
+    },
+    "signals": {
+     "signalInfrared": 1,
+     "signalElectromagnetic": 1,
+     "signalCrossSection": 1
+    },
+    "poolResistances": {
+     "physical": 0.77,
+     "energy": 1.02
+    }
+   },
+   "powerPools": {
+    "WeaponGun": 6
+   }
+  }
+ }
+}

@@ -1,0 +1,160 @@
+{
+ "tool": "where_mined",
+ "args": {
+  "ore": "Quantainium"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "ore": "quantainium_raw",
+    "name": "Quantainium",
+    "belts": {
+     "total": 17,
+     "rows": [
+      {
+       "location": "Stanton4a",
+       "system": "Stanton",
+       "body": "Calliope",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12012,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton1",
+       "system": "Stanton",
+       "body": "Hurston",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton1a",
+       "system": "Stanton",
+       "body": "Arial",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton1b",
+       "system": "Stanton",
+       "body": "Aberdeen",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton1c",
+       "system": "Stanton",
+       "body": "Magda",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton1d",
+       "system": "Stanton",
+       "body": "Ita",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton2a",
+       "system": "Stanton",
+       "body": "Cellin",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton2b",
+       "system": "Stanton",
+       "body": "Daymar",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton2c",
+       "system": "Stanton",
+       "body": "Yela",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      },
+      {
+       "location": "Stanton3b",
+       "system": "Stanton",
+       "body": "Wala",
+       "rock": "MineableRock_SurfaceLegendary_Quantainium",
+       "kind": "ship",
+       "tier": "Legendary",
+       "spawnShare": 0.12,
+       "minPercent": 5.7,
+       "maxPercent": 78.3
+      }
+     ],
+     "nextCursor": "10"
+    },
+    "spots": {
+     "total": 0,
+     "rows": []
+    },
+    "quality": {
+     "resource": "ResourceType.Raw_Quantainium",
+     "name": "Quantainium (Raw)",
+     "tier": "Legendary",
+     "range": {
+      "min": 501,
+      "max": 1000,
+      "mean": 500,
+      "stddev": 203
+     },
+     "overrides": [
+      {
+       "location": "Pyro System",
+       "range": {
+        "min": 501,
+        "max": 1000,
+        "mean": 500,
+        "stddev": 225
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "note": "belt spawnShare is a weight comparable only between rows of one kind; spots are loot areas whose slots can place the rock; quality steps are the values the game shows, with shares estimated from a normal curve cut to min-max"
+ }
+}

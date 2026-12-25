@@ -1,0 +1,178 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "FR-76"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "SHLD_GODI_S02_FR76_SCItem",
+   "name": "FR-76",
+   "id": "be9729fb-c973-4c49-93cb-6a6f7c877408",
+   "type": "Shield",
+   "subType": null,
+   "manufacturer": "GODI",
+   "unnamedTemplate": false,
+   "loot": {},
+   "tags": [],
+   "ammoItems": null
+  },
+  "stats": {
+   "dataset": "game-ship-components",
+   "collection": "shields",
+   "record": {
+    "name": "FR-76",
+    "nameKey": "item_Name_SHLD_GODI_S02_FR76",
+    "descriptionKey": "item_Desc_SHLD_GODI_S02_FR76",
+    "recordName": "EntityClassDefinition.SHLD_GODI_S02_FR76_SCItem",
+    "id": "be9729fb-c973-4c49-93cb-6a6f7c877408",
+    "category": "shields",
+    "type": "Shield",
+    "size": 2,
+    "grade": 1,
+    "manufacturer": "GODI",
+    "power": 4,
+    "em": 1650,
+    "ir": 0,
+    "health": 750,
+    "mass": 370,
+    "distortionMax": 6500,
+    "volume": 252000,
+    "stats": {
+     "MaxShieldHealth": 10138,
+     "MaxShieldRegen": 3019.9,
+     "DecayRatio": 0.25,
+     "DownedRegenDelay": 14.7,
+     "DamagedRegenDelay": 7.9,
+     "ReservePoolDrainRateRatio": 2.5,
+     "ReservePoolMaxHealthRatio": 1,
+     "ReservePoolRegenRateRatio": 1,
+     "ElectricalChargeDamageResistance": 0,
+     "maxStunTime": 12,
+     "minStunTime": 0,
+     "minAlphaDamageRatio": 0.005,
+     "maxAlphaDamageRatio": 0.15,
+     "ReservePoolInitialHealthRatio": 1
+    },
+    "detail": {
+     "resistance": {
+      "physical": {
+       "min": 0.4,
+       "max": 0.5
+      },
+      "energy": {
+       "min": 0.35,
+       "max": 0.45
+      },
+      "thermal": {
+       "min": 0,
+       "max": 0
+      },
+      "biochemical": {
+       "min": 0,
+       "max": 0
+      },
+      "stun": {
+       "min": 0,
+       "max": 0
+      }
+     },
+     "absorption": {
+      "physical": {
+       "min": 0,
+       "max": 0.8
+      },
+      "energy": {
+       "min": 1,
+       "max": 1
+      },
+      "thermal": {
+       "min": 1,
+       "max": 1
+      },
+      "biochemical": {
+       "min": 1,
+       "max": 1
+      },
+      "stun": {
+       "min": 1,
+       "max": 1
+      }
+     }
+    },
+    "powerPriority": 50,
+    "powerMin": 0.25
+   }
+  },
+  "crafted": {
+   "blueprint": {
+    "name": "FR-76",
+    "record": "CraftingBlueprintRecord.BP_CRAFT_SHLD_GODI_S02_FR76_SCItem"
+   },
+   "materials": [
+    {
+     "slot": "Shell",
+     "materials": [
+      "Stileron"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Field Array",
+     "materials": [
+      "Stileron"
+     ],
+     "quality": [
+      501,
+      1000
+     ]
+    },
+    {
+     "slot": "Frequency Controller",
+     "materials": [
+      "harvestable_mineral_1h_feynmaline"
+     ],
+     "quality": [
+      201,
+      1000
+     ]
+    }
+   ],
+   "stats": [
+    {
+     "stat": "shieldHealth",
+     "base": 10138,
+     "q0": 8211.78,
+     "q1000": 12266.98,
+     "min": 8211.78,
+     "max": 12266.98,
+     "atMaterialLow": 9531.75,
+     "atMaterialHigh": 12266.98,
+     "from": [
+      "gpp_shield_maxhealth"
+     ],
+     "estimated": true
+    },
+    {
+     "stat": "health",
+     "base": 750,
+     "q0": 600,
+     "q1000": 900,
+     "min": 600,
+     "max": 900,
+     "atMaterialLow": 750,
+     "atMaterialHigh": 900,
+     "from": [
+      "gpp_health_maxhealth"
+     ],
+     "estimated": false
+    }
+   ]
+  }
+ }
+}
