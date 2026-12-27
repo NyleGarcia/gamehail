@@ -1,0 +1,98 @@
+{
+ "tool": "planet",
+ "args": {
+  "body": "Keeger Belt"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "spawnLocation": "Keeger Belt (Nyx_KeegerBelt)",
+  "spawnGroups": [
+   {
+    "group": "SpaceShip_Mineables",
+    "probability": 0.1,
+    "entries": [
+     {
+      "rock": "Torite (Ore)",
+      "tier": "Uncommon",
+      "kind": "ship",
+      "signature": 3900,
+      "share": 0.0285
+     },
+     {
+      "rock": "Raw Ice",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 4300,
+      "share": 0.02075
+     },
+     {
+      "rock": "Aluminum (Ore)",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 4285,
+      "share": 0.02075
+     },
+     {
+      "rock": "Bexalite (Raw)",
+      "tier": "Rare",
+      "kind": "ship",
+      "signature": 3600,
+      "share": 0.018
+     },
+     {
+      "rock": "Lindinium (Ore)",
+      "tier": "Epic",
+      "kind": "ship",
+      "signature": 3400,
+      "share": 0.01
+     },
+     {
+      "rock": "Savrilium (Ore)",
+      "tier": "Legendary",
+      "kind": "ship",
+      "signature": 3200,
+      "share": 0.002
+     }
+    ]
+   },
+   {
+    "group": "Salvage_FreshDerelicts",
+    "probability": 0.04,
+    "entries": [
+     {
+      "pickup": "Salvage Scrappiece Reclaimermultigeo",
+      "share": 0.03969
+     },
+     {
+      "pickup": "Salvage C2",
+      "share": 0.00022
+     },
+     {
+      "pickup": "Salvage 890",
+      "share": 9e-05
+     }
+    ]
+   },
+   {
+    "group": "Salvage_BrokenShips_Poor",
+    "probability": 0.01,
+    "entries": [
+     {
+      "pickup": "Salvageablerepairable Shipdebris S Avenger Wingtip",
+      "share": 0.00111
+     },
+     {
+      "pickup": "Salvageablerepairable Shipdebris S Vanguard Thruster A",
+      "share": 0.00111
+     },
+     {
+      "pickup": "Salvageablerepairable Shipdebris S Avenger Wingtip",
+      "share": 0.00111
+     }
+    ]
+   }
+  ],
+  "note": "grounds: a planet file's terrain and ecosystem layers (what the game paints the surface with; the nearest thing to biomes in the data) and what spawns on each: rocks for mining (deposit, tier, scan signature) and pickups picked by hand; density as the file states it (no unit). spawnGroups: a body or belt without a planet file rolls these instead; probability is the group's, share each entry's weight within the data. No creature or NPC spawns are extracted. Temperature and pressure are at altitude 0"
+ }
+}

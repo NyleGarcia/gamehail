@@ -1,0 +1,15 @@
+{
+ "tool": "uex_terminals",
+ "args": {
+  "query": "Stanton",
+  "type": "refinery_audit",
+  "limit": 50
+ },
+ "result": {
+  "terminals": {
+   "total": 0,
+   "rows": []
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

@@ -1,0 +1,72 @@
+{
+ "tool": "site",
+ "args": {
+  "query": "Liberated Stronghold"
+ },
+ "result": {
+  "matches": {
+   "total": 19,
+   "rows": [
+    {
+     "name": "Liberated Stronghold Ainsley",
+     "kind": "Compound",
+     "body": "Nyx I",
+     "system": "Nyx",
+     "region": "Fenwick Territories",
+     "cluster": "Shadow Territory",
+     "id": "s:Nyx1:4f1844e54a"
+    },
+    {
+     "name": "Liberated Stronghold Astrid",
+     "kind": "Compound",
+     "body": "Nyx I",
+     "system": "Nyx",
+     "region": "Keern Region",
+     "cluster": "Vera Rest",
+     "id": "s:Nyx1:4b46fe503a"
+    },
+    {
+     "name": "Liberated Stronghold Epsilon",
+     "kind": "Compound",
+     "body": "Nyx I",
+     "system": "Nyx",
+     "region": "Eastern Expanse",
+     "cluster": "Winter Junction",
+     "id": "s:Nyx1:4c0313d9a3"
+    },
+    {
+     "name": "Liberated Stronghold Hiram",
+     "kind": "Compound",
+     "body": "Nyx I",
+     "system": "Nyx",
+     "region": "Western Expanse",
+     "cluster": "Lone Spur",
+     "id": "s:Nyx1:4ad3f92e0f"
+    },
+    {
+     "name": "Liberated Stronghold Hunter",
+     "kind": "Compound",
+     "body": "Nyx I",
+     "system": "Nyx",
+     "region": "Planters Claim",
+     "cluster": "Crystal Rock",
+     "id": "s:Nyx1:417698f8de"
+    }
+   ],
+   "nextCursor": "10"
+  },
+  "source": {
+   "from": "StarOrg Lab map (lab.starorg.tools), baked into this StarOrg Codex build",
+   "channel": "LIVE",
+   "sitesBuild": "5.0.205.33738",
+   "labCommit": "ea6cf4d4af",
+   "labDate": "2026-12-24"
+  },
+  "note": "several sites match: ask again with one's `id` (or narrow with body, system or kind) for the site in full. Names without…",
+  "game": {
+   "channel": "LIVE",
+   "build": "5.0.205.51942",
+   "sameAsSitesBuild": false
+  }
+ }
+}

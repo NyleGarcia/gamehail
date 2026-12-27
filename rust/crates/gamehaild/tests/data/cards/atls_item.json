@@ -1,0 +1,30 @@
+{
+ "tool": "item",
+ "args": {
+  "key": "ATLS"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "item": {
+   "kind": "item",
+   "key": "Mining_Modules_VehicleMod_ARGOGeo",
+   "name": "ATLS GEO Module",
+   "id": "361c0ac0-5e41-4e45-b3ab-5d18e65000ef",
+   "type": "UNDEFINED",
+   "subType": "Gun",
+   "manufacturer": "THCN",
+   "unnamedTemplate": false,
+   "loot": {
+    "canLoot": false,
+    "rarity": "Common"
+   },
+   "tags": [
+    "Item/Small/MiningModule",
+    "LootGeneration/CannotGenerateAsLoot",
+    "LootGeneration/LootRarity/Common"
+   ],
+   "ammoItems": null
+  }
+ }
+}

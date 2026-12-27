@@ -1,0 +1,114 @@
+{
+ "tool": "contract",
+ "args": {
+  "query": "Tracker Training Permit Certification"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "contracts": {
+   "total": 2,
+   "rows": [
+    {
+     "title": "Tracker Training Permit Certification",
+     "contractor": "Bounty Hunters Guild",
+     "type": "bountyhunter",
+     "needs": {
+      "standing": {
+       "faction": "Bounty Hunters Guild",
+       "scope": "BountyHunter_BountyHuntersGuild",
+       "from": {
+        "rank": "Applicant",
+        "rep": 0
+       },
+       "to": {
+        "rank": "Guild Steward",
+        "rep": 128550
+       }
+      },
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "buyIn": 500
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Guild Mercenary",
+        "scope": "Guild",
+        "amount": 50
+       },
+       {
+        "faction": "Bounty Hunters Guild",
+        "scope": "BountyHunter_BountyHuntersGuild",
+        "amount": 50
+       }
+      ]
+     },
+     "onceOnly": true,
+     "unlocks": {
+      "contracts": [
+       "Verified Bounty: ~mission(TargetName) | ~mission(Danger)",
+       "Tracker Beginner's Permit Certification",
+       "Tracker License Certification"
+      ],
+      "more": 8
+     },
+     "cooldown": 15,
+     "where": [
+      "Nyx"
+     ]
+    },
+    {
+     "title": "Tracker Training Permit Certification",
+     "contractor": "Bounty Hunters Guild",
+     "type": "bountyhunter",
+     "needs": {
+      "standing": {
+       "faction": "Bounty Hunters Guild",
+       "scope": "BountyHunter_BountyHuntersGuild",
+       "from": {
+        "rank": "Applicant",
+        "rep": 0
+       },
+       "to": {
+        "rank": "Guild Steward",
+        "rep": 128550
+       }
+      },
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "buyIn": 500
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Bounty Hunters Guild",
+        "scope": "BountyHunter_BountyHuntersGuild",
+        "amount": 50
+       }
+      ]
+     },
+     "onceOnly": true,
+     "unlocks": {
+      "contracts": [
+       "Verified Bounty: ~mission(TargetName) | ~mission(Danger)",
+       "Tracker Beginner's Permit Certification",
+       "Tracker License Certification"
+      ],
+      "more": 8
+     },
+     "cooldown": 15,
+     "where": [
+      "Stanton1"
+     ]
+    }
+   ]
+  }
+ }
+}

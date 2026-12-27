@@ -1,0 +1,15 @@
+{
+ "tool": "site",
+ "args": {
+  "query": "Castle Zzyzx"
+ },
+ "result": {
+  "content": [
+   {
+    "type": "text",
+    "text": "no site matches \"Castle Zzyzx\"; sites go by the names the Lab map gives them (\"Liberated Stronghold Sigma\", \"Rock cave\"), or by their map id"
+   }
+  ],
+  "isError": true
+ }
+}

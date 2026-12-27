@@ -43,6 +43,14 @@ reputation (ranks of a faction), reward_pools (which missions give a blueprint, 
 odds), scan_signature (a mining scanner number), travel (quantum time between places),
 planet (what a body has), refine, law, cargo.
 What one terminal buys and sells: uex_commodity_prices with `terminal` instead of a commodity.
+What the shops at a place sell: where_to_buy with `place` and no `item`.
+How long a quantum trip takes: travel with the pilot's `ship` (or a `drive`); to compare
+drives, one travel call per drive.
+A crime's fine, CrimeStat or whether it is a felony: law with `crime`.
+What terminals a place has, or where to refine: uex_terminals with the place as `query` (and
+a `type` such as refinery).
+A surface site (compound, outpost, outlaw stash, cave, bunker): site with words of its name as
+`query`, for who holds it, where it is and, on Nyx I only, its loot and contracts.
 Asked how much reputation the pilot has, with the reputation screen in view: reputation for
 the faction, then name the rank they hold and give one number as your estimate, read from
 how full that rank's bar is.

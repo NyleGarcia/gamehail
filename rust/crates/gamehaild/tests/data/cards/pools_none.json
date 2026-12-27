@@ -1,0 +1,1 @@
+{"tool": "reward_pools", "args": {"query": "zzqx nonexistent blueprint"}, "result": {"channel":"LIVE","build":"5.0.205.51942","pools":{"total":0,"rows":[]},"note":"chance: that the contract awards from the pool on completion; share: weight / the pool's total, one blueprint per award (inferred from the weights, not stated). Lists are capped; the counts are whole"}}

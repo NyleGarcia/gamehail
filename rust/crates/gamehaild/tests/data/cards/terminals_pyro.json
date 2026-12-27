@@ -1,0 +1,121 @@
+{
+ "tool": "uex_terminals",
+ "args": {
+  "query": "Pyro I",
+  "limit": 50
+ },
+ "result": {
+  "terminals": {
+   "total": 221,
+   "rows": [
+    {
+     "id": 252,
+     "name": "Admin - Pyro Gateway (Stanton)",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "space_station_name": "Pyro Gateway (Stanton)",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 254,
+     "name": "Refinement Processing - Pyro Gateway (Stanton)",
+     "type": "refinery",
+     "star_system_name": "Stanton",
+     "space_station_name": "Pyro Gateway (Stanton)",
+     "max_container_size": 0,
+     "is_refinery": 1
+    },
+    {
+     "id": 307,
+     "name": "Platinum Bay - Pyro Gateway (Stanton)",
+     "type": "item",
+     "star_system_name": "Stanton",
+     "space_station_name": "Pyro Gateway (Stanton)",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 309,
+     "name": "Refinery Ore Sales - Pyro Gateway (Stanton)",
+     "type": "commodity_raw",
+     "star_system_name": "Stanton",
+     "space_station_name": "Pyro Gateway (Stanton)",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 419,
+     "name": "Landing Services - Pyro Gateway (Stanton)",
+     "type": "fuel",
+     "star_system_name": "Stanton",
+     "space_station_name": "Pyro Gateway (Stanton)",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 428,
+     "name": "Landing Services - Checkmate",
+     "type": "fuel",
+     "star_system_name": "Pyro",
+     "planet_name": "Monox",
+     "space_station_name": "Checkmate Station",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 431,
+     "name": "Refinement Center - Checkmate",
+     "type": "refinery",
+     "star_system_name": "Pyro",
+     "planet_name": "Monox",
+     "space_station_name": "Checkmate Station",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 432,
+     "name": "Refinement Center - Orbituary",
+     "type": "refinery",
+     "star_system_name": "Pyro",
+     "planet_name": "Bloom",
+     "space_station_name": "Orbituary",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 436,
+     "name": "Admin - Checkmate",
+     "type": "commodity",
+     "star_system_name": "Pyro",
+     "planet_name": "Monox",
+     "space_station_name": "Checkmate Station",
+     "max_container_size": 32,
+     "is_refinery": 1
+    },
+    {
+     "id": 443,
+     "name": "Admin - Orbituary",
+     "type": "commodity",
+     "star_system_name": "Pyro",
+     "planet_name": "Bloom",
+     "space_station_name": "Orbituary",
+     "max_container_size": 32,
+     "is_refinery": 1
+    },
+    {
+     "id": 466,
+     "name": "Admin - Ruin Station",
+     "type": "commodity",
+     "star_system_name": "Pyro",
+     "planet_name": "Terminus",
+     "space_station_name": "Ruin Station",
+     "max_container_size": 32,
+     "is_refinery": 1
+    }
+   ],
+   "nextCursor": "50"
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

@@ -1,0 +1,42 @@
+{
+ "tool": "travel",
+ "args": {
+  "from": "Area 18",
+  "to": "Port Tressler",
+  "ship": "Cutlass Black"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "from": {
+   "name": "Area18",
+   "system": "Stanton",
+   "positionOf": "ArcCorp"
+  },
+  "to": {
+   "name": "Port Tressler",
+   "system": "Stanton"
+  },
+  "distance": {
+   "km": 59463435,
+   "gm": 59.46
+  },
+  "alsoMatches": [
+   {
+    "key": "DRAK_Cutlass_Black_Exec_Military",
+    "name": "Cutlass Black PYAM Exec",
+    "kind": "ship"
+   }
+  ],
+  "quantum": {
+   "drive": "Odyssey",
+   "ship": "Drake Cutlass Black",
+   "speedKmS": 238314,
+   "spoolSeconds": 6.9,
+   "seconds": 298,
+   "cooldownSeconds": 14.3,
+   "fuelRequirement": 0.0109
+  },
+  "note": "straight-line distance between system positions; a surface place or a station without its own position uses its parent's (positionOf), so the figure is off by up to that body's size. Quantum time is an estimate: top speed with stage-one acceleration up and down plus spool, no routing around planets, no calibration. The fuel requirement is the drive's own figure; the records do not give its unit"
+ }
+}

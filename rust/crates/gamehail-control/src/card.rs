@@ -25,6 +25,8 @@ pub enum CardKind {
     Plant,
     Commodity,
     Mission,
+    /// A contract that takes things for things, as Wikelo's: what to bring, and what it gives.
+    Trade,
     TradeRoute,
     /// The number a mining scanner shows.
     Scan,
@@ -38,6 +40,21 @@ pub enum CardKind {
     Terminal,
     /// A faction's ranks, and where the player stands when the answer says.
     Reputation,
+    /// What the shops at a place sell, or the places a wide one has shops in.
+    Shop,
+    /// The contracts that give a thing's blueprint, and the odds of each.
+    Blueprint,
+    /// One quantum trip: how far, and how long; with several drives [`Card::columns`] is not
+    /// empty.
+    Travel,
+    /// A crime, or the crimes that match a word: felony or not, CrimeStat, the late fine.
+    Crime,
+    /// A place on the map: a planet, moon, belt or Lagrange point and what is found there, or
+    /// the trade terminals at a place.
+    Place,
+    /// A surface site on a planet or moon (a compound, an outpost, a cave): who holds it, where
+    /// it is, and the ship components it may have, as a table when the answer is about those.
+    Site,
     /// Anything else with a name.
     #[default]
     #[serde(other)]
@@ -137,7 +154,9 @@ pub struct Card {
     /// then about the nearest match, and has to say so.
     pub nearest_to: String,
     pub figures: Vec<Figure>,
-    /// The names being compared, for [`Row::values`].
+    /// The names being compared, for [`Row::values`]. Rows before the first one with values
+    /// are no part of the table: they are drawn as on a card without columns. In the table, a
+    /// row with a label alone (no `value`, no `values`) is a heading over the rows after it.
     pub columns: Vec<String>,
     pub rows: Vec<Row>,
     /// Sentences about how to read the numbers.

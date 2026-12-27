@@ -1,0 +1,57 @@
+{
+ "tool": "planet",
+ "args": {
+  "body": "Daymar",
+  "ground": "harvestables"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "body": {
+   "name": "Daymar",
+   "system": "Stanton",
+   "type": "Moon",
+   "radiusKm": 295,
+   "gravity": 3.5,
+   "dayHours": 2.48,
+   "atmosphere": {
+    "pressureAtm": 0.6,
+    "temperatureC": 159.9,
+    "humidity": 0,
+    "composition": [
+     {
+      "gas": "Nitrogen",
+      "share": 0.983936
+     },
+     {
+      "gas": "Methane",
+      "share": 0.014056
+     },
+     {
+      "gas": "Hydrogen",
+      "share": 0.002008
+     }
+    ]
+   },
+   "weather": {
+    "maxWindSpeed": 15,
+    "temperatureRange": 25,
+    "humidityRange": 0
+   }
+  },
+  "spawnLocation": "Daymar",
+  "spawnGroups": [
+   {
+    "group": "Harvestables",
+    "probability": 35,
+    "entries": [
+     {
+      "pickup": "Revenant",
+      "share": 35
+     }
+    ]
+   }
+  ],
+  "note": "grounds: a planet file's terrain and ecosystem layers (what the game paints the surface with; the nearest thing to biomes in the data) and what spawns on each: rocks for mining (deposit, tier, scan signature) and pickups picked by hand; density as the file states it (no unit). spawnGroups: a body or belt without a planet file rolls these instead; probability is the group's, share each entry's weight within the data. No creature or NPC spawns are extracted. Temperature and pressure are at altitude 0"
+ }
+}

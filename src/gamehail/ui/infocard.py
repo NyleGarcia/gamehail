@@ -146,7 +146,7 @@ class _Pen:
             # Lines of about one length, not a last one of a single word: the narrowest
             # width that takes no more lines.
             # Never narrower than its longest word, which would be broken in two.
-            word = max(self.advance(base, word) for word in text.split())
+            word = max((self.advance(base, word) for word in text.split()), default=0)
             low, high, count = max(width / 2, min(word, width)), width, layout.lineCount()
             while high - low > 2:
                 middle = (low + high) / 2
@@ -251,11 +251,14 @@ def _compose(card: dict, size: int, width: int, rows: list[dict], left_out: int,
         pen.rule()
         _figures(pen, figures)
     columns = [_text(name) for name in card.get("columns") or []]
-    if columns and rows:
+    # Rows before the first with values are no part of the table: a site's facts over its loot.
+    lead = len(rows) if not columns else next(
+        (at for at, row in enumerate(rows) if not _plain(row)), len(rows))
+    if lead:
+        _rows(pen, rows[:lead], bool(figures))
+    if rows[lead:]:
         pen.rule()
-        _table(pen, columns, rows)
-    elif rows:
-        _rows(pen, rows, bool(figures))
+        _table(pen, columns, rows[lead:])
 
     # Where it is from.
     end = [_text(note) for note in card.get("notes") or []] if foot > 1 else []
@@ -318,7 +321,12 @@ def _rows(pen: _Pen, rows: list[dict], figures: bool) -> None:
             pen.rule()
         group = now
         label = _text(row.get("label"))
-        beside = min(pen.advance(plain, label), int(LABEL_SHARE * pen.inner)) if label else 0
+        # A long label has the room a short value leaves it.
+        said = _text(row.get("value")) + (" → " + _text(row["to"]) if _text(row.get("to")) else "")
+        needs = max(pen.advance(plain, said), pen.advance(small, _text(row.get("detail"))))
+        spare = pen.inner - GAP * pen.size - needs
+        beside = (min(pen.advance(plain, label), int(max(LABEL_SHARE * pen.inner, spare)))
+                  if label else 0)
         x = pen.left + beside + (GAP * pen.size if label else 0)
         width = pen.left + pen.inner - x
         left = pen.put([(label, plain, theme.QUIET)], pen.left, pen.y, beside)
@@ -339,11 +347,30 @@ def _at(values, index: int) -> str:
     return _text(values[index]) if isinstance(values, list) and index < len(values) else ""
 
 
+def _plain(row: dict) -> bool:
+    """A row with a value and no values: in a card with columns, one over the table."""
+    return not _list(row.get("values")) and bool(_text(row.get("value")))
+
+
+def _heading(row: dict) -> bool:
+    """A row of a table with a label alone: a heading over the rows after it."""
+    return not _list(row.get("values")) and not _text(row.get("value"))
+
+
+def _list(value) -> list:
+    return value if isinstance(value, list) else []
+
+
 def _wide(card: dict) -> bool:
-    """Three things side by side, or two with what crafting makes of them."""
-    crafted = any(_at(row.get("to_values"), i) for row in _dicts(card.get("rows"))
-                  for i in range(len(row.get("to_values") or [])))
-    return len(card.get("columns") or []) > 2 or crafted
+    """Three things side by side, or two with what crafting makes of them, or a table with
+    headings: a list of things by name, with long names."""
+    rows = _dicts(card.get("rows"))
+    lists = [row.get("to_values") for row in rows]
+    crafted = any(_text(value) for values in lists if isinstance(values, list)
+                  for value in values)
+    columns = card.get("columns")
+    columns = columns if isinstance(columns, list) else []
+    return len(columns) > 2 or crafted or bool(columns and any(map(_heading, rows)))
 
 
 def _table(pen: _Pen, columns: list[str], rows: list[dict]) -> None:
@@ -361,40 +388,54 @@ def _table(pen: _Pen, columns: list[str], rows: list[dict]) -> None:
             parts.append((" → " + to, crafted, theme.GREEN))
         return parts
 
-    cells = [[cell(row, index) for index in range(len(columns))] for row in rows]
-    labels = min(max(pen.advance(plain, _text(row.get("label"))) for row in rows),
-                 int(LABEL_SHARE * pen.inner))
+    # A heading first stands in the line of the column names, where a label would be.
+    top = rows[0] if _heading(rows[0]) else None
+    group = _text(top.get("group")) if top else None
+    rows = rows[1:] if top else rows
+    title = _text(top.get("label")) if top else ""
+    lines = [row for row in rows if not _heading(row)]
+    cells = [[cell(row, index) for index in range(len(columns))] for row in lines]
     gap = CELL_GAP * pen.size
-    room = pen.inner - labels - gap * len(columns)
-    wants = [max(pen.advance(head, name),
-                 *(sum(pen.advance(font, text) for text, font, _ in line[i]) for line in cells))
+    wants = [max([pen.advance(head, name)]
+                 + [sum(pen.advance(font, text) for text, font, _ in line[i]) for line in cells])
              for i, name in enumerate(columns)]
+    # A long label has the room short values leave it, as in an HTML table.
+    spare = pen.inner - gap * len(columns) - sum(wants)
+    labels = min(max([pen.advance(plain, _text(row.get("label"))) for row in lines]
+                     + [pen.advance(head, title)]),
+                 int(max(LABEL_SHARE * pen.inner, spare)))
+    room = pen.inner - labels - gap * len(columns)
     widths = _share(room, wants)
     # Room to spare goes to each column in proportion, as in an HTML table.
     stretch = max(1.0, pen.inner / (labels + sum(widths) + gap * len(widths)))
     widths = [stretch * (width + gap) - gap for width in widths]
 
-    def line(texts: list[list[tuple]], heading: bool, label: str) -> None:
+    def line(texts: list[list[tuple]], heading: bool, label: list[tuple]) -> None:
         x = pen.left + pen.inner - sum(widths) - gap * (len(widths) - 1)
         first, heights = len(pen.picture.texts), []
         for parts, width in zip(texts, widths):
             heights.append(pen.put(parts, x, pen.y, width, align=RIGHT))
             x += width + gap
+        heights.append(pen.put(label, pen.left, pen.y, labels))
         tall = max(heights)
         if heading:  # one of a single line stands level with the end of a longer one
             for (_layout, at), height in zip(pen.picture.texts[first:], heights):
                 at.setY(at.y() + tall - height)
-        pen.y += max(tall, pen.put([(label, plain, theme.QUIET)], pen.left, pen.y, labels))
-        pen.y += 0.16 * pen.size
+        pen.y += tall + 0.16 * pen.size
 
-    line([[(name or " ", head, theme.TEXT)] for name in columns], True, "")
-    group = None
-    for row, values in zip(rows, cells):
+    line([[(name or " ", head, theme.TEXT)] for name in columns], True,
+         [(title, head, theme.TEXT)])
+    lines = iter(cells)
+    for row in rows:
         now = _text(row.get("group"))
         if group is not None and now != group:
             pen.rule()
         group = now
-        line(values, False, _text(row.get("label")))
+        if _heading(row):
+            pen.line([(_text(row.get("label")), head, theme.TEXT)])
+            pen.y += 0.16 * pen.size
+        else:
+            line(next(lines), False, [(_text(row.get("label")), plain, theme.QUIET)])
 
 
 def _share(room: float, wants: list[int]) -> list[float]:

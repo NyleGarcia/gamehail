@@ -1,0 +1,52 @@
+{
+ "tool": "uex_marketplace",
+ "args": {
+  "item": "Polaris",
+  "limit": 5
+ },
+ "result": {
+  "item": "Polaris Bit",
+  "operation": "sell",
+  "currency": "aUEC",
+  "soldOutDays": 90,
+  "prices": [
+   {
+    "unit": "unit",
+    "open": {
+     "count": 13,
+     "lowest": 10000000,
+     "median": 15000000,
+     "highest": 20000000
+    },
+    "soldOut": {
+     "count": 16,
+     "lowest": 10000000,
+     "median": 15000000,
+     "highest": 20000000
+    }
+   }
+  ],
+  "notes": [
+   "asking prices of players on UEX's marketplace, not confirmed sales; sold-out offers are closer to what was paid",
+   "no item named exactly \"Polaris\"; this is the only match, Polaris Bit"
+  ],
+  "listings": {
+   "total": 13,
+   "rows": [
+    {
+     "unit": "unit",
+     "added": "2026-11-29",
+     "price": 10000000,
+     "inStock": 1
+    },
+    {
+     "unit": "unit",
+     "added": "2026-11-14",
+     "price": 10000000
+    }
+   ],
+   "nextCursor": "5"
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

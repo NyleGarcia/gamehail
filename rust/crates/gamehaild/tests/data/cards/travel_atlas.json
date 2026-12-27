@@ -1,0 +1,34 @@
+{
+ "tool": "travel",
+ "args": {
+  "from": "Lorville",
+  "to": "ARC-L1",
+  "drive": "Atlas"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "from": {
+   "name": "Lorville",
+   "system": "Stanton",
+   "positionOf": "Hurston"
+  },
+  "to": {
+   "name": "ARC-L1 Wide Forest Station",
+   "system": "Stanton"
+  },
+  "distance": {
+   "km": 20315760,
+   "gm": 20.32
+  },
+  "quantum": {
+   "drive": "Atlas",
+   "speedKmS": 259055,
+   "spoolSeconds": 4.2,
+   "seconds": 109,
+   "cooldownSeconds": 7.6,
+   "fuelRequirement": 0.007546
+  },
+  "note": "straight-line distance between system positions; a surface place or a station without its own position uses its parent's (positionOf), so the figure is off by up to that body's size. Quantum time is an estimate: top speed with stage-one acceleration up and down plus spool, no routing around planets, no calibration. The fuel requirement is the drive's own figure; the records do not give its unit"
+ }
+}

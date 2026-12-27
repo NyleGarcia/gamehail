@@ -1,0 +1,304 @@
+{
+ "tool": "site",
+ "args": {
+  "query": "Liberated Stronghold Sigma"
+ },
+ "result": {
+  "site": {
+   "name": "Liberated Stronghold Sigma",
+   "kind": "Compound",
+   "size": "large",
+   "body": "Nyx I",
+   "system": "Nyx",
+   "region": {
+    "name": "Eastern Expanse",
+    "biome": "grass"
+   },
+   "cluster": "Last Junction",
+   "position": {
+    "latitude": 32.0368,
+    "longitude": -3.8548,
+    "latLong": "32.037° N 3.855° W",
+    "altitudeM": 384,
+    "altitude": "384 m over the mean radius"
+   },
+   "heldBy": {
+    "faction": "First Legion",
+    "hostile": true,
+    "defaultReaction": "Hostile",
+    "shown": "First Legion (hostile by default)"
+   },
+   "plan": {
+    "tiles": 45,
+    "rows": [
+     {
+      "tile": "Compound",
+      "sizeM": 100,
+      "count": 5
+     },
+     {
+      "tile": "Depot",
+      "sizeM": 20,
+      "count": 2
+     },
+     {
+      "tile": "Turret",
+      "sizeM": 20,
+      "count": 6
+     },
+     {
+      "tile": "Watchtower",
+      "sizeM": 20,
+      "count": 2
+     },
+     {
+      "tile": "Cover",
+      "sizeM": 10,
+      "count": 6
+     },
+     {
+      "tile": "Cover",
+      "sizeM": 5,
+      "count": 11
+     },
+     {
+      "tile": "Perimeter",
+      "sizeM": 5,
+      "count": 13
+     }
+    ]
+   },
+   "loot": {
+    "componentSlots": {
+     "total": 13,
+     "where": "command building",
+     "pools": [
+      {
+       "size": 1,
+       "rarity": "Uncommon",
+       "slots": 6,
+       "rows": [
+        {
+         "name": "Polar",
+         "type": "Cooler",
+         "perSlot": 0.2,
+         "atLeastOne": 0.7379
+        },
+        {
+         "name": "DynaFlux",
+         "type": "Power plant",
+         "perSlot": 0.2,
+         "atLeastOne": 0.7379
+        },
+        {
+         "name": "Fierell Cascade",
+         "type": "Power plant",
+         "perSlot": 0.2,
+         "atLeastOne": 0.7379
+        },
+        {
+         "name": "ForceWall",
+         "type": "Shield generator",
+         "perSlot": 0.2,
+         "atLeastOne": 0.7379
+        },
+        {
+         "name": "Veil",
+         "type": "Shield generator",
+         "perSlot": 0.2,
+         "atLeastOne": 0.7379
+        }
+       ]
+      },
+      {
+       "size": 1,
+       "rarity": "Rare",
+       "slots": 4,
+       "rows": [
+        {
+         "name": "Glacier",
+         "type": "Cooler",
+         "perSlot": 0.1429,
+         "atLeastOne": 0.4603
+        },
+        {
+         "name": "SnowBlind",
+         "type": "Cooler",
+         "perSlot": 0.1429,
+         "atLeastOne": 0.4603
+        },
+        {
+         "name": "Slipstream",
+         "type": "Power plant",
+         "perSlot": 0.1429,
+         "atLeastOne": 0.4603
+        },
+        {
+         "name": "Spectre",
+         "type": "Quantum drive",
+         "perSlot": 0.1429,
+         "atLeastOne": 0.4603
+        },
+        {
+         "name": "VK-00",
+         "type": "Quantum drive",
+         "perSlot": 0.1429,
+         "atLeastOne": 0.4603
+        },
+        {
+         "name": "FR-66",
+         "type": "Shield generator",
+         "perSlot": 0.1429,
+         "atLeastOne": 0.4603
+        },
+        {
+         "name": "Mirage",
+         "type": "Shield generator",
+         "perSlot": 0.1429,
+         "atLeastOne": 0.4603
+        }
+       ]
+      },
+      {
+       "size": 2,
+       "rarity": "Rare",
+       "slots": 3,
+       "rows": [
+        {
+         "name": "Avalanche",
+         "type": "Cooler",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        },
+        {
+         "name": "NightFall",
+         "type": "Cooler",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        },
+        {
+         "name": "Eclipse",
+         "type": "Power plant",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        },
+        {
+         "name": "JS-400",
+         "type": "Power plant",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        },
+        {
+         "name": "LuxCore",
+         "type": "Power plant",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        },
+        {
+         "name": "Spicule",
+         "type": "Quantum drive",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        },
+        {
+         "name": "XL-1",
+         "type": "Quantum drive",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        },
+        {
+         "name": "FR-76",
+         "type": "Shield generator",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        },
+        {
+         "name": "Umbra",
+         "type": "Shield generator",
+         "perSlot": 0.1111,
+         "atLeastOne": 0.2976
+        }
+       ]
+      }
+     ]
+    },
+    "other": [
+     {
+      "group": "Weapon boxes",
+      "slots": 63,
+      "rarity": [
+       {
+        "rarity": "Common",
+        "slots": 45
+       },
+       {
+        "rarity": "Uncommon",
+        "slots": 12
+       },
+       {
+        "rarity": "Rare",
+        "slots": 6
+       }
+      ],
+      "kinds": [
+       "Rifle ammo",
+       "SMG ammo"
+      ],
+      "more": 24
+     }
+    ]
+   },
+   "missions": {
+    "total": 31,
+    "byGiver": [
+     {
+      "giver": "Hockrow Agency",
+      "contracts": 15
+     },
+     {
+      "giver": "Eckhart Security",
+      "contracts": 9
+     },
+     {
+      "giver": "Bounty Hunters Guild",
+      "contracts": 4
+     },
+     {
+      "giver": "Northrock Service Group",
+      "contracts": 3
+     }
+    ],
+    "rows": [
+     {
+      "title": "Destroy Illegal Data Hub",
+      "giver": "Hockrow Agency",
+      "scope": "same region"
+     },
+     {
+      "title": "Generator Strike",
+      "giver": "Hockrow Agency",
+      "scope": "anywhere on the planet"
+     }
+    ],
+    "more": 29
+   },
+   "id": "s:Nyx1:4b6f7792ed",
+   "map": "https://lab.starorg.tools/map.html?channel=live&sys=Nyx&sel=s:Nyx1:4b6f7792ed&surf=Nyx1"
+  },
+  "source": {
+   "from": "StarOrg Lab map (lab.starorg.tools), baked into this StarOrg Codex build",
+   "channel": "LIVE",
+   "sitesBuild": "5.0.205.33738",
+   "lootBuild": "5.0.205.51942",
+   "labCommit": "ea6cf4d4af",
+   "labDate": "2026-12-24"
+  },
+  "note": "From StarOrg Lab's map data (`source`), baked into this server, not read from this computer's Data.p4k: names, positions and loot are of that LIVE build and can differ in another build or channel (`ga…",
+  "game": {
+   "channel": "LIVE",
+   "build": "5.0.205.51942",
+   "sameAsSitesBuild": false,
+   "sameAsLootBuild": true
+  }
+ }
+}

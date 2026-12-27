@@ -1,0 +1,47 @@
+{
+ "tool": "law",
+ "args": {
+  "crime": "widow"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "crimes": {
+   "total": 0,
+   "rows": []
+  },
+  "goods": [
+   {
+    "good": "widow",
+    "jurisdiction": "ArcCorp",
+    "rule": "controlled substance, class A",
+    "maxPossessionScu": 0.125
+   },
+   {
+    "good": "widow",
+    "jurisdiction": "Crusader Industries",
+    "rule": "controlled substance, class A",
+    "maxPossessionScu": 0.125
+   },
+   {
+    "good": "widow",
+    "jurisdiction": "Hurston Dynamics",
+    "rule": "controlled substance, class A",
+    "maxPossessionScu": 0.125
+   },
+   {
+    "good": "widow",
+    "jurisdiction": "microTech",
+    "rule": "controlled substance, class A",
+    "maxPossessionScu": 0.125
+   },
+   {
+    "good": "widow",
+    "jurisdiction": "UEE",
+    "rule": "controlled substance, class A",
+    "maxPossessionScu": 0.125
+   }
+  ],
+  "note": "the records give no fine formula: baseFine is the jurisdiction's, escalatedFineMultiplier the crime's late-payment escalation. lifetime, coolOff and earlyPaymentPeriod carry no unit (168 fits hours). localCrimes: crimes this jurisdiction lists itself; with respectsParentLaws its parent's laws apply too. controlledSubstances: the class letter is the list's position, not named in the record. goods: jurisdictions whose own lists name it; one that respects its parent's laws also follows the parent's list"
+ }
+}

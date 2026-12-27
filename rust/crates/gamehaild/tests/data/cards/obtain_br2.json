@@ -1,0 +1,58 @@
+{
+ "tool": "how_to_obtain",
+ "args": {
+  "item": "BR-2 Shotgun"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 1,
+  "results": [
+   {
+    "item": {
+     "className": "behr_shotgun_ballistic_01",
+     "name": "BR-2 Shotgun"
+    },
+    "rows": [
+     {
+      "method": "buy",
+      "effort": 1,
+      "where": "Live Fire Pyro Gateway (Stanton)",
+      "detail": "4,509 aUEC, 2026-12-23; cheapest of 42 shops",
+      "price": 4509,
+      "updated": "2026-12-23",
+      "stale": false
+     },
+     {
+      "method": "craft",
+      "effort": 2,
+      "where": "blueprint BR-2 Shotgun",
+      "detail": "blueprint from Assistance Needed Against XenoThreat Raid, CFP_Pyro_RegionB_H_HHOutpost_HHXSOutpost_MultiSabotage, Clear Outlaw Data Center +11"
+     },
+     {
+      "method": "loot",
+      "effort": 3,
+      "where": "lootgeneration slotpreset generic",
+      "detail": "fixed: weapon_rack_1_behr_shotgun_common_001, 16.7% per box; best of 100 areas",
+      "odds": 0.16666666666666666
+     },
+     {
+      "method": "loot",
+      "effort": 3,
+      "where": "lootgeneration slotpreset kaboos",
+      "detail": "fixed: weapon_rack_1_behr_shotgun_common_001, 16.7% per box",
+      "odds": 0.16666666666666666
+     }
+    ],
+    "notes": [],
+    "blueprints": [
+     {
+      "name": "BR-2 Shotgun",
+      "record": "CraftingBlueprintRecord.BP_CRAFT_behr_shotgun_ballistic_01"
+     }
+    ],
+    "app": "starorg-codex://open/blueprints?q=BR-2%20Shotgun"
+   }
+  ]
+ }
+}

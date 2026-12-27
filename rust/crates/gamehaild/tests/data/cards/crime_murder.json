@@ -1,0 +1,27 @@
+{
+ "tool": "law",
+ "args": {
+  "crime": "murder"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "crimes": {
+   "total": 1,
+   "rows": [
+    {
+     "crime": "Homicide",
+     "record": "Murder",
+     "category": "felonies",
+     "felony": true,
+     "crimeStatPoints": 5000,
+     "lifetime": 168,
+     "triggers": [
+      "KillActor"
+     ]
+    }
+   ]
+  },
+  "note": "the records give no fine formula: baseFine is the jurisdiction's, escalatedFineMultiplier the crime's late-payment escalation. lifetime, coolOff and earlyPaymentPeriod carry no unit (168 fits hours). localCrimes: crimes this jurisdiction lists itself; with respectsParentLaws its parent's laws apply too. controlledSubstances: the class letter is the list's position, not named in the record. goods: jurisdictions whose own lists name it; one that respects its parent's laws also follows the parent's list"
+ }
+}

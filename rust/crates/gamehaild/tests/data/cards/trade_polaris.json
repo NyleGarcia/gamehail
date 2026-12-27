@@ -1,0 +1,103 @@
+{
+ "tool": "contract",
+ "args": {
+  "query": "Now make Polaris"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "contracts": {
+   "total": 1,
+   "rows": [
+    {
+     "title": "Now make Polaris. Short Time Deal.",
+     "contractor": "Wikelo",
+     "type": "collection",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Wikelo Arrive to System"
+        ]
+       }
+      ],
+      "handIns": [
+       {
+        "item": "Ace Interceptor Helmet",
+        "amount": 15
+       },
+       {
+        "item": "Wikelo Favor",
+        "amount": 50
+       },
+       {
+        "item": "Polaris Bit",
+        "amount": 15
+       },
+       {
+        "item": "UEE 6th Platoon Medal (Pristine)",
+        "amount": 15
+       },
+       {
+        "item": "MG Scrip",
+        "amount": 20
+       },
+       {
+        "item": "DCHS-05 Orbital Positioning Comp-Board",
+        "amount": 10
+       },
+       {
+        "item": "Irradiated Valakkar Pearl (Grade AAA)",
+        "amount": 15
+       },
+       {
+        "item": "RCMBNT-PWL-1",
+        "amount": 1
+       },
+       {
+        "item": "RCMBNT-PWL-2",
+        "amount": 1
+       },
+       {
+        "item": "RCMBNT-PWL-3",
+        "amount": 1
+       },
+       {
+        "item": "RCMBNT-RGL-1",
+        "amount": 1
+       },
+       {
+        "item": "RCMBNT-RGL-2",
+        "amount": 1
+       },
+       {
+        "_more": 1
+       }
+      ]
+     },
+     "gives": {
+      "reputation": [
+       {
+        "faction": "Wikelo",
+        "scope": "Wikelo",
+        "amount": 1000
+       }
+      ],
+      "items": [
+       {
+        "item": "rsi_polaris_collector_military",
+        "amount": 1
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "note": "standing from/to: the rank range the contract is offered in, rep = the reputation that rank starts at. payout \"calculated\": the server works it out, the records hold no amount. cooldown: as the record states it, no unit given (values fit minutes). completed: earlier contracts to finish first (count of them, `of` the ones that unlock it). handIns: what a Wikelo trade takes. where: mission localities"
+ }
+}

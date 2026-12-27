@@ -1,0 +1,130 @@
+{
+ "tool": "planet",
+ "args": {
+  "body": "Pyro I"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "body": {
+   "name": "Pyro I",
+   "system": "Pyro",
+   "type": "Planet",
+   "radiusKm": 412,
+   "gravity": 9.81,
+   "dayHours": 2.42,
+   "atmosphere": {
+    "pressureAtm": 2.62,
+    "temperatureC": 225.9,
+    "humidity": 0,
+    "composition": [
+     {
+      "gas": "CarbonDioxide",
+      "share": 0.954774
+     },
+     {
+      "gas": "Nitrogen",
+      "share": 0.045226
+     }
+    ]
+   },
+   "weather": {
+    "maxWindSpeed": 25.5,
+    "temperatureRange": 10,
+    "humidityRange": 0.5
+   }
+  },
+  "spawnLocation": "Pyro I",
+  "spawnGroups": [
+   {
+    "group": "Havestables",
+    "probability": 45,
+    "entries": [
+     {
+      "pickup": "Decari",
+      "share": 20.76923
+     },
+     {
+      "pickup": "Fotia",
+      "share": 13.84615
+     },
+     {
+      "pickup": "Wuotan",
+      "share": 10.38462
+     }
+    ]
+   },
+   {
+    "group": "FPS_Mineables",
+    "probability": 12.5,
+    "entries": [
+     {
+      "rock": "Aphorite",
+      "kind": "hand",
+      "signature": 3000,
+      "share": 7.325
+     },
+     {
+      "rock": "Dolivine",
+      "kind": "hand",
+      "signature": 3000,
+      "share": 4.425
+     },
+     {
+      "rock": "Hadanite",
+      "kind": "hand",
+      "signature": 3000,
+      "share": 0.75
+     }
+    ]
+   },
+   {
+    "group": "GroundVehicle_Mineables",
+    "probability": 25,
+    "entries": [
+     {
+      "rock": "Beradom",
+      "kind": "vehicle",
+      "signature": 4000,
+      "share": 25
+     }
+    ]
+   },
+   {
+    "group": "SpaceShip_Mineables",
+    "probability": 7.5,
+    "entries": [
+     {
+      "rock": "Iron (Ore)",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 4270,
+      "share": 2.45495
+     },
+     {
+      "rock": "Copper (Ore)",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 4240,
+      "share": 2.44745
+     },
+     {
+      "rock": "Tin (Ore)",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 4195,
+      "share": 2.44745
+     },
+     {
+      "rock": "Stileron",
+      "tier": "Legendary",
+      "kind": "ship",
+      "signature": 3185,
+      "share": 0.15015
+     }
+    ]
+   }
+  ],
+  "note": "grounds: a planet file's terrain and ecosystem layers (what the game paints the surface with; the nearest thing to biomes in the data) and what spawns on each: rocks for mining (deposit, tier, scan signature) and pickups picked by hand; density as the file states it (no unit). spawnGroups: a body or belt without a planet file rolls these instead; probability is the group's, share each entry's weight within the data. No creature or NPC spawns are extracted. Temperature and pressure are at altitude 0"
+ }
+}

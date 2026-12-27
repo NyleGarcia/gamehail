@@ -1,0 +1,21 @@
+{
+ "tool": "travel",
+ "args": {
+  "from": "Lorville",
+  "to": "Pyro Gateway"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "from": {
+   "name": "Lorville",
+   "system": "Stanton",
+   "positionOf": "Hurston"
+  },
+  "to": {
+   "name": "Pyro Gateway",
+   "system": "Nyx"
+  },
+  "note": "different systems: the trip needs a jump point, which this does not route"
+ }
+}

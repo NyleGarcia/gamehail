@@ -1,0 +1,71 @@
+{
+ "tool": "law",
+ "args": {
+  "crime": "trespass"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "crimes": {
+   "total": 5,
+   "rows": [
+    {
+     "crime": "Trespassing (First Degree)",
+     "record": "FelonyTrespassing",
+     "category": "misdemeanours",
+     "felony": false,
+     "lifetime": 168,
+     "earlyPaymentPeriod": 168,
+     "escalatedFineMultiplier": 320,
+     "triggers": [
+      "State_Trespassing"
+     ]
+    },
+    {
+     "crime": "Trespassing (First Degree)",
+     "record": "FelonyTrespassingDirect",
+     "category": "misdemeanours",
+     "felony": false,
+     "lifetime": 168,
+     "earlyPaymentPeriod": 168,
+     "escalatedFineMultiplier": 160,
+     "triggers": [
+      "Trespassing"
+     ]
+    },
+    {
+     "crime": "Trespassing (Second Degree)",
+     "record": "MisdemeanorTrespassing",
+     "category": "misdemeanours",
+     "lifetime": 168,
+     "earlyPaymentPeriod": 168,
+     "escalatedFineMultiplier": 32,
+     "triggers": [
+      "State_Intruding"
+     ]
+    },
+    {
+     "crime": "Trespassing (Second Degree)",
+     "record": "MisdemeanorTrespassingDirect",
+     "category": "misdemeanours",
+     "lifetime": 168,
+     "earlyPaymentPeriod": 168,
+     "escalatedFineMultiplier": 32,
+     "triggers": []
+    },
+    {
+     "crime": "Trespassing (Second Degree)",
+     "record": "RestrictedAreaTrespass",
+     "category": "misdemeanours",
+     "lifetime": 168,
+     "earlyPaymentPeriod": 168,
+     "escalatedFineMultiplier": 32,
+     "triggers": [
+      "RestrictedAreaTrespass"
+     ]
+    }
+   ]
+  },
+  "note": "the records give no fine formula: baseFine is the jurisdiction's, escalatedFineMultiplier the crime's late-payment escalation. lifetime, coolOff and earlyPaymentPeriod carry no unit (168 fits hours). localCrimes: crimes this jurisdiction lists itself; with respectsParentLaws its parent's laws apply too. controlledSubstances: the class letter is the list's position, not named in the record. goods: jurisdictions whose own lists name it; one that respects its parent's laws also follows the parent's list"
+ }
+}

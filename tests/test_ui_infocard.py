@@ -60,6 +60,16 @@ CRAFTED = {**VERSUS, "id": "p8 k2", "name": "P8-AR Rifle vs Model-K2 Rifle",
                     row("Mass, kg", "", values=["2.4", "3.2"], to_values=[], best=None),
                     row("Buy for, aUEC", "", "prices", values=["", "5,409*"], tone="price",
                         best=None)]}
+# What it is first, then a table with a heading over each group.
+SITE = {**RIFLE, "id": "site", "kind": "site", "name": "Liberated Stronghold Sigma", "tier": "",
+        "figures": [], "columns": ["Per slot", "At least one"],
+        "rows": [row("Held by", "First Legion", detail="hostile by default", tone="old"),
+                 row("Position", "32.037° N 3.855° W"),
+                 row("S1 Uncommon, 6 slots", "", "pool 1"),
+                 row("Polar cooler", "", "pool 1", values=["20%", "74%"]),
+                 row("Fierell Cascade power plant", "", "pool 1", values=["20%", "74%"]),
+                 row("S1 Rare, 4 slots", "", "pool 2"),
+                 row("Glacier cooler", "", "pool 2", values=["14%", "46%"])]}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -336,7 +346,7 @@ def test_a_long_card_loses_lines_evenly_and_says_so():
 
 
 @pytest.mark.parametrize("size", [11, 15, 26, 40])
-@pytest.mark.parametrize("card", [RIFLE, ORE, VERSUS, CRAFTED, {
+@pytest.mark.parametrize("card", [RIFLE, ORE, VERSUS, CRAFTED, SITE, {
     **RIFLE, "name": "Extraordinarily " * 9, "aside": "Manufacturer of things " * 4,
     "figures": [figure("1,234,567,890", "a long label for it"),
                 figure("9,876,543,210", "another one", tone="better")],
@@ -364,6 +374,40 @@ def test_no_text_leaves_the_card_or_meets_another(size, card):
                         a.top(), b.top()) <= 0.3 * min(a.height(), b.height())
 
 
+def test_a_table_has_the_lines_over_it_and_a_heading_over_each_group():
+    picture = compose(SITE, width=infocard.WIDE * 15)
+    words = picture.words()
+    # The lines before the first with values are drawn as on any card, above the table.
+    assert words[3:7] == ["Held by", "First Legion", "hostile by default", "Position"]
+    assert "–" not in words
+
+    def at(text):
+        layout, place = next((layout, at) for layout, at in picture.texts
+                             if layout.text() == text)
+        return layout, place
+
+    def runs(text):
+        return [(run.format.font().weight(), run.format.foreground().color().name())
+                for run in at(text)[0].formats()]
+
+    # The first heading stands in the line of the column names, level with them; the next
+    # one has a line of its own, under the line between the groups.
+    first, heads = at("S1 Uncommon, 6 slots")[1], at("Per slot")[1]
+    assert first.y() == heads.y() and first.x() == picture.pad
+    assert runs("S1 Uncommon, 6 slots") == runs("At least one") == [(600, theme.TEXT)]
+    assert runs("S1 Rare, 4 slots") == [(600, theme.TEXT)]
+    assert runs("Polar cooler") == [(400, theme.QUIET)]
+    second = at("S1 Rare, 4 slots")[1].y()
+    assert len(picture.rules) == 4  # under the name, over the table, between pools, the foot
+    assert at("Fierell Cascade power plant")[1].y() < picture.rules[2] < second
+    assert runs("First Legion") == [(400, theme.RED)]
+    # A long label has the room the short values leave it: one line, as on the page.
+    assert at("Fierell Cascade power plant")[0].lineCount() == 1
+    # A table with headings is a list of things by name: it takes the wide card.
+    assert infocard._wide(SITE) and not infocard._wide({**SITE, "columns": []})
+    assert not infocard._wide({**SITE, "rows": SITE["rows"][3:5]})
+
+
 def test_wrapped_text_does_not_end_in_a_lone_word():
     long = {**RIFLE, "rows": [row("Craft from", "Agricium, Hadanite, Pressurized Ice")]}
     layout = next(layout for layout, _ in compose(long).texts if "Agricium" in layout.text())
@@ -386,6 +430,17 @@ def test_nothing_is_drawn_while_nothing_changes(app, overlay, monkeypatch):
     assert not overlay.card.findChildren(QtCore.QTimer)
 
 
+def test_crafted_values_of_another_kind_and_text_of_spaces_only_do_no_harm():
+    odd = {"name": "Odd", "columns": ["A", "B"],
+           "rows": [{"label": "DPS", "values": ["1", "2"], "to_values": 5}]}
+    assert not infocard._wide(odd)
+    assert compose(odd) is not None
+    assert not infocard._wide({"name": "Odd", "columns": 3, "rows": []})
+    pen = infocard._Pen(15, 345)
+    for blank, width in (("\u2028", 300), ("\t\t\t", 60), ("\u00a0" * 40, 60)):
+        assert pen.put([(blank, pen.font(), theme.TEXT)], 0, 0, width) > 0
+
+
 # -- one design --------------------------------------------------------------------------
 
 
@@ -396,6 +451,16 @@ def test_the_page_for_obs_has_the_same_colours_and_measures():
     assert {name: colours[name] for name in infocard.TONES} == infocard.TONES
     assert (colours["panel"], colours["text"], colours["quiet"], colours["line"]) == (
         theme.PANEL, theme.TEXT, theme.QUIET, theme.LINE)
+    # Only the crafted value that is best is bold, as `_table` has it, whatever the column's
+    # own value is; a group's line has the same room above it as below.
+    # A heading of a table is drawn as the column names are, at the left.
+    for rule in ("td .better { font-weight: 400; } td .better.best { font-weight: 700; }",
+                 "th.head, td.head { color: var(--text); font-weight: 600; font-size: .9rem; "
+                 "text-align: left; }",
+                 "tr.next td { padding-top: .6rem; }",
+                 "tr:has(+ tr.next) td { padding-bottom: .6rem; }"):
+        assert rule in page
+    assert "padding-top: .08rem; padding-bottom" not in page
     for rule in (f"width: {infocard.WIDTH}rem", f"#card.wide {{ width: {infocard.WIDE}rem",
                  f"h1 {{ font-size: {infocard.NAME}rem",
                  f".figure {{ font-size: {infocard.FIGURE}rem"):

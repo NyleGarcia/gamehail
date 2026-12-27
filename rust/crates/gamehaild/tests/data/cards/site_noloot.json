@@ -1,0 +1,38 @@
+{
+ "tool": "site",
+ "args": {
+  "query": "Underground facility",
+  "body": "Hurston"
+ },
+ "result": {
+  "site": {
+   "name": "Underground facility",
+   "kind": "Bunker",
+   "body": "Hurston",
+   "system": "Stanton",
+   "position": {
+    "latitude": -39.7397,
+    "longitude": -5.53,
+    "latLong": "39.740° S 5.530° W",
+    "altitudeM": 1509,
+    "altitude": "1.5 km over the mean radius"
+   },
+   "id": "s:Stanton1:4320ab8ff3",
+   "map": "https://lab.starorg.tools/map.html?channel=live&sys=Stanton&sel=s:Stanton1:4320ab8ff3&surf=Stanton1"
+  },
+  "source": {
+   "from": "StarOrg Lab map (lab.starorg.tools), baked into this StarOrg Codex build",
+   "channel": "LIVE",
+   "sitesBuild": "5.0.205.33738",
+   "labCommit": "ea6cf4d4af",
+   "labDate": "2026-12-24"
+  },
+  "lootNote": "no loot or missions here: the Lab's loot data covers Nyx I only, not Hurston",
+  "note": "From StarOrg Lab's map data (`source`), baked into this server, not read from this computer's Data.p4k: names, positions…",
+  "game": {
+   "channel": "LIVE",
+   "build": "5.0.205.51942",
+   "sameAsSitesBuild": false
+  }
+ }
+}

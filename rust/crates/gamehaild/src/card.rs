@@ -24,6 +24,12 @@ const ROWS_MAX: usize = 12;
 const COLUMNS_MAX: usize = 3;
 /// As many of a terminal's commodities as one lookup gives.
 const TERMINAL_PAGE: usize = 50;
+/// How many more pages of a terminal the card asks for, at most.
+const TERMINAL_MORE: u64 = 2;
+/// As many pools as one `reward_pools` lookup gives.
+const POOLS_PAGE: usize = 50;
+/// As many terminals as the card asks `uex_terminals` for at once.
+const TERMINALS_PAGE: usize = 50;
 /// A price this many days old is one starorg-codex calls stale too.
 const STALE_DAYS: i64 = 30;
 
@@ -54,11 +60,29 @@ pub enum Fact {
     Routes,
     /// `contract`: what it needs and gives.
     Contract,
-    /// `mission`.
+    /// `mission`: a contract with the blueprints it awards.
     Mission,
+    /// `mission`: the broker's entry, with what it pays and the buy-in.
+    Broker,
     Compared,
     /// `reputation`: a faction's ranks.
     Standing,
+    /// `where_to_buy` with a place and no item: its shops and what they sell.
+    Stock,
+    /// `reward_pools`: the pools a blueprint is in, and the contracts that award from them.
+    Pools,
+    /// `travel` with a drive: the trip, with each drive it was timed for under `drives`.
+    Trip,
+    /// `law` with a crime: the crimes that match it.
+    Crimes,
+    /// `planet`: a body or belt, what it is like and what spawns there.
+    Body,
+    /// `uex_terminals`: the trade terminals at a place, with what was asked under `query` and
+    /// `type`.
+    Terminals,
+    /// `site` with one match: the site in full, with `source`, `game` and `lootNote` beside it.
+    /// One of several matches is [`Fact::Listed`], of the same shape.
+    Site,
 }
 
 /// Things of different classes are never the same, whatever they are called.
@@ -73,6 +97,18 @@ enum Class {
     Terminal,
     /// A faction's reputation track.
     Standing,
+    /// The shops at a place.
+    Place,
+    /// A quantum trip from one place to another.
+    Trip,
+    /// A crime, or those that match what was asked.
+    Crime,
+    /// A planet, moon, belt or Lagrange point.
+    Body,
+    /// The trade terminals at a place, as `uex_terminals` lists them.
+    Terminals,
+    /// A surface site of the Lab's map: a compound, an outpost, a cave.
+    Site,
 }
 
 /// What of a thing its card is about.
@@ -85,6 +121,9 @@ enum Focus {
     Recipe,
     /// Where it is looted: that was looked up, and the thing itself was not.
     Loot,
+    /// The contracts that give its blueprint: those were looked up, and the thing itself was
+    /// not.
+    Blueprint,
 }
 
 /// What a card is about, with everything known of it.
@@ -193,6 +232,27 @@ fn lookup(call: &ToolCall) -> Option<Lookup> {
                 findings.push(thing(ore, Fact::Mined, (*ore).clone(), certain, true));
             }
         }
+        // Without an item it is about the place: what its shops sell.
+        "where_to_buy" if !args["item"].is_string() => {
+            let shops = rows(&data["terminals"]);
+            let places = dicts(&data["places"]);
+            let sites = |records: &[&Value]| {
+                let sites = records.iter().map(|r| {
+                    let location = text(&r["location"]);
+                    location.split(", ").next().unwrap_or_default().to_owned()
+                });
+                unique(sites.filter(|site| !site.is_empty()))
+            };
+            let name = match (&shops[..], &sites(&shops)[..]) {
+                ([shop], _) => terminal(&text(&shop["terminal"])),
+                (_, [site]) => site.clone(),
+                _ => clean(&text(&data["place"])),
+            };
+            if !shops.is_empty() || !places.is_empty() {
+                let key = format!("shops {}", fold(&name));
+                findings.push(named(Class::Place, key, name, Fact::Stock, data.clone()));
+            }
+        }
         "how_to_obtain" | "where_found" | "where_to_buy" => {
             let vehicle = &data["vehicle"];
             if vehicle.is_object() {
@@ -238,7 +298,17 @@ fn lookup(call: &ToolCall) -> Option<Lookup> {
         "uex_marketplace" => {
             let name = text(&data["item"]);
             let (class, value) = (Class::Thing, data.clone());
-            findings.push(named(class, String::new(), name, Fact::Market, value));
+            // "no item named exactly "Polaris"; this is the only match, Polaris Bit"
+            let notes = data["notes"].as_array().into_iter().flatten().map(text);
+            let near = notes.into_iter().any(|note| note.contains("named exactly"));
+            findings.push(Finding {
+                nearest_to: if near {
+                    text(&args["item"])
+                } else {
+                    String::new()
+                },
+                ..named(class, String::new(), name, Fact::Market, value)
+            });
         }
         "scan_signature" if data["matches"].is_array() => {
             let signature = number(&data["signature"])?;
@@ -267,35 +337,191 @@ fn lookup(call: &ToolCall) -> Option<Lookup> {
             let contracts = &data["contracts"];
             let asked = fold(&text(&args["query"]));
             let only = total(contracts) + total(&data["missions"]) == 1;
-            for row in rows(contracts) {
-                let fact = if tool == "contract" {
-                    Fact::Contract
-                } else {
-                    Fact::Mission
-                };
+            let fact = if tool == "contract" {
+                Fact::Contract
+            } else {
+                Fact::Mission
+            };
+            let all = rows(contracts);
+            for row in &all {
                 let title = text(&row["title"]);
+                // Variants of one title (one in Nyx, one in Stanton): each, for the card to
+                // tell which the answer is about.
+                let variants: Vec<Value> = all
+                    .iter()
+                    .filter(|other| !title.is_empty() && text(&other["title"]) == title)
+                    .map(|other| (*other).clone())
+                    .collect();
+                let mut value = (*row).clone();
+                if variants.len() > 1 {
+                    value["variants"] = Value::Array(variants);
+                }
                 let titles = row["missions"].as_array().into_iter().flatten().map(text);
                 for title in titles.chain([title]).filter(|title| !title.is_empty()) {
                     let key = fold(&title);
                     let certain = only || key == asked;
-                    let value = row.clone();
                     findings.push(Finding {
                         certain,
                         lists: false,
-                        ..named(Class::Mission, key, title, fact, value)
+                        ..named(Class::Mission, key, title, fact, value.clone())
                     });
                 }
             }
+            // The mission broker's entries: what it pays, and the buy-in.
+            for row in rows(&data["missions"]) {
+                let title = match text(&row["title"]) {
+                    title if title.is_empty() => text(&row["name"]),
+                    title => title,
+                };
+                let key = fold(&title);
+                let certain = only || key == asked;
+                findings.push(Finding {
+                    certain,
+                    lists: false,
+                    ..named(Class::Mission, key, title, Fact::Broker, row.clone())
+                });
+            }
         }
         "reputation" => {
-            if let Some(scope) = rows(&data["scopes"]).first() {
-                // "mercenary guild" as asked: the track is shared by several guilds.
-                let asked = text(&args["faction"]);
-                let words = asked.split_whitespace().map(capital);
-                let name = words.collect::<Vec<_>>().join(" ");
-                let key = format!("standing {}", fold(&name));
-                let value = (*scope).clone();
-                findings.push(named(Class::Standing, key, name, Fact::Standing, value));
+            // "mercenary guild" as asked: the track is shared by several guilds.
+            let asked = text(&args["faction"]);
+            let words = asked.split_whitespace().map(capital);
+            let name = words.collect::<Vec<_>>().join(" ");
+            let scopes = rows(&data["scopes"]);
+            for scope in &scopes {
+                let mut key = format!("standing {}", fold(&name));
+                let found = if let [_] = scopes[..] {
+                    named(
+                        Class::Standing,
+                        key,
+                        name.clone(),
+                        Fact::Standing,
+                        (*scope).clone(),
+                    )
+                } else {
+                    // Of several the answer tells which (`scope_of`), or none is meant.
+                    key = format!("{key} {}", fold(&text(&scope["scope"])));
+                    Finding {
+                        certain: false,
+                        lists: false,
+                        ..named(
+                            Class::Standing,
+                            key,
+                            name.clone(),
+                            Fact::Standing,
+                            (*scope).clone(),
+                        )
+                    }
+                };
+                findings.push(found);
+            }
+        }
+        "reward_pools" => {
+            // Each blueprint a contract awards is a thing; the pools are what is known of it.
+            let asked = fold(&text(&args["query"]));
+            let pools = rows(&data["pools"]);
+            // Only those a contract gives with a chance: without one there is nothing to show.
+            let given = pools.iter().filter(|pool| {
+                let given = dicts(&pool["awardedBy"]);
+                given
+                    .iter()
+                    .any(|contract| number(&contract["chance"]).is_some())
+            });
+            let blueprints = given.flat_map(|pool| dicts(&pool["blueprints"]));
+            for name in unique(blueprints.map(|blueprint| text(&blueprint["name"]))) {
+                let certain = fold(&name) == asked;
+                let found = named(Class::Thing, String::new(), name, Fact::Pools, data.clone());
+                findings.push(Finding { certain, ..found });
+            }
+        }
+        // Without a drive it is only a distance, and between systems not even that.
+        "travel" if data["quantum"]["seconds"].is_number() => {
+            let (from, to) = (text(&data["from"]["name"]), text(&data["to"]["name"]));
+            if !from.is_empty() && !to.is_empty() {
+                let key = format!("trip {} to {}", fold(&from), fold(&to));
+                let name = format!("{from} to {to}");
+                findings.push(named(Class::Trip, key, name, Fact::Trip, data.clone()));
+            }
+        }
+        // A good that is controlled somewhere is no crime: its `goods` have no card. Nor has a
+        // crime the data gives no numbers for: it would be a name and nothing else.
+        "law" if rows(&data["crimes"]).iter().any(|r| crime_numbers(r)) => {
+            let crimes = rows(&data["crimes"]);
+            let name = match &unique(crimes.iter().map(|row| text(&row["crime"])))[..] {
+                [one] => one.clone(),
+                _ => {
+                    let asked = text(&args["crime"]);
+                    asked
+                        .split_whitespace()
+                        .map(capital)
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                }
+            };
+            let key = format!("crime {}", fold(&name));
+            let value = data["crimes"].clone();
+            findings.push(named(Class::Crime, key, name, Fact::Crimes, value));
+        }
+        // A belt has no `body`, only the place its spawns are rolled for: "Keeger Belt
+        // (Nyx_KeegerBelt)".
+        "planet" if data["body"].is_object() || data["spawnLocation"].is_string() => {
+            let name = match text(&data["body"]["name"]) {
+                name if name.is_empty() => {
+                    let place = text(&data["spawnLocation"]);
+                    place.split(" (").next().unwrap_or_default().to_owned()
+                }
+                name => name,
+            };
+            let key = format!("body {}", fold(&name));
+            let mut value = data.clone();
+            if args["ground"].is_string() {
+                value["ground"] = args["ground"].clone();
+            }
+            findings.push(named(Class::Body, key, name, Fact::Body, value));
+        }
+        "uex_terminals" if !rows(&data["terminals"]).is_empty() => {
+            let list = rows(&data["terminals"]);
+            let kind = text(&args["type"]);
+            let name = match shared_place(&list) {
+                Some(place) => place,
+                None if args["query"].is_string() => {
+                    let words = text(&args["query"]);
+                    let words = words.split_whitespace().map(capital);
+                    words.collect::<Vec<_>>().join(" ")
+                }
+                None => capital(&terminal_kind(&kind)),
+            };
+            let key = format!("terminals {}", fold(&format!("{name} {kind}")));
+            let value = json!({
+                "terminals": data["terminals"], "query": args["query"], "type": args["type"],
+            });
+            findings.push(named(Class::Terminals, key, name, Fact::Terminals, value));
+        }
+        // One site in full, or rows of several to pick from: the answer may name one of them.
+        "site" => {
+            let found = |record: &Value, fact: Fact, certain: bool| {
+                let id = text(&record["id"]);
+                let key = if id.is_empty() {
+                    String::new()
+                } else {
+                    format!("site {id}")
+                };
+                let value = json!({
+                    "site": record, "source": data["source"], "game": data["game"],
+                    "lootNote": data["lootNote"],
+                });
+                let found = named(Class::Site, key, text(&record["name"]), fact, value);
+                Finding {
+                    certain,
+                    lists: certain,
+                    ..found
+                }
+            };
+            if data["site"].is_object() {
+                findings.push(found(&data["site"], Fact::Site, true));
+            }
+            for row in rows(&data["matches"]) {
+                findings.push(found(row, Fact::Listed, false));
             }
         }
         "compare" => {
@@ -317,11 +543,83 @@ fn lookup(call: &ToolCall) -> Option<Lookup> {
         _ => {}
     }
     findings.retain(|f| !f.name.is_empty());
+    // The Lab's map is of a build of its own.
+    let build = match text(&data["build"]) {
+        build if build.is_empty() => text(&data["source"]["sitesBuild"]),
+        build => build,
+    };
     Some(Lookup {
         server: server.to_owned(),
-        build: text(&data["build"]),
+        build,
         findings,
     })
+}
+
+/// The fields of a crime's record that are numbers on its card.
+const CRIME_NUMBERS: [&str; 2] = ["crimeStatPoints", "escalatedFineMultiplier"];
+
+/// Whether a crime's record has a number for the card.
+fn crime_numbers(record: &Value) -> bool {
+    CRIME_NUMBERS
+        .iter()
+        .any(|field| number(&record[*field]).is_some())
+}
+
+/// The places a `uex_terminals` row names, from the narrowest to the widest.
+const TERMINAL_PLACES: [&str; 6] = [
+    "outpost_name",
+    "space_station_name",
+    "city_name",
+    "moon_name",
+    "planet_name",
+    "star_system_name",
+];
+
+/// The narrowest place every terminal of a list is at, as the data names it.
+fn shared_place(list: &[&Value]) -> Option<String> {
+    TERMINAL_PLACES.iter().find_map(|field| {
+        let first = text(&list.first()?[*field]);
+        let all = list.iter().all(|row| text(&row[*field]) == first);
+        (all && !first.is_empty()).then_some(first)
+    })
+}
+
+/// The body a terminal is on or at: its moon, else its planet; `""` for neither (a station
+/// at a jump point).
+fn body_of(row: &Value) -> String {
+    match text(&row["moon_name"]) {
+        moon if moon.is_empty() => text(&row["planet_name"]),
+        moon => moon,
+    }
+}
+
+/// The outpost, station or city a terminal is in; its own name when it gives none.
+fn post_of(row: &Value) -> String {
+    let posts = ["outpost_name", "space_station_name", "city_name", "name"];
+    let found = posts.iter().map(|field| text(&row[*field]));
+    found
+        .into_iter()
+        .find(|post| !post.is_empty())
+        .unwrap_or_default()
+}
+
+/// A terminal's `type` in plain words: `vehicle_rent` as `vehicle rental`.
+fn terminal_kind(kind: &str) -> String {
+    match kind {
+        "commodity_raw" => "raw commodity".to_owned(),
+        "vehicle_buy" => "vehicle sales".to_owned(),
+        "vehicle_rent" => "vehicle rental".to_owned(),
+        kind => kind.replace('_', " "),
+    }
+}
+
+/// Whether a finding is the terminals at a body, of every type: what its card wants.
+fn terminals_of(body: &str, found: &Finding) -> bool {
+    let asked = fold(&text(&found.value["query"]));
+    found.fact == Fact::Terminals
+        && text(&found.value["type"]).is_empty()
+        && !fold(body).is_empty()
+        && (asked == fold(body) || fold(&found.name) == fold(body))
 }
 
 /// A ship's name without its maker, which nobody says: "Drake Cutlass Black". Items have none.
@@ -359,19 +657,58 @@ fn same(a: (&str, &str), b: (&str, &str)) -> bool {
     fold(a.1) == fold(b.1) || one_ship(a.1, b.1)
 }
 
-/// The words of a name an answer has, of those that tell it from its rivals.
+/// The words of a name an answer has, of those that tell it from its rivals. A word two of
+/// them have tells none apart: "rifle" of two rifles and a pistol. A name with no word of its
+/// own ("P8-AR Rifle" beside "P8-AR Rifle Magazine") is named where it is said whole and a
+/// longer rival is not.
 fn heard(name: &str, rivals: &[&str], answer: &[&str]) -> (usize, usize) {
     let folded = fold(name);
     let rivals: Vec<String> = rivals.iter().map(|rival| fold(rival)).collect();
     let shared = |word: &str| {
-        let mut all = rivals
+        let having = rivals
             .iter()
-            .map(|rival| rival.split(' ').any(|w| w == word));
-        rivals.len() > 1 && all.all(|has| has)
+            .filter(|rival| rival.split(' ').any(|w| w == word));
+        having.count() > 1
     };
     let own: Vec<&str> = folded.split(' ').filter(|word| !shared(word)).collect();
+    if own.is_empty() && !folded.is_empty() {
+        let mut all = rivals;
+        all.retain(|rival| *rival != folded);
+        all.insert(0, folded.clone());
+        let named = said_whole(&answer.join(" "), &all)[0];
+        return (if named { 100 } else { 0 }, folded.len());
+    }
     let hits = own.iter().filter(|word| answer.contains(word)).count();
     (hits * 100 / own.len().max(1), folded.len())
+}
+
+/// Which of the folded `names` a folded text says, each where it is not part of a longer one
+/// said at that place: "Contractor" in "Sr. Contractor" is not said.
+fn said_whole(text: &str, names: &[String]) -> Vec<bool> {
+    let text = format!(" {text} ");
+    let spans: Vec<Vec<(usize, usize)>> = names
+        .iter()
+        .map(|name| {
+            if name.is_empty() {
+                return Vec::new();
+            }
+            let phrase = format!(" {name} ");
+            let at = places(&text, &phrase);
+            at.into_iter().map(|at| (at, at + phrase.len())).collect()
+        })
+        .collect();
+    let within = |(from, to): (usize, usize), of: usize| {
+        spans[of]
+            .iter()
+            .any(|&(a, b)| a <= from && to <= b && b - a > to - from)
+    };
+    (0..names.len())
+        .map(|at| {
+            spans[at]
+                .iter()
+                .any(|&span| !(0..names.len()).any(|other| other != at && within(span, other)))
+        })
+        .collect()
 }
 
 /// The finding the turn was about. `done`: the answer is complete, so if it does not name one
@@ -409,7 +746,9 @@ fn choose<'a>(found: &[&'a Finding], answer: &str, done: bool) -> Option<&'a Fin
     let mut named: Vec<(usize, &Finding)> = loose
         .iter()
         .filter_map(|f| match heard(&f.name, &[], &answer) {
-            (100, length) if f.fact != Fact::Signatures => Some((length, *f)),
+            (100, length) if !matches!(f.fact, Fact::Signatures | Fact::Standing) => {
+                Some((length, *f))
+            }
             _ => None,
         })
         .collect();
@@ -422,6 +761,25 @@ fn choose<'a>(found: &[&'a Finding], answer: &str, done: bool) -> Option<&'a Fin
         (Some(only), None) => Some(only),
         _ => None,
     }
+}
+
+/// Whether a loose match is the only one of its class the answer names in full: of several
+/// sites, one named beside another is no telling which. A name inside the chosen one's ("Rock
+/// cave" in "Rock cave entrance") is not another.
+fn named_alone(chosen: &Finding, found: &[&Finding], answer: &str) -> bool {
+    if chosen.certain || chosen.class != Class::Site {
+        return true;
+    }
+    let answer = fold(answer);
+    let words: Vec<&str> = answer.split(' ').collect();
+    let within = format!(" {} ", fold(&chosen.name));
+    !found.iter().any(|f| {
+        f.class == chosen.class
+            && !f.certain
+            && !f.same(chosen)
+            && heard(&f.name, &[], &words).0 == 100
+            && !within.contains(&format!(" {} ", fold(&f.name)))
+    })
 }
 
 /// The things of one sort that were each looked up and that the answer names, as a comparison:
@@ -473,31 +831,133 @@ fn materials(item: &Value) -> Vec<String> {
     unique(all.map(|material| tidy(&text(material))))
 }
 
-/// The thing whose materials the answer lists, two of them or more: the answer is about
-/// making it, though an ore was looked up as well and it is the ore that is named.
-fn recipe_of<'a>(found: &[&'a Finding], answer: &str) -> Option<&'a Finding> {
+/// Whether the answer lists what a blueprint is made of: two of its materials, or the one it
+/// has. One word of several is no list: "iron sights".
+fn lists_materials(item: &Value, answer: &str) -> bool {
     let answer = format!(" {} ", fold(answer));
-    let named = |material: &String| answer.contains(&format!(" {} ", fold(material)));
-    let crafted = |f: &&&Finding| {
-        f.certain
-            && f.fact == Fact::Item
-            && materials(&f.value).iter().filter(|m| named(m)).count() > 1
-    };
+    let materials = materials(item);
+    let named = materials
+        .iter()
+        .filter(|material| answer.contains(&format!(" {} ", fold(material))))
+        .count();
+    named > 1 || (named == 1 && materials.len() == 1)
+}
+
+/// The thing whose materials the answer lists: the answer is about making it, though an ore
+/// was looked up as well and it is the ore that is named.
+fn recipe_of<'a>(found: &[&'a Finding], answer: &str) -> Option<&'a Finding> {
+    let crafted =
+        |f: &&&Finding| f.certain && f.fact == Fact::Item && lists_materials(&f.value, answer);
     found.iter().rev().find(crafted).copied()
+}
+
+/// Of a faction with several reputation tracks, the one the answer names a rank of, those
+/// sharing that rank told apart by the faction it names; else the one it names a faction of.
+/// A rank inside another named at that place is not named ("Contractor" in "Security
+/// Contractor"). `None` unless exactly one is left.
+fn scope_of<'a>(found: &[&'a Finding], answer: &str) -> Option<&'a Finding> {
+    let folded = fold(answer);
+    let words: Vec<&str> = folded.split(' ').collect();
+    let tracks: Vec<&Finding> = found
+        .iter()
+        .filter(|f| f.fact == Fact::Standing && !f.certain)
+        .copied()
+        .collect();
+    let ranks = |f: &Finding| -> Vec<String> {
+        let ranks = dicts(&f.value["ranks"]);
+        ranks
+            .iter()
+            .map(|rank| fold(&text(&rank["rank"])))
+            .collect()
+    };
+    let all: Vec<String> = unique(tracks.iter().flat_map(|f| ranks(f)));
+    let said = said_whole(&folded, &all);
+    let rank = |f: &Finding| {
+        let own = ranks(f);
+        all.iter()
+            .zip(&said)
+            .any(|(name, said)| *said && own.contains(name))
+    };
+    let faction = |f: &Finding| {
+        let factions = f.value["factions"].as_array().into_iter().flatten();
+        factions
+            .map(text)
+            .any(|name| !fold(&name).is_empty() && heard(&name, &[], &words).0 == 100)
+    };
+    let mut fit: Vec<&Finding> = tracks.iter().copied().filter(|f| rank(f)).collect();
+    if fit.len() > 1 {
+        fit.retain(|f| faction(f));
+    } else if fit.is_empty() {
+        fit = tracks.iter().copied().filter(|f| faction(f)).collect();
+    }
+    match fit[..] {
+        [one] => Some(one),
+        _ => None,
+    }
 }
 
 /// A stat of `item`'s `crafted` at the best quality everywhere, and whether it is estimated.
 /// `damageTaken:physical` is the one of that damage type.
 fn crafted_best(crafted: &Value, stat: &str) -> Option<(f64, bool)> {
+    let found = crafted_stat(crafted, stat)?;
+    Some((number(&found["q1000"])?, found["estimated"] == true))
+}
+
+/// The row of `item`'s `crafted` for a stat, as `crafted_best` names it.
+fn crafted_stat<'a>(crafted: &'a Value, stat: &str) -> Option<&'a Value> {
     let (stat, of) = stat.split_once(':').unwrap_or((stat, ""));
     let stats = dicts(&crafted["stats"]);
-    let found = stats.iter().find(|s| {
+    stats.into_iter().find(|s| {
         let kinds = s["of"].as_array();
         s["stat"] == stat
             && s["mode"].is_null()
             && (of.is_empty() || kinds.is_some_and(|k| k.iter().any(|k| k == of)))
-    })?;
-    Some((number(&found["q1000"])?, found["estimated"] == true))
+    })
+}
+
+/// A trip as `travel` last gave it, with under `drives` each drive it was timed for, the
+/// newest last: one drive, then another, is the same trip compared.
+fn timed(before: &Value, trip: &Value) -> Value {
+    let one = |q: &Value| (text(&q["drive"]), text(&q["ship"]));
+    let quantum = &trip["quantum"];
+    let mut drives: Vec<Value> = dicts(&before["drives"])
+        .into_iter()
+        .filter(|q| one(q) != one(quantum))
+        .cloned()
+        .collect();
+    drives.push(quantum.clone());
+    let mut trip = trip.clone();
+    trip["drives"] = Value::Array(drives);
+    trip
+}
+
+/// A terminal's prices with the page `uex_commodity_prices` last gave added to those known:
+/// a row of a commodity known is the newer one. `pages` counts those that added any. Prices
+/// that are no list stay as they came.
+fn paged(before: &Value, page: &Value) -> Value {
+    if before["for"] != page["for"] || before.is_null() || !page["prices"].is_object() {
+        return page.clone();
+    }
+    let name = |row: &Value| text(&row["commodity_name"]);
+    let fresh = rows(&page["prices"]);
+    let mut list: Vec<Value> = rows(&before["prices"])
+        .into_iter()
+        .map(|row| {
+            let newer = fresh.iter().find(|new| name(new) == name(row));
+            (*newer.unwrap_or(&row)).clone()
+        })
+        .collect();
+    let added: Vec<Value> = fresh
+        .iter()
+        .filter(|new| !list.iter().any(|row| name(row) == name(new)))
+        .map(|new| (*new).clone())
+        .collect();
+    let pages = before["pages"].as_u64().unwrap_or(1) + u64::from(!added.is_empty());
+    list.extend(added);
+    let mut merged = page.clone();
+    merged["prices"]["rows"] = Value::Array(list);
+    merged["pages"] = json!(pages);
+    merged
 }
 
 /// `record[a][b]` for `a.b`; `null` when there is none.
@@ -516,11 +976,29 @@ impl Subject {
     ) -> Option<Self> {
         let lookups: Vec<Lookup> = calls.iter().filter_map(lookup).collect();
         let all: Vec<&Finding> = lookups.iter().flat_map(|l| &l.findings).collect();
-        let made = versus(&all, answer);
-        let chosen = match (&made, recipe_of(&all, answer)) {
-            (Some(made), _) => made,
-            (None, Some(crafted)) => crafted,
-            (None, None) => choose(&all, answer, done)?,
+        // A body's terminals, looked up with it, are a line on its card and no card beside it.
+        let bodies: Vec<&str> = all
+            .iter()
+            .filter(|f| f.class == Class::Body)
+            .map(|f| f.name.as_str())
+            .collect();
+        let all: Vec<&Finding> = all
+            .into_iter()
+            .filter(|f| !bodies.iter().any(|body| terminals_of(body, f)))
+            .collect();
+        // A `compare` lookup is the comparison; the things looked up one by one fill it in.
+        let compared = all.iter().rev().find(|f| f.fact == Fact::Compared);
+        let (made, real) = match (versus(&all, answer), compared) {
+            (Some(_), Some(real)) => (None, Some(*real)),
+            (made, _) => (made, None),
+        };
+        let chosen = match (&made, real, recipe_of(&all, answer)) {
+            (_, Some(real), _) => real,
+            (Some(made), _, _) => made,
+            (None, None, Some(crafted)) => crafted,
+            (None, None, None) => choose(&all, answer, done)
+                .filter(|f| named_alone(f, &all, answer))
+                .or_else(|| scope_of(&all, answer).filter(|_| done))?,
         };
         let fresh = Self {
             class: chosen.class,
@@ -566,17 +1044,32 @@ impl Subject {
         if self.class != Class::Thing {
             return;
         }
-        let answer = format!(" {} ", fold(answer));
         let materials = materials(self.fact(Fact::Item));
-        let named = |material: &String| answer.contains(&format!(" {} ", fold(material)));
         let has = |fact: Fact| {
             found
                 .iter()
                 .any(|f| f.fact == fact && self.is(f) && f.lists)
         };
-        self.focus = if materials.iter().any(named) {
+        let asked = |fact: Fact| found.iter().any(|f| f.fact == fact && self.is(f));
+        // Its pools and nothing else: looked up some other way too, it is that card.
+        let only_pools = found
+            .iter()
+            .filter(|f| self.is(f))
+            .all(|f| f.fact == Fact::Pools);
+        // What grows is had where it grows, and what is bought and looted has a price too.
+        let grows = !dicts(&self.fact(Fact::Found)["harvested"]).is_empty()
+            || self.key.starts_with("Harvestable_");
+        let looted = has(Fact::Found)
+            && !has(Fact::Item)
+            && self.fact(Fact::Mined).is_null()
+            && !grows
+            && !asked(Fact::Shops)
+            && !asked(Fact::Vehicle);
+        self.focus = if lists_materials(self.fact(Fact::Item), answer) {
             Focus::Recipe
-        } else if has(Fact::Found) && !has(Fact::Item) && self.fact(Fact::Mined).is_null() {
+        } else if has(Fact::Pools) && only_pools {
+            Focus::Blueprint
+        } else if looted {
             Focus::Loot
         } else {
             Focus::Whole
@@ -639,13 +1132,22 @@ impl Subject {
         let mut taken: Vec<Fact> = Vec::new();
         for finding in &lookup.findings {
             // Of several with one name (a contract's variants) the first.
-            if !self.is(finding) || taken.contains(&finding.fact) {
+            let about = self.is(finding)
+                || (self.class == Class::Body && terminals_of(&self.name, finding));
+            if !about || taken.contains(&finding.fact) {
                 continue;
             }
             taken.push(finding.fact);
-            self.facts.insert(finding.fact, finding.value.clone());
+            let value = match finding.fact {
+                Fact::Trip => timed(self.fact(Fact::Trip), &finding.value),
+                Fact::Prices if self.class == Class::Terminal => {
+                    paged(self.fact(Fact::Prices), &finding.value)
+                }
+                _ => finding.value.clone(),
+            };
+            self.facts.insert(finding.fact, value);
             // An ore's mining record and its cargo box have a key each; the first one stays.
-            if self.key.is_empty() {
+            if self.key.is_empty() && self.is(finding) {
                 self.key.clone_from(&finding.key);
             }
             // "Drake Cutlass Black" says more than "Cutlass Black".
@@ -724,15 +1226,26 @@ impl Subject {
                     wants.extend(self.parts.iter().filter_map(of_part));
                 }
             }
+            // `contract` finds a contract by its title, not by the missions it is offered as.
             (Class::Mission, _) => {
-                want(&[Fact::Contract], "contract", json!({"query": name}));
+                let known = [Fact::Contract, Fact::Mission];
+                want(&known, "contract", json!({"query": name}));
             }
             (Class::Terminal, _) => {
-                // The first page is what it pays most for; what it sells comes after.
+                // The first page is what it pays most for; what it sells comes after. The next
+                // ones, until something it sells is known or a card's worth is.
                 let prices = self.fact(Fact::Prices);
-                let more = !prices["prices"]["nextCursor"].is_null();
-                if more && rows(&prices["prices"]).len() < TERMINAL_PAGE {
-                    let args = json!({"terminal": prices["for"], "limit": TERMINAL_PAGE});
+                let list = rows(&prices["prices"]);
+                let cursor = &prices["prices"]["nextCursor"];
+                let sells = list
+                    .iter()
+                    .any(|row| number(&row["price_buy"]).is_some_and(|p| p > 0.0));
+                let pages = prices["pages"].as_u64().unwrap_or(1);
+                let few = list.len() < TERMINAL_PAGE;
+                if !cursor.is_null() && pages <= TERMINAL_MORE && (few || !sells) {
+                    let args = json!({
+                        "terminal": prices["for"], "limit": TERMINAL_PAGE, "cursor": cursor,
+                    });
                     wants.push(("uex_commodity_prices", args));
                 }
             }
@@ -742,6 +1255,24 @@ impl Subject {
                         wants.push(("where_mined", json!({"ore": part.name, "limit": 5})));
                     }
                 }
+            }
+            // A page of the pools: the rest, as many as one lookup gives.
+            (Class::Thing, _) if self.focus == Focus::Blueprint => {
+                let pools = &self.fact(Fact::Pools)["pools"];
+                if !whole(pools) && rows(pools).len() < POOLS_PAGE {
+                    wants.push(("reward_pools", json!({"query": name, "limit": POOLS_PAGE})));
+                }
+            }
+            // The places to trade at, of a planet or moon: a belt has none of its own.
+            (Class::Body, _) if self.fact(Fact::Body)["body"].is_object() => {
+                let args = json!({"query": name, "limit": TERMINALS_PAGE});
+                want(&[Fact::Terminals], "uex_terminals", args);
+            }
+            // One of several matches: the site in full, by its map id.
+            (Class::Site, _) => {
+                let id = text(&self.fact(Fact::Listed)["site"]["id"]);
+                let query = if id.is_empty() { name } else { &id };
+                want(&[Fact::Site], "site", json!({"query": query}));
             }
             (Class::Thing, _) if self.focus == Focus::Loot => {}
             (Class::Thing, CardKind::Ore | CardKind::Commodity) => {
@@ -801,15 +1332,25 @@ impl Subject {
         match self.class {
             Class::Route => return CardKind::TradeRoute,
             Class::Scan => return CardKind::Scan,
+            // A contract that takes things in return is a trade.
+            Class::Mission if !dicts(&self.fact(Fact::Contract)["needs"]["handIns"]).is_empty() => {
+                return CardKind::Trade;
+            }
             Class::Mission => return CardKind::Mission,
             Class::Comparison => return CardKind::Comparison,
             Class::Terminal => return CardKind::Terminal,
             Class::Standing => return CardKind::Reputation,
+            Class::Place => return CardKind::Shop,
+            Class::Trip => return CardKind::Travel,
+            Class::Crime => return CardKind::Crime,
+            Class::Body | Class::Terminals => return CardKind::Place,
+            Class::Site => return CardKind::Site,
             Class::Thing => {}
         }
         match self.focus {
             Focus::Recipe => return CardKind::Recipe,
             Focus::Loot => return CardKind::Loot,
+            Focus::Blueprint => return CardKind::Blueprint,
             Focus::Whole => {}
         }
         let has = |fact| self.facts.contains_key(&fact);
@@ -871,13 +1412,21 @@ impl Subject {
             CardKind::Ore => draft.ore(self),
             CardKind::Plant => draft.plant(self),
             CardKind::Mission => draft.mission(self),
+            CardKind::Trade => draft.trade(self),
             CardKind::TradeRoute => draft.route(self),
             CardKind::Scan => draft.scan(self),
             CardKind::Comparison => draft.comparison(self),
             CardKind::Recipe => draft.recipe(self),
             CardKind::Loot => draft.loot_table(self),
+            CardKind::Blueprint => draft.blueprint(self),
             CardKind::Terminal => draft.terminal(self),
             CardKind::Reputation => draft.standing(self),
+            CardKind::Shop => draft.stock(self),
+            CardKind::Travel => draft.trip(self),
+            CardKind::Crime => draft.crime(self),
+            CardKind::Place if self.class == Class::Body => draft.body(self),
+            CardKind::Place => draft.terminals(self),
+            CardKind::Site => draft.site(self),
             CardKind::Commodity | CardKind::Item => draft.item(self),
         }
         draft.finish()
@@ -886,20 +1435,124 @@ impl Subject {
 
 // -- texts -----------------------------------------------------------------------------
 
-/// The numbers in what was said: "about 1,650" has 1650.
-fn numbers(said: &str) -> Vec<f64> {
+/// The numbers in what was said, each with where it begins and where the words after it do:
+/// "about 1,650", "1 650", "1.6k" and "1650.5" are one each, "-400" is below zero. Digits of a name ("P8",
+/// "5.0.205") and of a word ("2nd") are none.
+fn numbers(said: &str) -> Vec<(f64, usize, usize)> {
+    let chars: Vec<(usize, char)> = said.char_indices().collect();
+    let letter = |at: usize| chars.get(at).map(|(_, c)| *c);
+    let digit = |at: usize| letter(at).is_some_and(|c| c.is_ascii_digit());
+    let word = |at: usize| letter(at).is_some_and(char::is_alphanumeric);
     let mut found = Vec::new();
-    let mut digits = String::new();
-    let mut letters = said.chars().peekable();
-    while let Some(letter) = letters.next() {
-        let grouping = letter == ',' && letters.peek().is_some_and(char::is_ascii_digit);
-        if letter.is_ascii_digit() {
-            digits.push(letter);
-        } else if !(grouping && !digits.is_empty()) {
-            found.extend(std::mem::take(&mut digits).parse::<f64>().ok());
+    let mut at = 0;
+    while at < chars.len() {
+        let start = at;
+        let before = start.checked_sub(1);
+        let glued = before.is_some_and(|b| {
+            word(b) || (matches!(letter(b), Some('.' | ':')) && b > 0 && digit(b - 1))
+        });
+        if !digit(at) {
+            at += 1;
+            continue;
+        }
+        let mut plain = String::new();
+        loop {
+            while digit(at) {
+                plain.extend(letter(at));
+                at += 1;
+            }
+            // "1,650" and "1 650", not "1,2,3".
+            let groups = matches!(letter(at), Some(',' | ' ' | '\u{a0}' | '\u{202f}'));
+            if groups && (1..=3).all(|n| digit(at + n)) && !digit(at + 4) {
+                at += 1;
+            } else {
+                break;
+            }
+        }
+        if letter(at) == Some('.') && digit(at + 1) {
+            plain.push('.');
+            at += 1;
+            while digit(at) {
+                plain.extend(letter(at));
+                at += 1;
+            }
+        }
+        let Ok(mut value) = plain.parse::<f64>() else {
+            continue;
+        };
+        if matches!(letter(at), Some('k' | 'K')) && !word(at + 1) {
+            value *= 1000.0;
+            at += 1;
+        }
+        let minus = before.is_some_and(|b| {
+            matches!(letter(b), Some('-' | '\u{2212}')) && (b == 0 || !word(b - 1))
+        });
+        if minus {
+            value = -value;
+        }
+        let dotted = letter(at) == Some('.') && digit(at + 1);
+        if !glued && !word(at) && !dotted {
+            let from = if minus { start - 1 } else { start };
+            let end = letter(at).map_or(said.len(), |_| chars[at].0);
+            found.push((value, chars[from].0, end));
         }
     }
-    found.extend(digits.parse::<f64>().ok());
+    found
+}
+
+/// How a number is said: `Some(true)` as a standing ("about 1,650", "1,650 rep"), `Some(false)`
+/// as something else ("40%", "400 each", "need 1,800 rep"), `None` when the words around it
+/// tell neither ("8 ranks", "pays 4,000 credits", "today, 2026").
+fn standing_said(before: &str, after: &str) -> Option<bool> {
+    let rest = after.trim_start();
+    if rest.starts_with('%') {
+        return Some(false);
+    }
+    let folded = fold(after);
+    let mut words = folded.split(' ').filter(|w| !w.is_empty()).peekable();
+    let rep = words
+        .next_if(|w| ["rep", "reputation", "points"].contains(w))
+        .is_some();
+    let (first, second) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+    let counts = ["each", "per", "short", "more", "auec", "uec", "percent"];
+    if counts.contains(&first) || (first, second) == ("to", "go") {
+        return Some(false);
+    }
+    let folded = fold(before);
+    let last = folded.rsplit(' ').next().unwrap_or("");
+    let owed = [
+        "need", "needs", "needed", "another", "more", "extra", "pays", "pay", "gives", "give",
+        "get", "gets", "earn", "earns", "gain", "gains", "costs", "cost", "requires", "require",
+        "required", "to", "than",
+    ];
+    if owed.contains(&last) {
+        return Some(false);
+    }
+    let about = [
+        "about",
+        "around",
+        "roughly",
+        "approximately",
+        "nearly",
+        "almost",
+        "at",
+        "is",
+        "s",
+    ];
+    let close = rest.is_empty() || rest.starts_with(['.', ',', ';', '!', '?', ')']);
+    let near = about.contains(&last) || before.trim_end().ends_with('~');
+    // Not "8 ranks", "4 contracts" or "today, 2026".
+    (rep || (close && near)).then_some(true)
+}
+
+/// Where a phrase stands in a text, each time.
+fn places(text: &str, phrase: &str) -> Vec<usize> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(at) = text.get(from..).and_then(|rest| rest.find(phrase)) {
+        found.push(from + at);
+        from += at + 1;
+    }
     found
 }
 
@@ -1071,6 +1724,29 @@ fn names(values: impl Iterator<Item = String>, most: usize) -> String {
         0 => shown,
         more => format!("{shown} and {more} more"),
     }
+}
+
+/// As `names`, of a page of them: how many more there are is not known, only that there are.
+fn page_of(values: impl Iterator<Item = String>, most: usize, whole: bool) -> String {
+    if whole {
+        return names(values, most);
+    }
+    let first = unique(values.filter(|name| !name.is_empty()));
+    match first
+        .iter()
+        .take(most)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ")
+    {
+        none if none.is_empty() => none,
+        shown => format!("{shown} and more"),
+    }
+}
+
+/// Whether a list of a lookup's is all there is, not a page of it.
+fn whole(list: &Value) -> bool {
+    list["nextCursor"].is_null() && usize::try_from(total(list)).unwrap_or(0) <= rows(list).len()
 }
 
 fn tier(name: &str) -> String {
@@ -1251,6 +1927,8 @@ impl Draft {
         } else if offer.stale {
             detail.push_str(", old price");
         }
+        // Of a card about one shop, the price is all there is to say.
+        let detail = detail.trim_start_matches(", ").to_owned();
         let tone = if offer.stale { Tone::Old } else { Tone::Price };
         self.stale |= offer.stale;
         self.days
@@ -1646,34 +2324,7 @@ impl Draft {
                 });
             }
         }
-        let range = |low: f64, high: f64| format!("{} to {}", num(low), num(high));
-        let (low, high) = (
-            number(&record["temperatureMin"]),
-            number(&record["temperatureMax"]),
-        );
-        if let Some((low, high)) = low.zip(high) {
-            let mut value = range(low, high);
-            let best = (self.best("temperatureMin"), self.best("temperatureMax"));
-            let to = range(best.0.map_or(low, |b| b.0), best.1.map_or(high, |b| b.0));
-            let crafted = to != value;
-            let estimated = crafted && [best.0, best.1].into_iter().flatten().any(|(_, est)| est);
-            let about = if estimated { "~" } else { "" };
-            if !crafted {
-                value.push_str(" °C");
-            }
-            self.card.rows.push(Row {
-                group: STATS.to_owned(),
-                label: "Temperature".to_owned(),
-                value,
-                to: if crafted {
-                    format!("{about}{to} °C")
-                } else {
-                    String::new()
-                },
-                estimated,
-                ..Row::default()
-            });
-        }
+        self.temperature(&record["temperatureMin"], &record["temperatureMax"]);
         self.stat(
             "Radiation",
             &record["radiationCapacity"],
@@ -1685,6 +2336,35 @@ impl Draft {
         });
         self.stat("Mass", &record["mass"], "", |n| format!("{} kg", num(n)));
         self.sources(s);
+    }
+
+    /// The range it bears, and what crafting makes of it.
+    fn temperature(&mut self, low: &Value, high: &Value) {
+        let range = |low: f64, high: f64| format!("{} to {}", num(low), num(high));
+        let Some((low, high)) = number(low).zip(number(high)) else {
+            return;
+        };
+        let mut value = range(low, high);
+        let best = (self.best("temperatureMin"), self.best("temperatureMax"));
+        let to = range(best.0.map_or(low, |b| b.0), best.1.map_or(high, |b| b.0));
+        let crafted = to != value;
+        let estimated = crafted && [best.0, best.1].into_iter().flatten().any(|(_, est)| est);
+        let about = if estimated { "~" } else { "" };
+        if !crafted {
+            value.push_str(" °C");
+        }
+        self.card.rows.push(Row {
+            group: STATS.to_owned(),
+            label: "Temperature".to_owned(),
+            value,
+            to: if crafted {
+                format!("{about}{to} °C")
+            } else {
+                String::new()
+            },
+            estimated,
+            ..Row::default()
+        });
     }
 
     fn ship(&mut self, s: &Subject) {
@@ -1798,7 +2478,8 @@ impl Draft {
             body if body.is_empty() => text(&b["location"]),
             body => body,
         }));
-        let count = usize::try_from(total(&mined["belts"])).unwrap_or(0);
+        // A row is a rock on a body: of a page of them, how many more places is not known.
+        let whole = whole(&mined["belts"]);
         if bodies.is_empty() {
             // "caves: loot caves unoccupied sand stanton": the first word is what it is.
             let spots = rows(&mined["spots"]);
@@ -1809,11 +2490,10 @@ impl Draft {
             self.row(SOURCES, "Where", names(sorts, 3), String::new());
         } else {
             let shown = bodies.len().min(3);
-            let more = count.saturating_sub(shown);
-            let detail = if more > 0 {
-                format!("and {more} more places")
-            } else {
-                String::new()
+            let detail = match bodies.len() - shown {
+                _ if !whole => "and more places".to_owned(),
+                0 => String::new(),
+                more => format!("and {more} more places"),
             };
             self.row(SOURCES, "Where", clean(&bodies[..shown].join(", ")), detail);
         }
@@ -1897,13 +2577,22 @@ impl Draft {
     }
 
     fn mission(&mut self, s: &Subject) {
-        let contract = s.fact(Fact::Contract);
-        let sort = match text(&contract["type"]).as_str() {
+        let contract = self.variant(s.fact(Fact::Contract));
+        let broker = s.fact(Fact::Broker);
+        let sort = match text(&contract["type"]) {
+            sort if sort.is_empty() => text(&broker["type"]),
+            sort => sort,
+        };
+        let sort = match sort.as_str() {
             "" => "contract".to_owned(),
             "bountyhunter" => "bounty hunting contract".to_owned(),
             sort => format!("{} contract", tidy(sort).to_lowercase()),
         };
-        self.describe(&[sort], text(&contract["contractor"]));
+        let who = match text(&contract["contractor"]) {
+            who if who.is_empty() => text(&broker["giver"]),
+            who => who,
+        };
+        self.describe(&[sort], who);
         let (needs, gives) = (&contract["needs"], &contract["gives"]);
         let standing = &needs["standing"];
         let rank = text(&standing["from"]["rank"]);
@@ -1914,17 +2603,13 @@ impl Draft {
             let with = clean(&format!("with {}{rep}", text(&standing["faction"])));
             self.row(STATS, "Rank needed", clean(&rank), with);
         }
-        let done = dicts(&needs["completed"]);
-        if let Some(count) = done.first().and_then(|d| number(&d["count"])) {
-            let what = if count == 1.0 {
-                "earlier contract"
-            } else {
-                "earlier contracts"
-            };
+        self.finish_first(needs);
+        let buy_in = number(&needs["buyIn"]).or_else(|| number(&broker["buyIn"]));
+        if let Some(buy_in) = buy_in.filter(|n| *n > 0.0) {
             self.row(
                 STATS,
-                "Finish first",
-                format!("{} {what}", num(count)),
+                "Buy-in",
+                format!("{} aUEC", num(buy_in)),
                 String::new(),
             );
         }
@@ -1940,9 +2625,19 @@ impl Draft {
             clean(&names(bring.iter().map(amount), 4)),
             String::new(),
         );
-        if let Some(payout) = number(&gives["payout"]) {
-            let value = format!("{} aUEC", num(payout));
-            self.row(SOURCES, "Pays", value, String::new());
+        // The broker's reward is in UEC, which in the game is aUEC.
+        let reward = number(&broker["reward"]).map(|reward| match text(&broker["currency"]) {
+            unit if unit.is_empty() || unit == "UEC" => (reward, "aUEC".to_owned()),
+            unit => (reward, unit),
+        });
+        let payout = number(&gives["payout"]).map(|payout| (payout, "aUEC".to_owned()));
+        if let Some((pays, unit)) = payout.or(reward) {
+            self.row(
+                SOURCES,
+                "Pays",
+                format!("{} {unit}", num(pays)),
+                String::new(),
+            );
         }
         let items = dicts(&gives["items"]);
         self.row(
@@ -1951,6 +2646,99 @@ impl Draft {
             clean(&names(items.iter().map(amount), 4)),
             String::new(),
         );
+        self.gained(s, gives);
+        let places = contract["where"].as_array().into_iter().flatten().map(text);
+        self.row(SOURCES, "Where", clean(&names(places, 4)), String::new());
+    }
+
+    /// Of a contract's variants (`variants`, one in Nyx and one in Stanton), the one whose
+    /// places the answer names; else what all of them need and give, with all their places,
+    /// and a note that they differ.
+    fn variant(&mut self, contract: &Value) -> Value {
+        let variants = dicts(&contract["variants"]);
+        if variants.len() < 2 {
+            return contract.clone();
+        }
+        let answer = format!(" {} ", self.answer);
+        let places = |v: &Value| -> Vec<String> {
+            let places = v["where"].as_array().into_iter().flatten();
+            places.map(|place| fold(&text(place))).collect()
+        };
+        let mut named = variants.iter().filter(|v| {
+            let places = places(v);
+            !places.is_empty()
+                && places
+                    .iter()
+                    .all(|place| !place.is_empty() && answer.contains(&format!(" {place} ")))
+        });
+        if let (Some(one), None) = (named.next(), named.next()) {
+            return (*one).clone();
+        }
+        let mut common = variants[0].clone();
+        let mut differ = false;
+        for section in ["needs", "gives"] {
+            let Some(fields) = variants[0][section].as_object() else {
+                continue;
+            };
+            for (field, value) in fields {
+                let all = variants.iter().map(|v| &v[section][field]);
+                if all.clone().all(|other| other == value) {
+                    continue;
+                }
+                differ = true;
+                // Of a list, what each of them has: "+50 Bounty Hunters Guild".
+                let kept = value.as_array().map(|list| {
+                    let each = |item: &&Value| {
+                        variants.iter().all(|v| {
+                            let list = v[section][field].as_array();
+                            list.is_some_and(|list| list.contains(item))
+                        })
+                    };
+                    list.iter().filter(each).cloned().collect::<Vec<_>>()
+                });
+                match kept {
+                    Some(kept) => common[section][field] = Value::Array(kept),
+                    None => common[section][field] = Value::Null,
+                }
+            }
+        }
+        let all = variants
+            .iter()
+            .flat_map(|v| v["where"].as_array().into_iter().flatten());
+        common["where"] = json!(unique(all.map(text).filter(|place| !place.is_empty())));
+        if differ {
+            let count = variants.len();
+            self.card.notes.push(format!(
+                "Its {count} variants by place differ: shown is what all of them have."
+            ));
+        }
+        common
+    }
+
+    /// How many earlier contracts are to be finished first.
+    fn finish_first(&mut self, needs: &Value) {
+        // One group each of those it takes, each with how many of it.
+        let counts = dicts(&needs["completed"]).into_iter();
+        let count = counts
+            .filter_map(|d| number(&d["count"]))
+            .reduce(|a, b| a + b);
+        if let Some(count) = count {
+            let what = if count == 1.0 {
+                "earlier contract"
+            } else {
+                "earlier contracts"
+            };
+            self.row(
+                STATS,
+                "Finish first",
+                format!("{} {what}", num(count)),
+                String::new(),
+            );
+        }
+    }
+
+    /// The reputation a contract gives, and its chance of a blueprint.
+    fn gained(&mut self, s: &Subject, gives: &Value) {
         for reputation in dicts(&gives["reputation"]).into_iter().take(2) {
             if let Some(amount) = number(&reputation["amount"]) {
                 let sign = if amount > 0.0 { "+" } else { "" };
@@ -1963,10 +2751,16 @@ impl Draft {
                 );
             }
         }
+        // The contract's chance of its pool, else the one `mission` gives each blueprint.
         let pools = dicts(&gives["blueprintPools"]);
-        if let Some(chance) = pools.first().and_then(|pool| number(&pool["chance"])) {
+        let blueprints = dicts(&s.fact(Fact::Mission)["blueprints"]);
+        let chance = match pools.first() {
+            Some(pool) => number(&pool["chance"]),
+            None => blueprints.first().and_then(|b| number(&b["chance"])),
+        };
+        if let Some(chance) = chance {
             let one = format!("{} chance of one", percent(chance));
-            let count = dicts(&s.fact(Fact::Mission)["blueprints"]).len();
+            let count = blueprints.len();
             let of = if count > 1 {
                 format!("out of {count}")
             } else {
@@ -1974,8 +2768,69 @@ impl Draft {
             };
             self.row(SOURCES, "Blueprint", one, of);
         }
-        let places = contract["where"].as_array().into_iter().flatten().map(text);
-        self.row(SOURCES, "Where", clean(&names(places, 4)), String::new());
+    }
+
+    /// A trade: each thing to bring with how many, then each thing it gives, the reputation
+    /// and what is to be finished first. Without room for all, the things to bring give way,
+    /// and the last of them says how many more there are: what it gives is always there.
+    fn trade(&mut self, s: &Subject) {
+        let contract = &self.variant(s.fact(Fact::Contract));
+        let (needs, gives) = (&contract["needs"], &contract["gives"]);
+        let sort = match clean(&text(&contract["contractor"])) {
+            who if who.is_empty() => "trade".to_owned(),
+            who => format!("{who} trade"),
+        };
+        self.describe(&[sort], String::new());
+        // Each thing with how many, and how many the list leaves out (`{"_more": 1}`). Given
+        // things may carry a `choice`, which the data does not explain: it is left out.
+        let things = |list: &Value| {
+            let (mut shown, mut more) = (Vec::new(), 0);
+            for thing in dicts(list) {
+                let left_out = thing["_more"]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok());
+                more += left_out.unwrap_or(0);
+                let name = tidy(&text(&thing["item"]));
+                if !name.is_empty() {
+                    let amount = number(&thing["amount"]).map(num).unwrap_or_default();
+                    shown.push((name, amount));
+                }
+            }
+            (shown, more)
+        };
+        let line = |group: &str, label: String, value: String| Row {
+            group: group.to_owned(),
+            label,
+            value,
+            ..Row::default()
+        };
+        let more_of =
+            |group: &str, more: usize| line(group, "And".to_owned(), format!("{more} more"));
+        let (given, more_given) = things(&gives["items"]);
+        for (name, amount) in given {
+            self.card.rows.push(line(SOURCES, name, amount));
+        }
+        if more_given > 0 {
+            self.card.rows.push(more_of(SOURCES, more_given));
+        }
+        self.gained(s, gives);
+        self.finish_first(needs);
+        let after = std::mem::take(&mut self.card.rows);
+        let (bring, more) = things(&needs["handIns"]);
+        let room = ROWS_MAX.saturating_sub(after.len());
+        let fits = if bring.len() + more > room {
+            room.saturating_sub(1)
+        } else {
+            bring.len()
+        };
+        let left = bring.len() + more - fits.min(bring.len());
+        for (name, amount) in bring.into_iter().take(fits) {
+            self.card.rows.push(line(STATS, name, amount));
+        }
+        if left > 0 && room > 0 {
+            self.card.rows.push(more_of(STATS, left));
+        }
+        self.card.rows.extend(after);
     }
 
     fn route(&mut self, s: &Subject) {
@@ -2284,6 +3139,11 @@ impl Draft {
                 None => String::new(),
             })
             .collect();
+        // Without the mark: an old price as low as another is no better or worse than it.
+        let plain: Vec<String> = prices
+            .iter()
+            .map(|price| price.map_or_else(String::new, num))
+            .collect();
         if offers.iter().flatten().any(|offer| offer.stale) {
             self.card.notes.push("* An old price.".to_owned());
         }
@@ -2296,7 +3156,7 @@ impl Draft {
             group: PRICES.to_owned(),
             label: "Buy for, aUEC".to_owned(),
             tone: Tone::Price,
-            best: lead(&prices, &values, Way::Less),
+            best: lead(&prices, &plain, Way::Less),
             values,
             ..Row::default()
         });
@@ -2336,7 +3196,8 @@ impl Draft {
                 .and_then(|name| s.parts.iter().find(|p| fold(&p.name) == fold(name)));
             if let Some(mined) = mined.map(|part| part.fact(Fact::Mined)) {
                 let belts = rows(&mined["belts"]);
-                let bodies = names(belts.iter().map(|belt| text(&belt["body"])), 3);
+                let bodies = belts.iter().map(|belt| text(&belt["body"]));
+                let bodies = page_of(bodies, 3, whole(&mined["belts"]));
                 let how = belts.first().map(|belt| text(&belt["kind"]));
                 if !bodies.is_empty() {
                     let how = how.filter(|how| !how.is_empty());
@@ -2356,24 +3217,28 @@ impl Draft {
             );
         }
         // What the best materials make of it.
-        const STATS_SHOWN: [(&str, &str); 8] = [
-            ("dps", "DPS"),
-            ("alpha", "Damage per shot"),
-            ("fireRate", "Fire rate"),
-            ("shieldHealth", "Shield"),
-            ("shieldRegen", "Regeneration"),
-            ("coolantOutput", "Coolant output"),
-            ("powerOutput", "Power output"),
-            ("health", "Health"),
+        type Show = fn(f64) -> String;
+        const STATS_SHOWN: [(&str, &str, Show); 11] = [
+            ("dps", "DPS", num),
+            ("alpha", "Damage per shot", num),
+            ("fireRate", "Fire rate", num),
+            ("shieldHealth", "Shield", num),
+            ("shieldRegen", "Regeneration", num),
+            ("coolantOutput", "Coolant output", num),
+            ("powerOutput", "Power output", num),
+            ("driveSpeed", "Top speed", |n| {
+                format!("{} km/s", num(n / 1000.0))
+            }),
+            ("damageTaken:physical", "Damage taken", percent),
+            ("damageTaken:stun", "Stun taken", percent),
+            ("health", "Health", num),
         ];
-        for (stat, label) in STATS_SHOWN {
-            let found = dicts(&crafted["stats"])
-                .into_iter()
-                .find(|row| row["stat"] == stat && row["mode"].is_null());
-            if let Some(found) = found {
-                self.stat(label, &found["base"], stat, num);
-            }
+        let base =
+            |stat: &str| crafted_stat(&crafted, stat).map_or(Value::Null, |s| s["base"].clone());
+        for (stat, label, show) in STATS_SHOWN {
+            self.stat(label, &base(stat), stat, show);
         }
+        self.temperature(&base("temperatureMin"), &base("temperatureMax"));
         self.loot_blueprint(s);
     }
 
@@ -2410,8 +3275,10 @@ impl Draft {
                 None => boxes.push((sort, odds, vec![place])),
             }
         }
+        // Of a page of the areas, any box may stand in more places than it shows.
+        let whole = whole(&found["areas"]);
         for (sort, odds, places) in boxes.into_iter().take(6) {
-            let places = names(places.into_iter(), 3);
+            let places = page_of(places.into_iter(), 3, whole);
             self.row(SOURCES, &clean(&sort), odds, clean(&places));
         }
         if !self.card.rows.is_empty() {
@@ -2425,14 +3292,127 @@ impl Draft {
         self.loot_blueprint(s);
     }
 
-    /// "blueprint from Clear the Board"
+    /// "blueprint from Clear the Board", or "blueprint from A, B, C +11": the first two that
+    /// have a name players know and how many more. A class name
+    /// (`CFP_Pyro_RegionB_..._MultiSabotage`) is one of the more.
     fn loot_blueprint(&mut self, s: &Subject) {
         let ways = dicts(&s.fact(Fact::Obtain)["rows"]);
-        if let Some(from) = ways.iter().find(|way| way["method"] == "craft") {
-            let detail = text(&from["detail"]);
-            if let Some(giver) = detail.strip_prefix("blueprint from ") {
-                self.row(SOURCES, "Blueprint", clean(giver), String::new());
+        let Some(from) = ways.iter().find(|way| way["method"] == "craft") else {
+            return;
+        };
+        let detail = text(&from["detail"]);
+        let Some(givers) = detail.strip_prefix("blueprint from ") else {
+            return;
+        };
+        let (givers, mut more) = match givers.rsplit_once(" +") {
+            Some((list, count)) if count.parse::<usize>().is_ok() => {
+                (list, count.parse().unwrap_or(0))
             }
+            _ => (givers, 0),
+        };
+        let mut named = Vec::new();
+        for giver in givers.split(", ").map(clean).filter(|g| !g.is_empty()) {
+            if (giver.contains('_') && !giver.contains(' ')) || named.len() == 2 {
+                more += 1;
+            } else {
+                named.push(giver);
+            }
+        }
+        let mut value = named.join(", ");
+        if more > 0 && !value.is_empty() {
+            value = format!("{value} and {more} more");
+        }
+        self.row(SOURCES, "Blueprint", clean(&value), String::new());
+    }
+
+    /// The contracts that give its blueprint, in the words of the StarOrg Codex app: one that
+    /// always gives this one is "Guaranteed", one that always gives one of a pool of N "Pool,
+    /// 1 of N", one that may give none "Chance N%". The odds for this one are the contract's
+    /// chance times its share of the pool, where the data has both; best first. Contracts of
+    /// one title that give it alike are one line, with how many missions they are.
+    fn blueprint(&mut self, s: &Subject) {
+        self.rarity(s);
+        self.describe(
+            &["contracts that give the blueprint".to_owned()],
+            String::new(),
+        );
+        let wanted = fold(&s.name);
+        // Title, how it is given, the odds for this one, how many missions.
+        let mut lines: Vec<(String, String, Option<f64>, usize)> = Vec::new();
+        let mut missions = 0;
+        for pool in rows(&s.fact(Fact::Pools)["pools"]) {
+            let mut own = dicts(&pool["blueprints"]).into_iter();
+            let Some(own) = own.find(|blueprint| fold(&text(&blueprint["name"])) == wanted) else {
+                continue;
+            };
+            let share = number(&own["share"]);
+            let given = dicts(&pool["awardedBy"]);
+            let count = pool["awardedByCount"].as_u64();
+            missions += count.map_or(given.len(), |n| usize::try_from(n).unwrap_or(0));
+            let size = number(&pool["blueprintCount"]);
+            let alone = size == Some(1.0) || share == Some(1.0);
+            let of = size.filter(|n| *n > 1.0);
+            for contract in given {
+                let Some(chance) = number(&contract["chance"]) else {
+                    continue;
+                };
+                let title = match clean(&text(&contract["mission"])) {
+                    title if title.is_empty() => tidy(&text(&contract["contract"])),
+                    title => title,
+                };
+                let how = match (chance >= 1.0, of) {
+                    (true, _) if alone => "Guaranteed".to_owned(),
+                    (true, Some(of)) => format!("Pool, 1 of {}", num(of)),
+                    (true, None) => "Pool".to_owned(),
+                    (false, Some(of)) => {
+                        format!("Chance {}, of a pool of {}", percent(chance), num(of))
+                    }
+                    (false, None) => format!("Chance {}", percent(chance)),
+                };
+                let odds = share.map(|share| chance * share);
+                let shown = |odds: Option<f64>| odds.map(percent);
+                let same = |line: &&mut (String, String, Option<f64>, usize)| {
+                    line.0 == title && line.1 == how && shown(line.2) == shown(odds)
+                };
+                match lines.iter_mut().find(same) {
+                    Some(known) => known.3 += 1,
+                    None => lines.push((title, how, odds, 1)),
+                }
+            }
+        }
+        let best = |odds: Option<f64>| odds.unwrap_or(-1.0);
+        lines.sort_by(|a, b| best(b.2).total_cmp(&best(a.2)));
+        let mut shown = 0;
+        let mut odds_shown = false;
+        for (title, how, odds, count) in lines.into_iter().take(ROWS_MAX) {
+            // A sure thing needs no odds.
+            let odds = odds
+                .filter(|odds| *odds < 1.0)
+                .map(|odds| format!("{} for this one", percent(odds)));
+            odds_shown |= odds.is_some();
+            let several = (count > 1).then(|| format!("{count} missions"));
+            let detail = odds
+                .into_iter()
+                .chain(several)
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.row(SOURCES, &title, how, detail);
+            shown += count;
+        }
+        if odds_shown {
+            self.card
+                .notes
+                .push("Odds are for each mission finished.".to_owned());
+        }
+        // Of a page of the pools, the missions counted are not all there are.
+        if !whole(&s.fact(Fact::Pools)["pools"]) {
+            self.card
+                .notes
+                .push("Only a page of the pools was looked up; more pools may give it.".to_owned());
+        } else if missions > shown {
+            let more = missions - shown;
+            let what = if more == 1 { "mission" } else { "missions" };
+            self.card.notes.push(format!("{more} more {what} give it."));
         }
     }
 
@@ -2447,19 +3427,30 @@ impl Draft {
             .filter(|(name, _)| !name.is_empty() && !name.contains('_'))
             .collect();
         self.describe(&["reputation".to_owned()], String::new());
-        // "Sr. Contractor" before "Contractor".
-        let answer = format!(" {} ", self.answer);
-        let said = |name: &String| answer.contains(&format!(" {} ", fold(name)));
-        let held = (0..ranks.len())
-            .filter(|at| said(&ranks[*at].0))
-            .max_by_key(|at| ranks[*at].0.len());
+        // Where the answer names each rank. "Contractor" in "Sr. Contractor" is not named.
+        let folded: Vec<String> = ranks.iter().map(|(name, _)| fold(name)).collect();
+        let said = said_whole(&self.answer, &folded);
+        // The rank held is the one named; of several, there is no telling.
+        let named: Vec<usize> = (0..ranks.len()).filter(|&at| said[at]).collect();
+        let held = match named[..] {
+            [one] => Some(one),
+            _ => None,
+        };
         let next = held.and_then(|at| ranks.get(at + 1));
-        // A number between where this rank starts and where the next one does.
+        // The one number between where this rank starts and where the next one does, said as a
+        // standing and not as a payout, a share or what is missing.
         let estimate = held.zip(next).and_then(|(at, next)| {
-            let mut inside = numbers(&self.said)
-                .into_iter()
-                .filter(|n| *n > ranks[at].1 && *n < next.1);
-            inside.next().filter(|_| inside.next().is_none())
+            let said = numbers(&self.said);
+            let inside: Vec<(f64, Option<bool>)> = said
+                .iter()
+                .filter(|(n, _, _)| *n > ranks[at].1 && *n < next.1)
+                .map(|&(n, from, end)| (n, standing_said(&self.said[..from], &self.said[end..])))
+                .collect();
+            let (first, _) = *inside.first()?;
+            let one = inside.iter().all(|(n, _)| *n == first);
+            let as_standing = inside.iter().any(|(_, how)| *how == Some(true));
+            let other = inside.iter().any(|(_, how)| *how == Some(false));
+            (one && as_standing && !other).then_some(first)
         });
         let per = &scope["repPerContract"];
         let each = number(&per["min"]).zip(number(&per["max"]));
@@ -2562,14 +3553,15 @@ impl Draft {
                 .unwrap_or(0.0)
                 .total_cmp(&price(a, "price_buy").unwrap_or(0.0))
         });
-        // Something of both, when there is both.
+        // Something of both, when there is both; only what is shown has a say in the notes.
         let most = ROWS_MAX - bought.len().min(4);
+        let room = ROWS_MAX - sold.len().min(most);
         let mut old = false;
         for (group, row) in sold
             .iter()
             .take(most)
             .map(|r| (STATS, r))
-            .chain(bought.iter().take(ROWS_MAX).map(|r| (PRICES, r)))
+            .chain(bought.iter().take(room).map(|r| (PRICES, r)))
         {
             let updated = date_of(&row["date_modified"]);
             let stale = is_old(&updated);
@@ -2602,6 +3594,772 @@ impl Draft {
         self.card.prices.get_or_insert_default();
     }
 
+    /// What the shops at a place sell: what the answer names first, then one shop's wares
+    /// cheapest first, or the shops with how much each has. Of a place too wide for that, the
+    /// places in it that have shops.
+    fn stock(&mut self, s: &Subject) {
+        let data = s.fact(Fact::Stock);
+        let shops = rows(&data["terminals"]);
+        let several = shops.len() > 1;
+        let location = shops.first().map(|shop| text(&shop["location"]));
+        let parts: Vec<String> = location
+            .iter()
+            .flat_map(|l| l.split(", ").map(str::to_owned))
+            .collect();
+        // "Yela, Stanton" beside "Grim HEX"
+        let around = [parts.get(1), parts.last().filter(|_| parts.len() > 1)];
+        let around = unique(around.into_iter().flatten().cloned());
+        let sort = match (shops.len(), several) {
+            (0, _) => "places with shops",
+            (_, true) => "shops",
+            _ => "shop",
+        };
+        self.describe(&[sort.to_owned()], around.join(", "));
+        let wares = |shop: &&Value| -> Vec<(String, Offer)> {
+            let at = if several {
+                terminal(&text(&shop["terminal"]))
+            } else {
+                String::new()
+            };
+            let items = dicts(&shop["items"]).into_iter().filter_map(|item| {
+                let updated = text(&item["updated"]);
+                let offer = Offer {
+                    price: number(&item["price_buy"]).filter(|p| *p > 0.0)?,
+                    place: at.clone(),
+                    stale: item["stale"].as_bool().unwrap_or_else(|| is_old(&updated)),
+                    updated,
+                };
+                Some((clean(&text(&item["name"])), offer))
+            });
+            items.collect()
+        };
+        // "MedPen" is "MedPen (Hemozal)"; the cheapest shop of those that have it.
+        let answer = format!(" {} ", self.answer);
+        let bare = |name: &str| fold(name.split(" (").next().unwrap_or_default());
+        let mut named: Vec<(String, Offer)> = Vec::new();
+        for (name, offer) in shops.iter().flat_map(wares) {
+            let said = bare(&name);
+            if said.is_empty() || !answer.contains(&format!(" {said} ")) {
+                continue;
+            }
+            match named.iter_mut().find(|(known, _)| bare(known) == said) {
+                Some(known) if known.1.price > offer.price => *known = (name, offer),
+                Some(_) => {}
+                None => named.push((name, offer)),
+            }
+        }
+        // "Adiva Jacket" is part of "Adiva Jacket Aqua", which was the one named.
+        let all: Vec<String> = named.iter().map(|(name, _)| bare(name)).collect();
+        named.retain(|(name, _)| {
+            let said = format!(" {} ", bare(name));
+            !all.iter()
+                .any(|other| *other != said.trim() && format!(" {other} ").contains(&said))
+        });
+        named.sort_by(|a, b| a.1.price.total_cmp(&b.1.price));
+        // What is named leaves room for some of the list after it.
+        let list = match shops.len() {
+            1 => dicts(&shops[0]["items"]).len(),
+            0 => dicts(&data["places"]).len(),
+            several => several,
+        };
+        named.truncate(ROWS_MAX - list.min(4));
+        let shown: Vec<String> = named.iter().map(|(name, _)| name.clone()).collect();
+        for (name, offer) in named {
+            self.price(&name, "aUEC", &offer, false);
+        }
+        if let [shop] = shops[..] {
+            let mut rest: Vec<(String, Offer)> = wares(&shop)
+                .into_iter()
+                .filter(|(name, _)| !shown.contains(name))
+                .collect();
+            rest.sort_by(|a, b| a.1.price.total_cmp(&b.1.price));
+            let room = ROWS_MAX.saturating_sub(self.card.rows.len());
+            for (name, offer) in rest.into_iter().take(room) {
+                self.price(&name, "aUEC", &offer, false);
+            }
+            let count = shop["itemCount"].as_u64().unwrap_or(0);
+            let more = usize::try_from(count).unwrap_or(0);
+            let more = more.saturating_sub(self.card.rows.len().min(ROWS_MAX));
+            if more > 0 {
+                self.card.notes.push(format!("{more} more sold here."));
+            }
+        } else if several {
+            if let Some(count) = number(&data["terminals"]["total"]) {
+                self.card.figures.push(Figure {
+                    value: num(count),
+                    label: "shops".to_owned(),
+                    ..Figure::default()
+                });
+            }
+            let mut by_size = shops.clone();
+            by_size.sort_by_key(|shop| std::cmp::Reverse(shop["itemCount"].as_u64().unwrap_or(0)));
+            let room = ROWS_MAX.saturating_sub(self.card.rows.len());
+            let count = usize::try_from(total(&data["terminals"])).unwrap_or(0);
+            let more = count.max(shops.len()).saturating_sub(room.min(shops.len()));
+            if more > 0 {
+                let what = if more == 1 { "shop" } else { "shops" };
+                self.card.notes.push(format!("{more} more {what} here."));
+            }
+            for shop in by_size.into_iter().take(room) {
+                let count = number(&shop["itemCount"]).unwrap_or(0.0);
+                let items = if count == 1.0 { "item" } else { "items" };
+                let name = terminal(&text(&shop["terminal"]));
+                self.row(
+                    SOURCES,
+                    &name,
+                    format!("{} {items}", num(count)),
+                    String::new(),
+                );
+            }
+        } else {
+            let places = dicts(&data["places"]);
+            let room = ROWS_MAX.saturating_sub(self.card.rows.len());
+            let count = usize::try_from(data["placeCount"].as_u64().unwrap_or(0)).unwrap_or(0);
+            let more = count
+                .max(places.len())
+                .saturating_sub(room.min(places.len()));
+            if more > 0 {
+                let what = if more == 1 { "place" } else { "places" };
+                self.card
+                    .notes
+                    .push(format!("{more} more {what} with shops."));
+            }
+            for place in places.into_iter().take(room) {
+                let location = text(&place["location"]);
+                let site = location.split(", ").next().unwrap_or_default();
+                let count = |field: &str, one: &str, many: &str| {
+                    number(&place[field]).map_or_else(String::new, |n| {
+                        format!("{} {}", num(n), if n == 1.0 { one } else { many })
+                    })
+                };
+                let items = count("items", "item", "items");
+                self.row(
+                    SOURCES,
+                    &clean(site),
+                    items,
+                    count("terminals", "shop", "shops"),
+                );
+            }
+        }
+    }
+
+    /// One quantum trip: how far, and how long with each drive it was timed for, side by side
+    /// when there are several.
+    fn trip(&mut self, s: &Subject) {
+        use Way::{Less, More};
+        // What `travel` calls it, the line, its unit, and which way is better.
+        const FIELDS: [(&str, &str, &str, Way); 3] = [
+            ("speedKmS", "Top speed", "km/s", More),
+            ("spoolSeconds", "Spool up", "s", Less),
+            ("cooldownSeconds", "Cooldown", "s", Less),
+        ];
+        let data = s.fact(Fact::Trip);
+        let drives = dicts(&data["drives"]);
+        let drives = &drives[drives.len().saturating_sub(COLUMNS_MAX)..];
+        self.describe(&["quantum travel".to_owned()], text(&data["to"]["system"]));
+        let time = |drive: &Value| number(&drive["seconds"]);
+        if let [drive] = drives {
+            self.card.figures.extend(time(drive).map(|seconds| Figure {
+                value: duration(seconds),
+                label: "quantum time, est.".to_owned(),
+                estimated: true,
+                ..Figure::default()
+            }));
+        }
+        if let Some(km) = number(&data["distance"]["km"]) {
+            self.card.figures.push(Figure {
+                value: distance(km),
+                label: "distance".to_owned(),
+                ..Figure::default()
+            });
+        }
+        if let [drive] = drives {
+            self.row(STATS, "Ship", clean(&text(&drive["ship"])), String::new());
+            self.row(STATS, "Drive", clean(&text(&drive["drive"])), String::new());
+            for (field, label, unit, _) in FIELDS {
+                let value = number(&drive[field]).map(|n| format!("{} {unit}", num(n)));
+                self.row(STATS, label, value.unwrap_or_default(), String::new());
+            }
+        } else {
+            // The drive, or the ship it is in: "Cutlass Black".
+            let column = |drive: &&Value| match text(&drive["ship"]) {
+                ship if ship.is_empty() => clean(&text(&drive["drive"])),
+                ship => clean(&short(&json!({"name": ship, "kind": "ship"}))),
+            };
+            self.card.columns = drives.iter().map(column).collect();
+            let lines = [("seconds", "Quantum time, est.", "", Less)];
+            for (field, label, unit, way) in lines.into_iter().chain(FIELDS) {
+                let numbers: Vec<Option<f64>> = drives.iter().map(|d| number(&d[field])).collect();
+                let show = |n: f64| if unit.is_empty() { duration(n) } else { num(n) };
+                let values: Vec<String> = numbers
+                    .iter()
+                    .map(|n| n.map_or_else(String::new, show))
+                    .collect();
+                if values.iter().all(String::is_empty) {
+                    continue;
+                }
+                let label = if unit.is_empty() {
+                    label.to_owned()
+                } else {
+                    format!("{label}, {unit}")
+                };
+                self.card.rows.push(Row {
+                    group: STATS.to_owned(),
+                    label,
+                    best: lead(&numbers, &values, way),
+                    values,
+                    ..Row::default()
+                });
+            }
+        }
+        for end in ["from", "to"] {
+            let (name, parent) = (text(&data[end]["name"]), text(&data[end]["positionOf"]));
+            if !name.is_empty() && !parent.is_empty() && !self.card.figures.is_empty() {
+                self.card.notes.push(clean(&format!(
+                    "{name} is measured at {parent}: the distance is off by up to its size."
+                )));
+            }
+        }
+        if !drives.is_empty() {
+            self.card.notes.push(
+                "Quantum time is an estimate: top speed and spool, no routing around planets."
+                    .to_owned(),
+            );
+        }
+    }
+
+    /// A crime: felony or not, its CrimeStat and what paying late multiplies the fine by; of
+    /// several that match, a line each. The records of one crime are one, their numbers a
+    /// range. How long it lasts is left out: the data gives that no unit.
+    fn crime(&mut self, s: &Subject) {
+        let data = s.fact(Fact::Crimes);
+        let records = rows(data);
+        let crimes = unique(records.iter().map(|r| text(&r["crime"])));
+        let of = |crime: &str| -> Vec<&Value> {
+            let records = records.iter().copied();
+            records.filter(|r| text(&r["crime"]) == crime).collect()
+        };
+        // "×160 to ×320" when its records differ.
+        let span = |crime: &str, field: &str, mark: &str| {
+            let all: Vec<f64> = of(crime).iter().filter_map(|r| number(&r[field])).collect();
+            let least = all.iter().copied().reduce(f64::min)?;
+            let most = all.iter().copied().reduce(f64::max)?;
+            Some(if least == most {
+                format!("{mark}{}", num(least))
+            } else {
+                format!("{mark}{} to {mark}{}", num(least), num(most))
+            })
+        };
+        let sort = |crime: &str| {
+            let record = *of(crime).first()?;
+            match (
+                record["felony"].as_bool(),
+                text(&record["category"]).as_str(),
+            ) {
+                (Some(true), _) | (None, "felonies") => Some("felony"),
+                (Some(false), _) | (None, "misdemeanours") => Some("misdemeanour"),
+                _ => None,
+            }
+        };
+        let late = "escalatedFineMultiplier";
+        if let [crime] = &crimes[..] {
+            self.describe(&[sort(crime).unwrap_or("crime").to_owned()], String::new());
+            let figures = [
+                (CRIME_NUMBERS[0], "", "CrimeStat points"),
+                (late, "×", "late fine"),
+            ];
+            for (field, mark, label) in figures {
+                if let Some(value) = span(crime, field, mark) {
+                    self.card.figures.push(Figure {
+                        value,
+                        label: label.to_owned(),
+                        ..Figure::default()
+                    });
+                }
+            }
+        } else {
+            self.describe(&["crimes".to_owned()], String::new());
+            for crime in crimes.iter().take(ROWS_MAX) {
+                let points = span(crime, "crimeStatPoints", "").map(|n| format!("{n} CrimeStat"));
+                let fine = span(crime, late, "×").map(|n| format!("late fine {n}"));
+                let detail = points
+                    .into_iter()
+                    .chain(fine)
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                // Of a crime the data says nothing of, only the name: no line.
+                if sort(crime).is_none() && detail.is_empty() {
+                    continue;
+                }
+                self.card.rows.push(Row {
+                    group: STATS.to_owned(),
+                    label: clean(crime),
+                    value: capital(sort(crime).unwrap_or("crime")),
+                    detail: clean(&detail),
+                    ..Row::default()
+                });
+            }
+        }
+        if records.iter().any(|r| number(&r[late]).is_some()) {
+            self.card.notes.push(
+                "The fine is the jurisdiction's; paid late, it is multiplied as shown.".to_owned(),
+            );
+        }
+        let total = usize::try_from(total(data)).unwrap_or(0);
+        if total > records.len() || crimes.len() > ROWS_MAX {
+            self.card.notes.push("More crimes match.".to_owned());
+        }
+    }
+
+    /// A planet, moon, belt or Lagrange point: its gravity and heat, its day and air, then what
+    /// is mined and picked there, most common first, and the places on it with a terminal.
+    /// With a ground asked for, what is found is only what is on that, and the subtitle says so.
+    fn body(&mut self, s: &Subject) {
+        let data = s.fact(Fact::Body);
+        let body = &data["body"];
+        let air = &body["atmosphere"];
+        let asked = text(&data["ground"]);
+        let grounds = dicts(&data["grounds"]);
+        let groups = dicts(&data["spawnGroups"]);
+        let narrowed = if asked.is_empty() {
+            String::new()
+        } else if grounds.is_empty() {
+            let sorts = unique(groups.iter().map(|g| spawn_group(&text(&g["group"]))));
+            match &sorts[..] {
+                [] => String::new(),
+                sorts => format!("{} only", sorts.join(" and ")),
+            }
+        } else {
+            let layers = grounds
+                .iter()
+                .map(|g| tidy(&text(&g["ground"])).to_lowercase());
+            match &unique(layers)[..] {
+                [] => String::new(),
+                [one] => format!("{one} ground only"),
+                [one, two] => format!("{one} and {two} ground only"),
+                many => format!("{} ground layers of {}", many.len(), asked.to_lowercase()),
+            }
+        };
+        self.describe(&[text(&body["type"]), narrowed], text(&body["system"]));
+        if !asked.is_empty() && grounds.is_empty() && groups.is_empty() {
+            self.card
+                .notes
+                .push(clean(&format!("Nothing here matches “{asked}”.")));
+        }
+        if let Some(gravity) = number(&body["gravity"]) {
+            // The data gives it no unit, so it is as the data has it: 9.81, not 9.8.
+            let value = format!("{gravity:.2}");
+            let value = value.trim_end_matches('0').trim_end_matches('.');
+            self.card.figures.push(Figure {
+                value: value.to_owned(),
+                label: "gravity".to_owned(),
+                ..Figure::default()
+            });
+        }
+        if let Some(heat) = number(&air["temperatureC"]) {
+            self.card.figures.push(Figure {
+                value: format!("{} °C", num(heat)),
+                label: "at ground level".to_owned(),
+                ..Figure::default()
+            });
+        }
+        if let Some(hours) = number(&body["dayHours"]).filter(|hours| *hours > 0.0) {
+            let day = if hours < 24.0 {
+                duration(hours * 3600.0)
+            } else {
+                format!("{} h", num(hours))
+            };
+            self.row(STATS, "Day", day, String::new());
+        }
+        if air.is_object() {
+            let pressure = number(&air["pressureAtm"]);
+            let gases = dicts(&air["composition"]);
+            let main = gases.iter().copied().max_by(|a, b| {
+                let share = |gas: &Value| number(&gas["share"]).unwrap_or(0.0);
+                share(a).total_cmp(&share(b))
+            });
+            let gas = main.map(|gas| {
+                let name = gas_name(&text(&gas["gas"]));
+                match number(&gas["share"]) {
+                    Some(share) if share >= 0.5 => format!("mostly {name}"),
+                    _ => format!("{name} the most"),
+                }
+            });
+            let value = match (pressure, gas) {
+                (Some(0.0), _) => "None".to_owned(),
+                (Some(pressure), Some(gas)) => format!("{} atm, {gas}", num(pressure)),
+                (Some(pressure), None) => format!("{} atm", num(pressure)),
+                (None, Some(gas)) => capital(&gas),
+                (None, None) => String::new(),
+            };
+            self.row(STATS, "Atmosphere", clean(&value), String::new());
+        }
+        // Each thing found once a line, with its weight: the share it has in its spawn group,
+        // or of a planet file the layers it is on and the most it is found on one.
+        let mut found: Vec<(usize, String, f64, f64)> = Vec::new();
+        let mut add = |entry: &Value, group: &str, weight: f64| {
+            let Some(line) = found_as(entry, group) else {
+                return;
+            };
+            let name = match text(&entry["rock"]) {
+                rock if rock.is_empty() => text(&entry["pickup"]),
+                rock => rock,
+            };
+            let name = tidy(&name);
+            if name.is_empty() {
+                return;
+            }
+            match found.iter_mut().find(|f| f.0 == line && f.1 == name) {
+                Some(known) => (known.2, known.3) = (known.2 + 1.0, known.3.max(weight)),
+                None => found.push((line, name, 1.0, weight)),
+            }
+        };
+        for group in &groups {
+            let name = text(&group["group"]);
+            for entry in dicts(&group["entries"]) {
+                add(entry, &name, number(&entry["share"]).unwrap_or(0.0));
+            }
+        }
+        for ground in &grounds {
+            let things = dicts(&ground["rocks"]).into_iter();
+            for entry in things.chain(dicts(&ground["pickups"])) {
+                add(entry, "", number(&entry["density"]).unwrap_or(0.0));
+            }
+        }
+        if grounds.is_empty() {
+            // A spawn group's entries are each there once: the share decides.
+            found.sort_by(|a, b| b.3.total_cmp(&a.3));
+        } else {
+            found.sort_by(|a, b| b.2.total_cmp(&a.2).then(b.3.total_cmp(&a.3)));
+        }
+        for (line, label) in FOUND.iter().enumerate() {
+            let these = found.iter().filter(|f| f.0 == line).map(|f| f.1.clone());
+            self.row(SOURCES, label, names(these, 3), String::new());
+        }
+        if !grounds.is_empty() && !found.is_empty() {
+            self.card
+                .notes
+                .push("Most common first: on the most ground layers.".to_owned());
+        }
+        // Only terminals on this body: a lookup by its name finds others that have it in theirs.
+        // Two of them: their names are long, and three do not fit the two lines a value has.
+        let terminals = &s.fact(Fact::Terminals)["terminals"];
+        let here = fold(&s.name);
+        let posts = rows(terminals)
+            .into_iter()
+            .filter(|row| fold(&body_of(row)) == here);
+        let posts = page_of(posts.map(|row| clean(&post_of(row))), 2, whole(terminals));
+        self.row(PRICES, "Trading posts", posts, String::new());
+    }
+
+    /// The terminals `uex_terminals` found: a line for each place, with what its terminals are
+    /// for.
+    fn terminals(&mut self, s: &Subject) {
+        let data = s.fact(Fact::Terminals);
+        let list = rows(&data["terminals"]);
+        let kind = text(&data["type"]);
+        let sort = match kind.as_str() {
+            "" => "terminals".to_owned(),
+            kind => format!("{} terminals", terminal_kind(kind)),
+        };
+        let here = fold(&s.name);
+        let systems = unique(list.iter().map(|row| text(&row["star_system_name"])));
+        let aside = match &systems[..] {
+            [one] if fold(one) != here => one.clone(),
+            _ => String::new(),
+        };
+        self.describe(&[sort], aside);
+        let count = total(&data["terminals"]).max(list.len() as u64);
+        let what = if count == 1 { "terminal" } else { "terminals" };
+        self.card.figures.push(Figure {
+            value: num(count as f64),
+            label: what.to_owned(),
+            ..Figure::default()
+        });
+        let mut shown = 0;
+        for post in unique(list.iter().map(|row| post_of(row)))
+            .iter()
+            .take(ROWS_MAX)
+        {
+            let at: Vec<&Value> = list
+                .iter()
+                .copied()
+                .filter(|row| post_of(row) == *post)
+                .collect();
+            shown += at.len();
+            let kinds = at.iter().map(|row| terminal_kind(&text(&row["type"])));
+            let kinds = unique(kinds.filter(|kind| !kind.is_empty()));
+            let value = match kinds.join(", ") {
+                none if none.is_empty() => "terminal".to_owned(),
+                kinds => kinds,
+            };
+            // Where it is, when the card's name does not say: "Aberdeen" of Hurston's.
+            let wider = at
+                .first()
+                .map(|row| [body_of(row), text(&row["star_system_name"])]);
+            let detail = wider.into_iter().flatten().find(|place| !place.is_empty());
+            let detail = detail.filter(|place| fold(place) != here && fold(place) != fold(post));
+            self.row(
+                SOURCES,
+                &clean(post),
+                clean(&value),
+                detail.unwrap_or_default(),
+            );
+        }
+        let more = usize::try_from(count).unwrap_or(0).saturating_sub(shown);
+        if more > 0 {
+            let what = if more == 1 { "terminal" } else { "terminals" };
+            self.card.notes.push(format!("{more} more {what}."));
+        }
+    }
+
+    /// A surface site: who holds it and where it is. When the answer is about its loot, that
+    /// and its pools of ship components as a table, best odds first; else what it has, a line
+    /// each.
+    fn site(&mut self, s: &Subject) {
+        let data = match s.fact(Fact::Site) {
+            Value::Null => s.fact(Fact::Listed),
+            full => full,
+        };
+        let site = &data["site"];
+        let kind = text(&site["kind"]);
+        let sort = match text(&site["size"]) {
+            size if size.is_empty() || kind.is_empty() => kind,
+            size => format!("{size} {}", kind.to_lowercase()),
+        };
+        let at = [&site["body"], &site["system"]].into_iter().map(text);
+        self.describe(&[sort], names(at, 2));
+        // Who holds it, in the data's own words for how it meets players: "First Legion
+        // (hostile by default)". Red only when the data says hostile.
+        let held = &site["heldBy"];
+        let faction = text(&held["faction"]);
+        let hostile = held["hostile"] == true;
+        if !faction.is_empty() {
+            let shown = text(&held["shown"]);
+            let said = shown.strip_prefix(faction.as_str()).and_then(|rest| {
+                let rest = rest.trim().strip_prefix('(')?;
+                rest.strip_suffix(')')
+            });
+            let detail = match said {
+                Some(said) => said.to_owned(),
+                None if hostile => "hostile by default".to_owned(),
+                None => String::new(),
+            };
+            self.card.rows.push(Row {
+                group: STATS.to_owned(),
+                label: "Held by".to_owned(),
+                value: clean(&faction),
+                detail: clean(&detail),
+                tone: if hostile { Tone::Old } else { Tone::Plain },
+                ..Row::default()
+            });
+        }
+        // A row of several matches has the region's name alone.
+        let region = &site["region"];
+        let (area, biome) = if region.is_object() {
+            (text(&region["name"]), text(&region["biome"]))
+        } else {
+            (text(region), String::new())
+        };
+        let biome = if biome.is_empty() {
+            biome
+        } else {
+            format!("{biome} biome")
+        };
+        self.row(STATS, "Region", clean(&area), clean(&biome));
+        self.row(
+            STATS,
+            "Cluster",
+            clean(&text(&site["cluster"])),
+            String::new(),
+        );
+        let position = &site["position"];
+        self.row(
+            STATS,
+            "Position",
+            clean(&text(&position["latLong"])),
+            String::new(),
+        );
+        // "384 m over the mean radius": the height, and over what under it.
+        let altitude = text(&position["altitude"]);
+        let (high, over) = match altitude.split_once(" over ") {
+            Some((high, over)) => (high.to_owned(), format!("over {over}")),
+            None => (altitude, String::new()),
+        };
+        self.row(STATS, "Altitude", clean(&high), clean(&over));
+        let loot = &site["loot"];
+        let slots = &loot["componentSlots"];
+        let pools = dicts(&slots["pools"]);
+        let components = pools.iter().flat_map(|pool| dicts(&pool["rows"]));
+        let components: Vec<String> = components.map(|row| fold(&text(&row["name"]))).collect();
+        let answer = format!(" {} ", self.answer);
+        let says = |words: &str| !words.is_empty() && answer.contains(&format!(" {words} "));
+        let about_loot = !pools.is_empty()
+            && (["loot", "looted", "looting", "component", "components"]
+                .into_iter()
+                .any(says)
+                || components.iter().any(|name| says(name)));
+        if about_loot {
+            self.card
+                .rows
+                .retain(|row| matches!(row.label.as_str(), "Held by" | "Position"));
+            self.site_pools(slots);
+        } else {
+            self.site_plan(site);
+        }
+        let notes = &mut self.card.notes;
+        // Without loot data the result says why, as one sentence that fits.
+        let why = text(&data["lootNote"]);
+        if pools.is_empty() && !why.is_empty() && why.chars().count() <= 100 {
+            let why = capital(why.trim_end_matches('.'));
+            notes.push(clean(&format!("{why}.")));
+        }
+        // "StarOrg Lab map (lab.starorg.tools), baked into this StarOrg Codex build"
+        let source = &data["source"];
+        let from = text(&source["from"]);
+        let from = from.split(" (").next().unwrap_or_default();
+        if !from.is_empty() {
+            notes.push(clean(&format!("From the {from}, not this game's files.")));
+        }
+        // When this game's build is another, both, in full where the short ones are alike.
+        let game = &data["game"];
+        let (map, this) = (text(&source["sitesBuild"]), text(&game["build"]));
+        if game["sameAsSitesBuild"] == false && !map.is_empty() && !this.is_empty() {
+            let full = build(&map) == build(&this);
+            let shown = |b: &str| if full { b.to_owned() } else { build(b) };
+            let mut said = format!("This game is {}, the map {}", shown(&this), shown(&map));
+            let looted = text(&source["lootBuild"]);
+            if about_loot && game["sameAsLootBuild"] == false && !looted.is_empty() {
+                said.push_str(&format!(", its loot {}", shown(&looted)));
+            }
+            notes.push(clean(&format!("{said}.")));
+        }
+    }
+
+    /// What a site has, a line each: its bigger tiles, its ship component slots, the contracts
+    /// that can send a player there.
+    fn site_plan(&mut self, site: &Value) {
+        // Cover and perimeter pieces are clutter: only tiles of this many metres or more.
+        const BIG_TILE: f64 = 20.0;
+        let mut tiles: Vec<(f64, f64, String)> = dicts(&site["plan"]["rows"])
+            .into_iter()
+            .filter_map(|tile| {
+                let size = number(&tile["sizeM"]).filter(|size| *size >= BIG_TILE)?;
+                let name = text(&tile["tile"]).to_lowercase();
+                Some((size, number(&tile["count"])?, name))
+            })
+            .filter(|(_, _, name)| !name.is_empty())
+            .collect();
+        tiles.sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.total_cmp(&a.1)));
+        let tiles = tiles
+            .iter()
+            .map(|(_, count, name)| format!("{} {name}", num(*count)));
+        self.row(STATS, "Buildings", clean(&names(tiles, 4)), String::new());
+        // "13 slots", under it "6 S1 uncommon, 4 S1 rare, 3 S2 rare".
+        let slots = &site["loot"]["componentSlots"];
+        let pools = dicts(&slots["pools"]).into_iter().filter_map(|pool| {
+            let count = number(&pool["slots"])?;
+            Some(format!("{} {}", num(count), pool_name(pool, false)))
+        });
+        let pools = pools.collect::<Vec<_>>().join(", ");
+        let total = number(&slots["total"]).map(|total| {
+            let what = if total == 1.0 { "slot" } else { "slots" };
+            format!("{} {what}", num(total))
+        });
+        let (value, detail) = match total {
+            Some(total) => (total, pools),
+            None => (pools, String::new()),
+        };
+        self.row(SOURCES, "Ship components", clean(&value), clean(&detail));
+        let missions = &site["missions"];
+        let givers = dicts(&missions["byGiver"]).len();
+        let value = match number(&missions["total"]) {
+            Some(total) if total > 0.0 => {
+                let what = if total == 1.0 {
+                    "contract"
+                } else {
+                    "contracts"
+                };
+                let from = match givers {
+                    0 => String::new(),
+                    1 => ", 1 giver".to_owned(),
+                    many => format!(", {many} givers"),
+                };
+                format!("{} {what}{from}", num(total))
+            }
+            _ => String::new(),
+        };
+        let detail = "that can send you here".to_owned();
+        self.row(SOURCES, "Missions", value, detail);
+    }
+
+    /// A site's pools of ship components as a table: a heading for each pool, then each of its
+    /// components with its chance per slot and of at least one in the site. The pool with the
+    /// best odds first, as many as fit, and a note of how many more.
+    fn site_pools(&mut self, slots: &Value) {
+        self.card.columns = vec!["Per slot".to_owned(), "At least one".to_owned()];
+        let odds = |row: &Value| number(&row["atLeastOne"]).unwrap_or(-1.0);
+        let mut pools: Vec<(&Value, Vec<&Value>)> = dicts(&slots["pools"])
+            .into_iter()
+            .map(|pool| {
+                let mut rows = dicts(&pool["rows"]);
+                rows.retain(|row| !text(&row["name"]).is_empty());
+                rows.sort_by(|a, b| odds(b).total_cmp(&odds(a)));
+                (pool, rows)
+            })
+            .filter(|(_, rows)| !rows.is_empty())
+            .collect();
+        let best = |rows: &[&Value]| rows.first().map_or(-1.0, |row| odds(row));
+        pools.sort_by(|a, b| best(&b.1).total_cmp(&best(&a.1)));
+        let all: usize = pools.iter().map(|(_, rows)| rows.len()).sum();
+        let mut shown = 0;
+        for (at, (pool, rows)) in pools.iter().enumerate() {
+            // A heading and one of its components at least.
+            let room = ROWS_MAX.saturating_sub(self.card.rows.len());
+            if room < 2 {
+                break;
+            }
+            let group = format!("pool {}", at + 1);
+            let slots = number(&pool["slots"]).map(|n| {
+                let what = if n == 1.0 { "slot" } else { "slots" };
+                format!("{} {what}", num(n))
+            });
+            let heading = [pool_name(pool, true)].into_iter().chain(slots);
+            let heading = heading.filter(|part| !part.is_empty());
+            self.card.rows.push(Row {
+                group: group.clone(),
+                label: clean(&heading.collect::<Vec<_>>().join(", ")),
+                ..Row::default()
+            });
+            for row in rows.iter().take(room - 1) {
+                let kind = text(&row["type"]).to_lowercase();
+                let label = format!("{} {kind}", text(&row["name"]));
+                let chance = |field: &str| number(&row[field]).map(whole_percent);
+                self.card.rows.push(Row {
+                    group: group.clone(),
+                    label: clean(&label),
+                    values: vec![
+                        chance("perSlot").unwrap_or_default(),
+                        chance("atLeastOne").unwrap_or_default(),
+                    ],
+                    ..Row::default()
+                });
+                shown += 1;
+            }
+        }
+        let inside = text(&slots["where"]);
+        if !inside.is_empty() && shown > 0 {
+            let said = format!("Ship components are in the {inside}.");
+            self.card.notes.push(clean(&said));
+        }
+        if all > shown {
+            let more = all - shown;
+            let what = if more == 1 { "component" } else { "components" };
+            let said = format!("{more} more {what} in its pools.");
+            self.card.notes.push(said);
+        }
+    }
+
     fn finish(mut self) -> Card {
         let card = &mut self.card;
         if !self.days.is_empty() {
@@ -2614,7 +4372,7 @@ impl Draft {
         }
         let about_craft =
             card.rows.iter().any(|r| r.estimated) || card.figures.iter().any(|f| f.estimated);
-        if about_craft && card.kind != CardKind::Reputation {
+        if about_craft && !matches!(card.kind, CardKind::Reputation | CardKind::Travel) {
             card.notes
                 .push("Max craft is an estimate here (~).".to_owned());
         }
@@ -2638,6 +4396,106 @@ impl Draft {
     }
 }
 
+/// The lines of a body's card for what is found there, in the order shown.
+const FOUND: [&str; 5] = [
+    "Ship mining",
+    "Vehicle mining",
+    "Hand mining",
+    "Plants and pickups",
+    "Salvage",
+];
+
+/// Which of [`FOUND`] a spawn entry or a ground's rock or pickup is: a rock by its `kind`, a
+/// pickup by its group. `None` for a rock of a kind not known.
+fn found_as(entry: &Value, group: &str) -> Option<usize> {
+    if entry["rock"].is_string() {
+        return match entry["kind"].as_str()? {
+            "ship" => Some(0),
+            "vehicle" => Some(1),
+            "hand" => Some(2),
+            _ => None,
+        };
+    }
+    entry["pickup"].is_string().then(|| {
+        if group.to_lowercase().starts_with("salvage") {
+            4
+        } else {
+            3
+        }
+    })
+}
+
+/// A spawn group in plain words: `GroundVehicle_Mineables` as `vehicle mining`.
+fn spawn_group(group: &str) -> String {
+    let lower = group.to_lowercase();
+    let known = [
+        ("spaceship", "ship mining"),
+        ("groundvehicle", "vehicle mining"),
+        ("fps", "hand mining"),
+        ("salvage", "salvage"),
+        // "Havestables" too, as one of them is spelt.
+        ("vestables", "plants and pickups"),
+    ];
+    let said = known.iter().find(|(word, _)| lower.contains(word));
+    said.map_or_else(
+        || tidy(group).to_lowercase(),
+        |(_, said)| (*said).to_owned(),
+    )
+}
+
+/// `CarbonDioxide` as `carbon dioxide`.
+fn gas_name(gas: &str) -> String {
+    let mut words = String::new();
+    for (at, letter) in gas.char_indices() {
+        if letter.is_uppercase() && at > 0 {
+            words.push(' ');
+        }
+        words.extend(letter.to_lowercase());
+    }
+    words
+}
+
+/// A pool of ship components as players say it: "S1 Uncommon", the rarity as the data has
+/// it, or in a list "S1 uncommon".
+fn pool_name(pool: &Value, heading: bool) -> String {
+    let size = number(&pool["size"]).map(|size| format!("S{}", num(size)));
+    let rarity = match text(&pool["rarity"]) {
+        rarity if heading => rarity,
+        rarity => rarity.to_lowercase(),
+    };
+    let rarity = Some(rarity).filter(|rarity| !rarity.is_empty());
+    let name = size.into_iter().chain(rarity).collect::<Vec<_>>();
+    name.join(" ")
+}
+
+/// A chance as a whole percent: `0.7379` as `74%`.
+fn whole_percent(share: f64) -> String {
+    format!("{}%", num((share * 100.0).round()))
+}
+
 fn metres(n: f64) -> String {
     format!("{} m", num(n))
+}
+
+/// `20315760` km as `20.3 Gm`, the unit the game's map uses.
+fn distance(km: f64) -> String {
+    match km {
+        km if km >= 1e6 => format!("{} Gm", num(km / 1e6)),
+        km if km >= 1e3 => format!("{} Mm", num(km / 1e3)),
+        km => format!("{} km", num(km)),
+    }
+}
+
+/// `109` seconds as `1 min 49 s`.
+fn duration(seconds: f64) -> String {
+    // Whole seconds, at most a day's worth of them: no trip is longer.
+    let total = seconds.round().clamp(0.0, 86_400.0) as u32;
+    let (hours, minutes, seconds) = (total / 3600, total / 60 % 60, total % 60);
+    match (hours, minutes, seconds) {
+        (0, 0, s) => format!("{s} s"),
+        (0, m, 0) => format!("{m} min"),
+        (0, m, s) => format!("{m} min {s} s"),
+        (h, 0, _) => format!("{h} h"),
+        (h, m, _) => format!("{h} h {m} min"),
+    }
 }

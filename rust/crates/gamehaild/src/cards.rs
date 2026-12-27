@@ -62,7 +62,7 @@ const CLOSE_PATIENCE: Duration = Duration::from_secs(2);
 const CACHED: usize = 200;
 
 /// The tools a card may use. Each only reads; the game's module has to allow it as well.
-const TOOLS: [&str; 8] = [
+const TOOLS: [&str; 10] = [
     "item",
     "where_to_buy",
     "where_found",
@@ -71,10 +71,12 @@ const TOOLS: [&str; 8] = [
     "contract",
     "compare",
     "uex_commodity_prices",
+    "uex_terminals",
+    "site",
 ];
 
-/// Those whose answers go out of date without a new build.
-const PRICED: [&str; 2] = ["where_to_buy", "uex_commodity_prices"];
+/// Those whose answers go out of date without a new build: UEX's, which players report.
+const PRICED: [&str; 3] = ["where_to_buy", "uex_commodity_prices", "uex_terminals"];
 
 /// Who may see a turn.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -417,8 +419,12 @@ impl Turn {
             let shown = state.shown.as_ref().filter(|shown| shown.turn == self.id);
             // The end of an answer whose card is up and being filled in already.
             let same = shown.is_some_and(|shown| shown.subject.is_same(&subject));
+            // Unless the end of it made it another card of that thing: a recipe wants other
+            // lookups than the thing itself.
+            let asked = shown.map(|shown| shown.subject.wants());
+            let again = !same || asked.as_ref() != Some(&wants);
             let filling = same && !state.filling.is_set();
-            let card = Arc::new(subject.card(answer, !wants.is_empty() && (filling || !same)));
+            let card = Arc::new(subject.card(answer, !wants.is_empty() && (filling || again)));
             let news = !same || state.shown.as_ref().is_none_or(|shown| shown.card != card);
             state.shown = Some(Shown {
                 turn: self.id,
@@ -432,7 +438,7 @@ impl Turn {
                     .bus
                     .publish(audience.mark(card_event(Some(&card))));
             }
-            if same || wants.is_empty() {
+            if !again || wants.is_empty() {
                 return true;
             }
             state.filling.set();
@@ -466,7 +472,13 @@ enum Server<'a> {
 
 impl Inner {
     /// Look up what the card lacks and publish it as it comes in.
-    fn fill(&self, turn: u64, wants: &[(&str, Value)], backend: &BackendConfig, stop: &Stop) {
+    fn fill(
+        &self,
+        turn: u64,
+        wants: &[(&'static str, Value)],
+        backend: &BackendConfig,
+        stop: &Stop,
+    ) {
         let _one = lock(&self.one);
         let deadline = Instant::now() + self.limits.budget;
         let Some(name) = self.shown(turn, |shown| shown.subject.server.clone()) else {
@@ -485,17 +497,22 @@ impl Inner {
             .filter_map(read)
             .collect();
         let mut server = Server::Unopened;
-        for (n, (tool, args)) in wants.iter().enumerate() {
+        // What a lookup brings may want more: the next page of a terminal's prices.
+        let mut wants: Vec<(&str, Value)> = wants.to_vec();
+        let mut asked: Vec<String> = Vec::new();
+        while !wants.is_empty() {
+            let (tool, args) = wants.remove(0);
+            let id = format!("{tool} {args}");
+            asked.push(id.clone());
             let late = stop.is_set() || Instant::now() >= deadline;
-            if late || !TOOLS.contains(tool) || !may_use(&backend.allowed_tools, &name, tool) {
+            if late || !TOOLS.contains(&tool) || !may_use(&backend.allowed_tools, &name, tool) {
                 continue;
             }
-            let id = format!("{tool} {args}");
             let answer = match self.cached(&id, tool) {
                 Some(answer) => answer,
                 None => {
-                    let asked = self.ask(&servers, &mut server, tool, args, stop, deadline);
-                    let Some(answer) = asked else { continue };
+                    let answer = self.ask(&servers, &mut server, tool, &args, stop, deadline);
+                    let Some(answer) = answer else { continue };
                     self.keep(id, answer.clone());
                     answer
                 }
@@ -506,12 +523,13 @@ impl Inner {
                 result,
             });
             // The server having nothing on one says nothing about the others.
-            if call.is_some() {
-                self.learn(turn, call.as_ref(), n + 1 < wants.len(), stop);
+            if let Some(call) = &call {
+                let more = self.learn(turn, Some(call), &wants, &asked, stop);
+                wants.extend(more);
             }
         }
         // Whatever was not found, this is all there will be.
-        self.learn(turn, None, false, stop);
+        self.learn(turn, None, &[], &asked, stop);
     }
 
     /// `None` when there was no asking; `Some(None)` when the server has nothing on it.
@@ -590,24 +608,41 @@ impl Inner {
     }
 
     /// Add a lookup to the card, or with `None` say that there are no more. Whoever set `stop`
-    /// has seen to the card already.
-    fn learn(&self, turn: u64, call: Option<&ToolCall>, more: bool, stop: &Stop) {
+    /// has seen to the card already. The lookups it wants now that are neither `waiting` nor
+    /// `asked`.
+    fn learn(
+        &self,
+        turn: u64,
+        call: Option<&ToolCall>,
+        waiting: &[(&'static str, Value)],
+        asked: &[String],
+        stop: &Stop,
+    ) -> Vec<(&'static str, Value)> {
         let mut state = lock(&self.state);
         if stop.is_set() {
-            return;
+            return Vec::new();
         }
         let Some(shown) = state.shown.as_mut().filter(|shown| shown.turn == turn) else {
-            return;
+            return Vec::new();
         };
+        let mut more = Vec::new();
         match call {
-            Some(call) => shown.subject.learn(call),
+            Some(call) => {
+                shown.subject.learn(call);
+                let known = |id: &String| {
+                    asked.contains(id) || waiting.iter().any(|(t, a)| format!("{t} {a}") == *id)
+                };
+                let wanted = shown.subject.wants().into_iter();
+                more.extend(wanted.filter(|(tool, args)| !known(&format!("{tool} {args}"))));
+            }
             // With the lock held: whoever builds this card next must not say more is coming.
             None => stop.set(),
         }
-        if let Some(card) = state.redraw(more) {
+        if let Some(card) = state.redraw(!waiting.is_empty() || !more.is_empty()) {
             let event = state.audience.mark(card_event(Some(&card)));
             self.bus.publish(event);
         }
+        more
     }
 
     fn cached(&self, id: &str, tool: &str) -> Option<Option<String>> {

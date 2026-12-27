@@ -1,0 +1,43 @@
+{
+ "tool": "law",
+ "args": {
+  "crime": "assault"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "crimes": {
+   "total": 2,
+   "rows": [
+    {
+     "crime": "Aggravated Assault",
+     "record": "AggravatedAssault",
+     "category": "misdemeanours",
+     "felony": false,
+     "lifetime": 168,
+     "coolOff": 45,
+     "earlyPaymentPeriod": 168,
+     "escalatedFineMultiplier": 512,
+     "triggers": [
+      "AssaultActor"
+     ]
+    },
+    {
+     "crime": "Assaulting Security Personnel",
+     "record": "AssaultingAnOfficerOfTheLaw",
+     "category": "misdemeanours",
+     "felony": false,
+     "crimeStatPoints": 2500,
+     "lifetime": 168,
+     "coolOff": 45,
+     "earlyPaymentPeriod": 168,
+     "escalatedFineMultiplier": 512,
+     "triggers": [
+      "AssaultLawEnforcement"
+     ]
+    }
+   ]
+  },
+  "note": "the records give no fine formula: baseFine is the jurisdiction's, escalatedFineMultiplier the crime's late-payment escalation. lifetime, coolOff and earlyPaymentPeriod carry no unit (168 fits hours). localCrimes: crimes this jurisdiction lists itself; with respectsParentLaws its parent's laws apply too. controlledSubstances: the class letter is the list's position, not named in the record. goods: jurisdictions whose own lists name it; one that respects its parent's laws also follows the parent's list"
+ }
+}

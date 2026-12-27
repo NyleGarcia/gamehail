@@ -1,0 +1,118 @@
+{
+ "tool": "reputation",
+ "args": {
+  "faction": "guild"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "scopes": {
+   "total": 2,
+   "rows": [
+    {
+     "scope": "BountyHunter_BountyHuntersGuild",
+     "factions": [
+      "Bounty Hunters Guild"
+     ],
+     "ranks": [
+      {
+       "rank": "Not Eligible",
+       "rep": -1000,
+       "drift": {
+        "amount": 250,
+        "everyHours": 1
+       }
+      },
+      {
+       "rank": "Applicant",
+       "rep": 0
+      },
+      {
+       "rank": "Probationary Guild Member",
+       "rep": 500
+      },
+      {
+       "rank": "Junior Guild Member",
+       "rep": 1050
+      },
+      {
+       "rank": "Guild Member",
+       "rep": 2100
+      },
+      {
+       "rank": "Senior Guild Member",
+       "rep": 17200
+      },
+      {
+       "rank": "Veteran Guild Member",
+       "rep": 53750
+      },
+      {
+       "rank": "Guild Steward",
+       "rep": 128550
+      }
+     ],
+     "repPerContract": {
+      "min": 50,
+      "max": 16000,
+      "contracts": 66,
+      "e.g.": [
+       "Tracker Training Permit Certification"
+      ]
+     }
+    },
+    {
+     "scope": "Guild",
+     "factions": [
+      "Guild Industrial",
+      "Guild Mercenary",
+      "Guild Transport",
+      "Guild Science"
+     ],
+     "ranks": [
+      {
+       "rank": "Applicant",
+       "rep": 0
+      },
+      {
+       "rank": "Jr. Contractor",
+       "rep": 650
+      },
+      {
+       "rank": "Contractor",
+       "rep": 1550
+      },
+      {
+       "rank": "Sr. Contractor",
+       "rep": 2600
+      },
+      {
+       "rank": "Veteran Contractor",
+       "rep": 3750
+      },
+      {
+       "rank": "Head Contractor",
+       "rep": 5050
+      },
+      {
+       "rank": "Elite Contractor",
+       "rep": 18461
+      },
+      {
+       "rank": "ReputationStanding_Guild_07",
+       "rep": 25127
+      }
+     ],
+     "repPerContract": {
+      "min": 50,
+      "max": 400,
+      "contracts": 278,
+      "e.g.": [
+       "Used Power Plant Order"
+      ]
+     }
+    }
+   ]
+  }
+ }
+}

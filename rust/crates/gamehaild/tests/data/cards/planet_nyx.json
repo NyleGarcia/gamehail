@@ -1,0 +1,248 @@
+{
+ "tool": "planet",
+ "args": {
+  "body": "Nyx I"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "body": {
+   "name": "Nyx I",
+   "system": "Nyx",
+   "type": "Planet",
+   "radiusKm": 1000,
+   "gravity": 9.81,
+   "dayHours": 2.48,
+   "atmosphere": {
+    "pressureAtm": 1.1,
+    "temperatureC": -7.1,
+    "humidity": 0.65,
+    "composition": [
+     {
+      "gas": "Nitrogen",
+      "share": 0.780822
+     },
+     {
+      "gas": "Oxygen",
+      "share": 0.209479
+     },
+     {
+      "gas": "Argon",
+      "share": 0.009299
+     },
+     {
+      "gas": "CarbonDioxide",
+      "share": 0.0004
+     }
+    ]
+   },
+   "weather": {
+    "maxWindSpeed": 60,
+    "temperatureRange": 50,
+    "humidityRange": 0.5
+   }
+  },
+  "spawnLocation": "Nyx I",
+  "grounds": [
+   {
+    "ground": "granite_01",
+    "rocks": [
+     {
+      "rock": "Gold (Ore)",
+      "tier": "Rare",
+      "kind": "ship",
+      "signature": 1782,
+      "density": 0.0351
+     },
+     {
+      "rock": "Bexalite (Raw)",
+      "tier": "Rare",
+      "kind": "ship",
+      "signature": 1800,
+      "density": 0.0322
+     },
+     {
+      "rock": "Torite (Ore)",
+      "tier": "Uncommon",
+      "kind": "ship",
+      "signature": 1950,
+      "density": 0.0471
+     },
+     {
+      "rock": "Hephaestanite (R)",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 2090,
+      "density": 0.0898
+     }
+    ]
+   },
+   {
+    "ground": "granite_02",
+    "rocks": [
+     {
+      "rock": "Gold (Ore)",
+      "tier": "Rare",
+      "kind": "ship",
+      "signature": 1782,
+      "density": 0.0351
+     },
+     {
+      "rock": "Bexalite (Raw)",
+      "tier": "Rare",
+      "kind": "ship",
+      "signature": 1800,
+      "density": 0.0322
+     },
+     {
+      "rock": "Quartz (Raw)",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 2105,
+      "density": 0.0647
+     }
+    ]
+   },
+   {
+    "ground": "semi_arid_01",
+    "rocks": [
+     {
+      "rock": "Titanium (Ore)",
+      "tier": "Uncommon",
+      "kind": "ship",
+      "signature": 1927,
+      "density": 0.0622
+     },
+     {
+      "rock": "Agricium (Ore)",
+      "tier": "Uncommon",
+      "kind": "ship",
+      "signature": 1942,
+      "density": 0.0642
+     },
+     {
+      "rock": "Laranite (Raw)",
+      "tier": "Uncommon",
+      "kind": "ship",
+      "signature": 1912,
+      "density": 0.0642
+     }
+    ]
+   },
+   {
+    "ground": "arid_01",
+    "rocks": [
+     {
+      "rock": "Copper (Ore)",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 2120,
+      "density": 0.145
+     },
+     {
+      "rock": "Aluminum (Ore)",
+      "tier": "Common",
+      "kind": "ship",
+      "signature": 2142,
+      "density": 0.141
+     }
+    ]
+   },
+   {
+    "ground": "LooseRock",
+    "rocks": [
+     {
+      "rock": "Glacosite",
+      "kind": "vehicle",
+      "signature": 4000,
+      "density": 0.5
+     },
+     {
+      "rock": "Feynmaline",
+      "kind": "vehicle",
+      "signature": 4000,
+      "density": 0.5
+     },
+     {
+      "rock": "Aphorite",
+      "kind": "hand",
+      "signature": 3000,
+      "density": 0.00795775
+     },
+     {
+      "rock": "Beryl (Raw)",
+      "tier": "Rare",
+      "kind": "ship",
+      "signature": 1770,
+      "density": 0.0063662
+     }
+    ]
+   },
+   {
+    "ground": "Grass_Low",
+    "rocks": [
+     {
+      "rock": "Dolivine",
+      "kind": "hand",
+      "signature": 3000,
+      "density": 0.0206312
+     }
+    ]
+   },
+   {
+    "ground": "Grass_High",
+    "rocks": [
+     {
+      "rock": "Dolivine",
+      "kind": "hand",
+      "signature": 3000,
+      "density": 0.0206312
+     }
+    ]
+   },
+   {
+    "ground": "Water_Stagnant",
+    "rocks": [
+     {
+      "rock": "Sadaryx",
+      "kind": "hand",
+      "signature": 3000,
+      "density": 0.01591549
+     }
+    ]
+   },
+   {
+    "ground": "Stagnant Water",
+    "pickups": [
+     {
+      "pickup": "Pouchweed",
+      "density": 100
+     }
+    ]
+   },
+   {
+    "ground": "Fauna Sustaining, Deciduous Tree, Tall Tree",
+    "pickups": [
+     {
+      "pickup": "Gatalafungus",
+      "density": 10
+     }
+    ]
+   },
+   {
+    "ground": "Deciduous Tree",
+    "pickups": [
+     {
+      "pickup": "Heart Of Woods",
+      "density": 100
+     },
+     {
+      "pickup": "Sunset Berry",
+      "density": 100
+     }
+    ]
+   }
+  ],
+  "note": "grounds: a planet file's terrain and ecosystem layers (what the game paints the surface with; the nearest thing to biomes in the data) and what spawns on each: rocks for mining (deposit, tier, scan signature) and pickups picked by hand; density as the file states it (no unit). spawnGroups: a body or belt without a planet file rolls these instead; probability is the group's, share each entry's weight within the data. No creature or NPC spawns are extracted. Temperature and pressure are at altitude 0"
+ }
+}

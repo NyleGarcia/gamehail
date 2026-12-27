@@ -1,0 +1,1 @@
+{"tool": "where_to_buy", "args": {"place": "Nowhereville"}, "result": {"channel":"LIVE","build":"5.0.205.51942","place":"Nowhereville","rows":0,"terminals":{"total":0,"rows":[]},"notes":["no shop at a place named \"Nowhereville\" in UEX's list; give a station, city, moon, planet or system"],"source":"UEX (player-reported), not game files"}}

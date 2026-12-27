@@ -1,0 +1,46 @@
+{
+ "tool": "mission",
+ "args": {
+  "query": "Tracker Training Permit Certification",
+  "limit": 3
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "missions": {
+   "total": 1,
+   "rows": [
+    {
+     "name": "Tracker Training Permit Certification",
+     "recordName": "MissionBrokerEntry.PU_CertificationMission_PVE_VeryEasy",
+     "id": "7e9829fb-1b97-4210-835e-dedc606aacb9",
+     "title": "Tracker Training Permit Certification",
+     "giver": "Bounty Hunters Guild",
+     "titleKey": "BHG_Certification_VeryEasy_Title",
+     "descriptionKey": "BHG_Certification_VeryEasy_Desc,P",
+     "giverKey": "BHG_From",
+     "type": "bountyhunter",
+     "reward": 4000,
+     "currency": "UEC",
+     "buyIn": 500,
+     "lawful": true,
+     "module": "PU/Missions/KillShip/KillShip",
+     "giverRecord": "MissionGiver.BountyHunterGuild",
+     "requiresSet": 122,
+     "repRewardsSet": 193,
+     "wantedLevel": {
+      "min": 0,
+      "max": 2
+     },
+     "offeredAt": [
+      "StarMapObject.StantonStar"
+     ]
+    }
+   ]
+  },
+  "contracts": {
+   "total": 0,
+   "rows": []
+  }
+ }
+}

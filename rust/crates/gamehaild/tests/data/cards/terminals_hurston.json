@@ -1,0 +1,118 @@
+{
+ "tool": "uex_terminals",
+ "args": {
+  "query": "Hurston",
+  "limit": 50
+ },
+ "result": {
+  "terminals": {
+   "total": 116,
+   "rows": [
+    {
+     "id": 18,
+     "name": "CBD - Central Business District - Lorville",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "city_name": "Lorville",
+     "max_container_size": 32,
+     "is_refinery": 0
+    },
+    {
+     "id": 25,
+     "name": "Admin - Everus Harbor",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "space_station_name": "Everus Harbor",
+     "max_container_size": 32,
+     "is_refinery": 0
+    },
+    {
+     "id": 28,
+     "name": "HDMS-Anderson",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "moon_name": "Aberdeen",
+     "outpost_name": "HDMS-Anderson",
+     "max_container_size": 24,
+     "is_refinery": 0
+    },
+    {
+     "id": 29,
+     "name": "HDMS-Bezdek",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "moon_name": "Arial",
+     "outpost_name": "HDMS-Bezdek",
+     "max_container_size": 32,
+     "is_refinery": 0
+    },
+    {
+     "id": 30,
+     "name": "HDMS-Edmond",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "outpost_name": "HDMS-Edmond",
+     "max_container_size": 32,
+     "is_refinery": 0
+    },
+    {
+     "id": 31,
+     "name": "HDMS-Hadley",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "outpost_name": "HDMS-Hadley",
+     "max_container_size": 24,
+     "is_refinery": 0
+    },
+    {
+     "id": 98,
+     "name": "Casaba Outlet - Everus Harbor",
+     "type": "item",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "space_station_name": "Everus Harbor",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 144,
+     "name": "Tammany and Sons - Metro Center - Lorville",
+     "type": "item",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "city_name": "Lorville",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 149,
+     "name": "New Deal - Teasa Spaceport - Lorville",
+     "type": "vehicle_buy",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "city_name": "Lorville",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 152,
+     "name": "Vantage Rentals - Lorville",
+     "type": "vehicle_rent",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "city_name": "Lorville",
+     "max_container_size": 0,
+     "is_refinery": 0
+    }
+   ],
+   "nextCursor": "50"
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

@@ -69,7 +69,7 @@ fn card(names: &[&str], answer: &str) -> Card {
 }
 
 /// Every kind of card, for `GAMEHAIL_CARDS_OUT` and to see that each says something.
-const SHOWCASE: [(&str, &[&str], &str); 26] = [
+const SHOWCASE: [(&str, &[&str], &str); 40] = [
     (
         "rifle",
         &["rifle", "rifle_loot", "p8_shops"],
@@ -94,6 +94,8 @@ const SHOWCASE: [(&str, &[&str], &str); 26] = [
     ("marketplace", &["marketplace"], ""),
     ("contract", &["contract", "mission"], ""),
     ("contract-wikelo", &["contract_wikelo"], ""),
+    ("trade", &["trade_vanduul"], ""),
+    ("trade-ship", &["trade_polaris"], ""),
     ("trade-route", &["trade_routes"], ""),
     ("scan", &["scan_two_rocks"], ""),
     ("scan-nearest", &["scan_nearest"], ""),
@@ -116,6 +118,30 @@ const SHOWCASE: [(&str, &[&str], &str); 26] = [
         &["reputation"],
         "Your Mercenary Guild rep is about 1,650, only just past the 1,550 that Contractor starts at.",
     ),
+    (
+        "shop",
+        &["place_shops"],
+        "Grim HEX's pharmacy has the MedPen for 265.",
+    ),
+    ("blueprint", &["pools_palatino"], ""),
+    ("travel", &["travel_ship"], ""),
+    ("travel-drives", &["travel_atlas", "travel_xl1"], ""),
+    ("crime", &["crime_murder"], ""),
+    ("crimes", &["crime_trespass"], ""),
+    ("place", &["planet_daymar", "terminals_daymar"], ""),
+    ("place-grounds", &["planet_nyx"], ""),
+    ("terminals", &["terminals_hurston"], ""),
+    (
+        "site",
+        &["site_sigma"],
+        "Liberated Stronghold Sigma is a First Legion compound in Nyx I's Eastern Expanse.",
+    ),
+    (
+        "site-loot",
+        &["site_sigma"],
+        "Its command building can have ship components, like the Polar cooler.",
+    ),
+    ("site-noloot", &["site_noloot"], ""),
 ];
 
 #[test]
@@ -134,6 +160,96 @@ fn every_kind_of_thing_has_a_card() {
             )
             .unwrap();
         }
+    }
+}
+
+/// The cards live results make, to check them by hand: every `*.json` in the folder
+/// `GAMEHAIL_CARDS_IN` names is one lookup, `{"tool", "args", "result", "answer"?, "turn"?}`,
+/// its result as the tool gave it or as the JSON text of that. Files of one `turn` are one
+/// turn's lookups in the order of their names, with the last one's `answer`; a file without a
+/// `turn` is a turn of its own. A line of JSON for each turn: what it was about, what its card
+/// would look up next, and the card, `null` when there is none or it says nothing but a name.
+/// The results are not made to look new: old prices stay old.
+#[test]
+#[ignore = "reads the folder GAMEHAIL_CARDS_IN names"]
+fn cards_from_a_folder() {
+    let folder = std::env::var_os("GAMEHAIL_CARDS_IN").expect("GAMEHAIL_CARDS_IN: a folder");
+    let mut files: Vec<PathBuf> = fs::read_dir(&folder)
+        .expect("a folder")
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .filter(|path| path.extension().is_some_and(|e| e == "json"))
+        .collect();
+    files.sort();
+    // Each turn with its files, in the order of the first of them.
+    let mut turns: Vec<(Value, Vec<(PathBuf, Value)>)> = Vec::new();
+    for path in files {
+        let data: Value = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or(Value::Null);
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let turn = match &data["turn"] {
+            Value::Null => json!(stem),
+            turn => turn.clone(),
+        };
+        match turns.iter_mut().find(|(known, _)| *known == turn) {
+            Some((_, files)) => files.push((path, data)),
+            None => turns.push((turn, vec![(path, data)])),
+        }
+    }
+    for (turn, files) in turns {
+        let mut calls = Vec::new();
+        let mut wrong = None;
+        for (path, data) in &files {
+            let result = match &data["result"] {
+                Value::String(text) => text.clone(),
+                result => result.to_string(),
+            };
+            let tool = data["tool"].as_str().unwrap_or_default();
+            let parsed: Option<Value> = serde_json::from_str(&result).ok();
+            if tool.is_empty() || !parsed.is_some_and(|r| r.is_object()) {
+                wrong = Some(format!(
+                    "{}: no tool, or a result that is not an object",
+                    path.display()
+                ));
+                break;
+            }
+            let name = if tool.starts_with("mcp__") {
+                tool.to_owned()
+            } else {
+                format!("mcp__starorg-codex__{tool}")
+            };
+            calls.push(ToolCall {
+                name,
+                args: data["args"].clone(),
+                result,
+            });
+        }
+        if let Some(error) = wrong {
+            println!("{}", json!({"turn": turn, "error": error}));
+            continue;
+        }
+        let answer = files
+            .last()
+            .and_then(|(_, data)| data["answer"].as_str())
+            .unwrap_or_default();
+        let subject = Subject::find(&calls, answer, true, None);
+        let wants: Vec<Value> = subject
+            .iter()
+            .flat_map(Subject::wants)
+            .map(|(tool, args)| json!([tool, args]))
+            .collect();
+        let card = subject
+            .as_ref()
+            .map(|subject| subject.card(answer, false))
+            .filter(|card| !card.figures.is_empty() || !card.rows.is_empty());
+        let line = json!({
+            "turn": turn,
+            "subject": subject.as_ref().map(|subject| subject.name.clone()),
+            "wants": wants,
+            "card": card,
+        });
+        println!("{line}");
     }
 }
 
@@ -228,7 +344,8 @@ fn buying_and_selling_are_not_mixed_up() {
     assert_eq!(row(&ore, "Scanner").value, "3,170 for each rock");
     let where_to = row(&ore, "Where");
     assert_eq!(where_to.value, "Calliope, Hurston, Arial");
-    assert_eq!(where_to.detail, "and 14 more places");
+    // A page of rocks on bodies: how many more places is not known.
+    assert_eq!(where_to.detail, "and more places");
 
     let ship = card(&["ship", "ship_shops"], "");
     assert_eq!(
@@ -311,11 +428,83 @@ fn a_contract_says_what_it_needs_and_gives() {
     assert_eq!(row(&way, "Blueprint").value, "Clear the Board");
     // "calculated" is not an amount.
     assert!(!has(&card, "Pays"));
-    let trade = self::card(&["contract_wikelo"], "");
-    assert!(
-        row(&trade, "Bring")
-            .value
-            .starts_with("Berry Blend Smoothie, Ermer")
+    // Nothing to bring, so a contract and no trade; one that takes things is a trade.
+    assert_eq!(self::card(&["contract_wikelo"], "").kind, CardKind::Trade);
+}
+
+/// Label, value and group of each line.
+fn lines(card: &Card) -> Vec<(&str, &str, &str)> {
+    let rows = card.rows.iter();
+    rows.map(|r| (r.label.as_str(), r.value.as_str(), r.group.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_trade_has_a_line_for_each_thing_to_bring_and_each_given() {
+    let card = card(&["trade_atls"], "");
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.subtitle.as_str()),
+        (CardKind::Trade, "ATLS Cool Metal Color", "Wikelo trade")
+    );
+    // Class names stay as the data has them, tidied: no name is made up.
+    assert_eq!(
+        lines(&card),
+        [
+            ("Argo Atls", "1", "stats"),
+            ("Wikelo Favor", "1", "stats"),
+            ("Carinite (Pure)", "1", "stats"),
+            ("Argo Atls Geo Collector Grad03", "1", "sources"),
+            ("Reputation", "+20", "sources"),
+            ("Finish first", "1 earlier contract", "stats"),
+        ]
+    );
+    assert_eq!(row(&card, "Reputation").detail, "Wikelo");
+    assert!(card.figures.is_empty() && card.notes.is_empty());
+
+    // More than fits: the things to bring give way, never the things given.
+    let card = self::card(&["trade_vanduul"], "");
+    assert_eq!(
+        lines(&card),
+        [
+            ("Vanduul Plating", "15", "stats"),
+            ("Vanduul Metal", "15", "stats"),
+            ("Testudo Arms Turfwar", "1", "stats"),
+            ("Testudo Backpack Turfwar", "1", "stats"),
+            ("And", "3 more", "stats"),
+            ("Testudo Helmet Clanguard", "1", "sources"),
+            ("Testudo Arms Clanguard", "1", "sources"),
+            ("Testudo Core Clanguard", "1", "sources"),
+            ("Testudo Legs Clanguard", "1", "sources"),
+            ("Testudo Backpack Clanguard", "1", "sources"),
+            ("Reputation", "+25", "sources"),
+            ("Finish first", "1 earlier contract", "stats"),
+        ]
+    );
+    // What the server's list leaves out counts too.
+    let ship = self::card(&["trade_polaris"], "");
+    assert_eq!(ship.rows.len(), 12);
+    assert_eq!(
+        (ship.rows[7].label.as_str(), ship.rows[8].label.as_str()),
+        ("RCMBNT-PWL-1", "And")
+    );
+    assert_eq!(ship.rows[8].value, "5 more");
+    assert_eq!(
+        lines(&ship)[9..],
+        [
+            ("Rsi Polaris Collector Military", "1", "sources"),
+            ("Reputation", "+1,000", "sources"),
+            ("Finish first", "1 earlier contract", "stats"),
+        ]
+    );
+    // One that gives nothing has its things to bring all the same.
+    let hungry = self::card(&["contract_wikelo"], "");
+    assert_eq!(
+        lines(&hungry),
+        [
+            ("Berry Blend Smoothie", "1", "stats"),
+            ("Ermer Family Farms Fat Free Ice Cream", "1", "stats"),
+            ("Finish first", "1 earlier contract", "stats"),
+        ]
     );
 }
 
@@ -428,9 +617,10 @@ fn what_was_asked_of_a_thing_decides_its_card() {
     );
     let wiring = row(&crafted, "Wiring");
     assert_eq!(wiring.value, "Copper");
+    // A page of the places, not all of them: how many more is not known.
     assert_eq!(
         wiring.detail,
-        "Quality 501 to 1,000. Ship mined on Ignis, Hurston, Pyro I"
+        "Quality 501 to 1,000. Ship mined on Ignis, Hurston, Pyro I and more"
     );
     assert_eq!(row(&crafted, "Lenses").value, "Dolivine");
     assert_eq!(row(&crafted, "Fire rate").to, "627");
@@ -486,7 +676,7 @@ fn a_terminal_has_what_it_pays_and_asks() {
     assert_eq!(wants[0].0, "uex_commodity_prices");
     assert_eq!(
         wants[0].1,
-        json!({"terminal": "Admin - ARC-L1", "limit": 50})
+        json!({"terminal": "Admin - ARC-L1", "limit": 50, "cursor": "14"})
     );
     // A commodity's prices are still a commodity's card.
     assert_eq!(
@@ -533,6 +723,1081 @@ fn reputation_has_the_ranks_and_the_estimate_the_answer_read_off_the_screen() {
 }
 
 #[test]
+fn a_trip_has_its_time_and_distance_and_each_drive_side_by_side() {
+    let card = card(&["travel_ship"], "");
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (
+            CardKind::Travel,
+            "Area18 to Port Tressler",
+            "trip area18 to port tressler"
+        )
+    );
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Quantum travel", "Stanton")
+    );
+    let figures: Vec<(&str, &str, bool)> = card
+        .figures
+        .iter()
+        .map(|f| (f.value.as_str(), f.label.as_str(), f.estimated))
+        .collect();
+    assert_eq!(
+        figures,
+        [
+            ("4 min 58 s", "quantum time, est.", true),
+            ("59.5 Gm", "distance", false)
+        ]
+    );
+    let lines: Vec<(&str, &str)> = card
+        .rows
+        .iter()
+        .map(|r| (r.label.as_str(), r.value.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("Ship", "Drake Cutlass Black"),
+            ("Drive", "Odyssey"),
+            ("Top speed", "238,314 km/s"),
+            ("Spool up", "6.9 s"),
+            ("Cooldown", "14.3 s"),
+        ]
+    );
+    assert_eq!(
+        card.notes,
+        [
+            "Area18 is measured at ArcCorp: the distance is off by up to its size.",
+            "Quantum time is an estimate: top speed and spool, no routing around planets.",
+        ]
+    );
+    assert!(card.columns.is_empty() && card.prices.is_none());
+
+    // Timed for two drives: a column each, the best bold.
+    let both = self::card(&["travel_atlas", "travel_xl1", "travel_atlas"], "");
+    assert_eq!(both.kind, CardKind::Travel);
+    assert_eq!(
+        both.columns,
+        ["XL-1", "Atlas"],
+        "each once, the newest last"
+    );
+    assert_eq!(both.figures.len(), 1);
+    assert_eq!(both.figures[0].value, "20.3 Gm");
+    let time = row(&both, "Quantum time, est.");
+    assert_eq!(
+        (time.values.clone(), time.best),
+        (
+            vec!["1 min 53 s".to_owned(), "1 min 49 s".to_owned()],
+            Some(1)
+        )
+    );
+    assert_eq!(row(&both, "Top speed, km/s").best, Some(0));
+    assert_eq!(row(&both, "Cooldown, s").values, ["10.4", "7.6"]);
+
+    // A distance alone, or two systems apart, is no trip to show.
+    for calls in [&["travel"][..], &["travel_systems"]] {
+        assert!(subject(calls, "").is_none(), "{calls:?}");
+    }
+}
+
+#[test]
+fn a_crime_has_whether_it_is_a_felony_its_crimestat_and_the_late_fine() {
+    let card = card(&["crime_murder"], "");
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (CardKind::Crime, "Homicide", "crime homicide")
+    );
+    assert_eq!(card.subtitle, "Felony");
+    let figures: Vec<(&str, &str)> = card
+        .figures
+        .iter()
+        .map(|f| (f.value.as_str(), f.label.as_str()))
+        .collect();
+    assert_eq!(figures, [("5,000", "CrimeStat points")]);
+    assert!(card.rows.is_empty() && card.notes.is_empty() && card.prices.is_none());
+
+    let one = self::card(&["crime_assault"], "");
+    assert_eq!(
+        (one.name.as_str(), one.subtitle.as_str()),
+        ("Assault", "Crimes")
+    );
+    let line = row(&one, "Assaulting Security Personnel");
+    assert_eq!(
+        (line.value.as_str(), line.detail.as_str()),
+        ("Misdemeanour", "2,500 CrimeStat, late fine ×512")
+    );
+    assert_eq!(row(&one, "Aggravated Assault").detail, "late fine ×512");
+    assert_eq!(
+        one.notes,
+        ["The fine is the jurisdiction's; paid late, it is multiplied as shown."]
+    );
+
+    // The records of one crime are one line, their numbers a range.
+    let several = self::card(&["crime_trespass"], "");
+    let lines: Vec<(&str, &str, &str)> = several
+        .rows
+        .iter()
+        .map(|r| (r.label.as_str(), r.value.as_str(), r.detail.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            (
+                "Trespassing (First Degree)",
+                "Misdemeanour",
+                "late fine ×160 to ×320"
+            ),
+            (
+                "Trespassing (Second Degree)",
+                "Misdemeanour",
+                "late fine ×32"
+            ),
+        ]
+    );
+    assert_eq!(several.name, "Trespass");
+
+    // A good that is controlled somewhere is no crime.
+    assert!(subject(&["crime_goods"], "").is_none());
+    // Nor is a crime with no numbers a card: it would be a name and nothing else.
+    let bare = ToolCall {
+        name: "mcp__starorg-codex__law".to_owned(),
+        args: json!({"crime": "loitering"}),
+        result: json!({"crimes": {"total": 1, "rows": [{"crime": "Loitering", "lifetime": 3}]}})
+            .to_string(),
+    };
+    assert!(Subject::find(&[bare], "", true, None).is_none());
+}
+
+fn figures(card: &Card) -> Vec<(&str, &str)> {
+    let figures = card.figures.iter();
+    figures
+        .map(|f| (f.value.as_str(), f.label.as_str()))
+        .collect()
+}
+
+fn values(card: &Card) -> Vec<(&str, &str, &str)> {
+    let rows = card.rows.iter();
+    rows.map(|r| (r.label.as_str(), r.value.as_str(), r.detail.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_body_has_its_gravity_heat_air_and_what_is_found_there() {
+    let subject = subject(&["planet_daymar"], "").unwrap();
+    let card = subject.card("", false);
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (CardKind::Place, "Daymar", "body daymar")
+    );
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Moon", "Stanton")
+    );
+    // Gravity has no unit in the data; the temperature is at altitude 0.
+    assert_eq!(
+        figures(&card),
+        [("3.5", "gravity"), ("160 °C", "at ground level")]
+    );
+    assert_eq!(
+        values(&card),
+        [
+            ("Day", "2 h 28 min", ""),
+            ("Atmosphere", "0.6 atm, mostly nitrogen", ""),
+            (
+                "Ship mining",
+                "Raw Silicon, Quartz (Raw), Agricium (Ore) and 1 more",
+                ""
+            ),
+            ("Vehicle mining", "Beradom, Feynmaline, Glacosite", ""),
+            ("Hand mining", "Aphorite, Dolivine, Hadanite", ""),
+            ("Plants and pickups", "Revenant", ""),
+        ]
+    );
+    assert!(card.notes.is_empty() && card.prices.is_none());
+    // Its trading posts are the card's own lookup.
+    assert_eq!(
+        subject.wants(),
+        [("uex_terminals", json!({"query": "Daymar", "limit": 50}))]
+    );
+
+    // With them, a line naming three and counting the rest; nothing more is wanted.
+    let both = subject_of(&["planet_daymar", "terminals_daymar"], "Daymar has seven.");
+    let card = both.card("", false);
+    assert_eq!(card.kind, CardKind::Place);
+    assert_eq!(
+        row(&card, "Trading posts").value,
+        "ArcCorp Mining Area 141, Bountiful Harvest Hydroponics and 5 more"
+    );
+    assert!(both.wants().is_empty());
+    let mut learnt = subject;
+    learnt.learn(&call("terminals_daymar"));
+    assert_eq!(learnt.card("", false), card);
+
+    // Pyro I has a planet file of spawn groups too, one of them spelt "Havestables".
+    let pyro = self::card(&["planet_pyro"], "");
+    assert_eq!(
+        figures(&pyro),
+        [("9.81", "gravity"), ("226 °C", "at ground level")]
+    );
+    assert_eq!(
+        row(&pyro, "Atmosphere").value,
+        "2.6 atm, mostly carbon dioxide"
+    );
+    assert_eq!(
+        row(&pyro, "Plants and pickups").value,
+        "Decari, Fotia, Wuotan"
+    );
+}
+
+fn subject_of(names: &[&str], answer: &str) -> Subject {
+    subject(names, answer).expect("a subject")
+}
+
+#[test]
+fn terminals_that_only_have_a_body_in_their_names_are_not_on_it() {
+    // "Pyro I" finds Pyro Gateway, which is in Stanton, and stations around other planets.
+    let mut pyro = subject_of(&["planet_pyro"], "");
+    pyro.learn(&call("terminals_pyro"));
+    let card = pyro.card("", false);
+    assert!(!has(&card, "Trading posts"), "{card:#?}");
+    assert!(pyro.wants().is_empty());
+    let both = self::card(&["planet_pyro", "terminals_pyro"], "");
+    assert_eq!(
+        (both.name.as_str(), has(&both, "Trading posts")),
+        ("Pyro I", false)
+    );
+
+    // Of Hurston's, those on its moons are not on it; a page that is not all says "and more".
+    let hurston = ToolCall {
+        name: "mcp__starorg-codex__planet".to_owned(),
+        args: json!({"body": "Hurston"}),
+        result: json!({"build": "5.0.205.51942", "spawnLocation": "Hurston",
+            "body": {"name": "Hurston", "system": "Stanton", "type": "Planet"}})
+        .to_string(),
+    };
+    let card = Subject::find(&[hurston, call("terminals_hurston")], "", true, None)
+        .unwrap()
+        .card("", false);
+    assert_eq!(
+        row(&card, "Trading posts").value,
+        "Lorville, Everus Harbor and more"
+    );
+}
+
+#[test]
+fn a_body_with_ground_layers_has_what_is_on_the_most_of_them_first() {
+    let card = card(&["planet_nyx"], "");
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Planet", "Nyx")
+    );
+    assert_eq!(
+        figures(&card),
+        [("9.81", "gravity"), ("-7.1 °C", "at ground level")]
+    );
+    assert_eq!(
+        values(&card),
+        [
+            ("Day", "2 h 28 min", ""),
+            ("Atmosphere", "1.1 atm, mostly nitrogen", ""),
+            (
+                "Ship mining",
+                "Gold (Ore), Bexalite (Raw), Copper (Ore) and 8 more",
+                ""
+            ),
+            ("Vehicle mining", "Glacosite, Feynmaline", ""),
+            ("Hand mining", "Dolivine, Sadaryx, Aphorite", ""),
+            (
+                "Plants and pickups",
+                "Pouchweed, Heart Of Woods, Sunset Berry and 1 more",
+                ""
+            ),
+        ]
+    );
+    assert_eq!(
+        card.notes,
+        ["Most common first: on the most ground layers."]
+    );
+}
+
+#[test]
+fn a_ground_asked_for_narrows_the_card_and_its_subtitle_says_so() {
+    let granite = card(&["planet_nyx_granite"], "");
+    assert_eq!(
+        granite.subtitle,
+        "Planet, granite 01 and granite 02 ground only"
+    );
+    assert_eq!(
+        values(&granite)[2..],
+        [(
+            "Ship mining",
+            "Gold (Ore), Bexalite (Raw), Hephaestanite (R) and 2 more",
+            ""
+        )]
+    );
+    let picked = card(&["planet_daymar_harvestables"], "");
+    assert_eq!(picked.subtitle, "Moon, plants and pickups only");
+    assert_eq!(
+        values(&picked)[2..],
+        [("Plants and pickups", "Revenant", "")]
+    );
+    // Nothing matches: the body is still the body, and a note says so.
+    let none = card(&["planet_daymar_granite"], "");
+    assert_eq!((none.subtitle.as_str(), none.rows.len()), ("Moon", 2));
+    assert_eq!(none.notes, ["Nothing here matches “granite”."]);
+}
+
+#[test]
+fn a_belt_has_what_is_mined_and_salvaged_and_a_body_not_found_has_no_card() {
+    let belt = subject_of(&["planet_keeger"], "");
+    let card = belt.card("", false);
+    assert_eq!(
+        (
+            card.name.as_str(),
+            card.subtitle.as_str(),
+            card.aside.as_str()
+        ),
+        ("Keeger Belt", "", "")
+    );
+    assert!(card.figures.is_empty());
+    assert_eq!(
+        row(&card, "Ship mining").value,
+        "Torite (Ore), Raw Ice, Aluminum (Ore) and 3 more"
+    );
+    assert_eq!(
+        row(&card, "Salvage").value,
+        "Salvage Scrappiece Reclaimermultigeo, Salvageablerepairable Shipdebris S Avenger \
+         Wingtip, Salvageablerepairable Shipdebris S Vanguard Thruster A and 2 more"
+    );
+    // A belt has no trading posts of its own to look up.
+    assert!(belt.wants().is_empty());
+
+    let missing = ToolCall {
+        name: "mcp__starorg-codex__planet".to_owned(),
+        args: json!({"body": "Narnia"}),
+        result: "no body or belt matches \"Narnia\"; known: 001, Aaron Halo, Daymar".to_owned(),
+    };
+    assert!(Subject::find(&[missing], "There is no Narnia.", true, None).is_none());
+}
+
+#[test]
+fn terminals_at_a_place_have_a_line_for_each_post() {
+    let card = card(&["terminals_daymar"], "");
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (CardKind::Place, "Daymar", "terminals daymar")
+    );
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Terminals", "Stanton")
+    );
+    assert_eq!(figures(&card), [("9", "terminals")]);
+    assert_eq!(
+        values(&card),
+        [
+            ("ArcCorp Mining Area 141", "commodity, fuel", ""),
+            ("Bountiful Harvest Hydroponics", "commodity", ""),
+            ("Brio's Breaker Yard", "commodity", ""),
+            ("Kudre Ore", "commodity", ""),
+            ("Nuen Waste Management", "commodity", ""),
+            ("Shubin Mining Facility SCD-1", "commodity, fuel", ""),
+            ("Jumptown", "commodity", ""),
+        ]
+    );
+    assert!(card.notes.is_empty() && card.prices.is_none());
+
+    // Spread over a planet and its moons: the name asked, where each is, and how many more.
+    let hurston = self::card(&["terminals_hurston"], "");
+    assert_eq!(hurston.name, "Hurston");
+    assert_eq!(
+        values(&hurston)[..4],
+        [
+            (
+                "Lorville",
+                "commodity, item, vehicle sales, vehicle rental",
+                ""
+            ),
+            ("Everus Harbor", "commodity, item", ""),
+            ("HDMS-Anderson", "commodity", "Aberdeen"),
+            ("HDMS-Bezdek", "commodity", "Arial"),
+        ]
+    );
+    assert_eq!(hurston.notes, ["106 more terminals."]);
+
+    // Of one type: the subtitle says which.
+    let refining = self::card(&["terminals_refinery"], "");
+    assert_eq!(
+        (
+            refining.name.as_str(),
+            refining.subtitle.as_str(),
+            refining.aside.as_str()
+        ),
+        ("Stanton", "Refinery terminals", "")
+    );
+    assert_eq!(
+        row(&refining, "Stanton Gateway (Pyro)").detail,
+        "Pyro",
+        "found by its name, and not in Stanton"
+    );
+    assert!(subject(&["terminals_none"], "").is_none());
+}
+
+/// The Sigma site's lookup, changed.
+fn sigma(change: impl FnOnce(&mut Value)) -> ToolCall {
+    let mut data = call("site_sigma");
+    let mut result: Value = serde_json::from_str(&data.result).unwrap();
+    change(&mut result);
+    data.result = result.to_string();
+    data
+}
+
+/// Label, value and detail of each row, with the values of a table's.
+fn table(card: &Card) -> Vec<(&str, &str, Vec<&str>)> {
+    let rows = card.rows.iter();
+    rows.map(|r| {
+        let values = r.values.iter().map(String::as_str).collect();
+        (r.label.as_str(), r.value.as_str(), values)
+    })
+    .collect()
+}
+
+#[test]
+fn a_site_has_who_holds_it_where_it_is_and_what_it_has() {
+    let answer = "Liberated Stronghold Sigma is a First Legion compound in the Eastern Expanse.";
+    let subject = subject_of(&["site_sigma"], answer);
+    let card = subject.card(answer, false);
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (
+            CardKind::Site,
+            "Liberated Stronghold Sigma",
+            "site s:Nyx1:4b6f7792ed"
+        )
+    );
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Large compound", "Nyx I, Nyx")
+    );
+    assert!(card.figures.is_empty() && card.columns.is_empty());
+    assert_eq!(
+        values(&card),
+        [
+            ("Held by", "First Legion", "hostile by default"),
+            ("Region", "Eastern Expanse", "grass biome"),
+            ("Cluster", "Last Junction", ""),
+            ("Position", "32.037° N 3.855° W", ""),
+            ("Altitude", "384 m", "over the mean radius"),
+            // The bigger tiles only: no cover or perimeter pieces, and no total.
+            (
+                "Buildings",
+                "5 compound, 6 turret, 2 depot, 2 watchtower",
+                ""
+            ),
+            (
+                "Ship components",
+                "13 slots",
+                "6 S1 uncommon, 4 S1 rare, 3 S2 rare"
+            ),
+            (
+                "Missions",
+                "31 contracts, 4 givers",
+                "that can send you here"
+            ),
+        ]
+    );
+    assert_eq!(row(&card, "Held by").tone, Tone::Old);
+    assert!(card.rows.iter().skip(1).all(|r| r.tone == Tone::Plain));
+    assert_eq!(
+        card.notes,
+        [
+            "From the StarOrg Lab map, not this game's files.",
+            "This game is 5.0.205.51942, the map 5.0.205.33738.",
+        ]
+    );
+    assert_eq!(card.footer, "Game data 5.0.205");
+    assert!(card.prices.is_none() && subject.wants().is_empty());
+
+    // The same build as the game's says nothing of it.
+    let same = sigma(|r| r["game"]["sameAsSitesBuild"] = json!(true));
+    let card = Subject::find(&[same], "", true, None)
+        .unwrap()
+        .card("", false);
+    assert_eq!(
+        card.notes,
+        ["From the StarOrg Lab map, not this game's files."]
+    );
+}
+
+#[test]
+fn a_site_is_red_only_when_the_data_says_hostile() {
+    let held = |change: fn(&mut Value)| {
+        let found = Subject::find(&[sigma(change)], "", true, None).unwrap();
+        let card = found.card("", false);
+        let held = row(&card, "Held by");
+        (held.value.clone(), held.detail.clone(), held.tone)
+    };
+    let hostile = |r: &mut Value| r["site"]["heldBy"]["hostile"] = json!(true);
+    assert_eq!(
+        held(hostile),
+        (
+            "First Legion".into(),
+            "hostile by default".into(),
+            Tone::Old
+        )
+    );
+    // The data's own words for another reaction, in the plain colour.
+    let neutral = |r: &mut Value| {
+        let held = &mut r["site"]["heldBy"];
+        held["hostile"] = json!(false);
+        held["defaultReaction"] = json!("Neutral");
+        held["shown"] = json!("First Legion (neutral by default)");
+    };
+    assert_eq!(
+        held(neutral),
+        (
+            "First Legion".into(),
+            "neutral by default".into(),
+            Tone::Plain
+        )
+    );
+    // Hostile not said is not hostile, whatever else the record has.
+    let unsaid = |r: &mut Value| {
+        let held = &mut r["site"]["heldBy"];
+        held.as_object_mut().unwrap().remove("hostile");
+        held.as_object_mut().unwrap().remove("shown");
+    };
+    assert_eq!(
+        held(unsaid),
+        ("First Legion".into(), String::new(), Tone::Plain)
+    );
+    let nobody = |r: &mut Value| {
+        r["site"].as_object_mut().unwrap().remove("heldBy");
+    };
+    let found = Subject::find(&[sigma(nobody)], "", true, None).unwrap();
+    assert!(!has(&found.card("", false), "Held by"));
+}
+
+#[test]
+fn a_site_asked_about_its_loot_has_its_pools_best_odds_first() {
+    let answer = "Its command building can have a Polar cooler in one of six slots.";
+    let card = card(&["site_sigma"], answer);
+    assert_eq!(card.kind, CardKind::Site);
+    assert_eq!(card.columns, ["Per slot", "At least one"]);
+    // Who holds it and where, then each pool under its heading, as many lines as fit.
+    assert_eq!(
+        table(&card),
+        [
+            ("Held by", "First Legion", vec![]),
+            ("Position", "32.037° N 3.855° W", vec![]),
+            ("S1 Uncommon, 6 slots", "", vec![]),
+            ("Polar cooler", "", vec!["20%", "74%"]),
+            ("DynaFlux power plant", "", vec!["20%", "74%"]),
+            ("Fierell Cascade power plant", "", vec!["20%", "74%"]),
+            ("ForceWall shield generator", "", vec!["20%", "74%"]),
+            ("Veil shield generator", "", vec!["20%", "74%"]),
+            ("S1 Rare, 4 slots", "", vec![]),
+            ("Glacier cooler", "", vec!["14%", "46%"]),
+            ("SnowBlind cooler", "", vec!["14%", "46%"]),
+            ("Slipstream power plant", "", vec!["14%", "46%"]),
+        ]
+    );
+    assert_eq!(card.rows.len(), 12);
+    assert_eq!(row(&card, "Held by").tone, Tone::Old);
+    // A pool is a group of its own, its heading in it: the line is drawn between pools.
+    let groups: Vec<&str> = card.rows.iter().map(|r| r.group.as_str()).collect();
+    assert_eq!(groups[1..4], ["stats", "pool 1", "pool 1"]);
+    assert_eq!(groups[7..10], ["pool 1", "pool 2", "pool 2"]);
+    assert!(
+        card.rows
+            .iter()
+            .all(|r| r.best.is_none() && r.to_values.is_empty())
+    );
+    assert_eq!(
+        card.notes,
+        [
+            "Ship components are in the command building.",
+            "13 more components in its pools.",
+            "From the StarOrg Lab map, not this game's files.",
+            "This game is 5.0.205.51942, the map 5.0.205.33738.",
+        ]
+    );
+    // Loot said in so many words, and a component of the lowest pool named, are the same.
+    for said in ["What loot is there?", "Maybe an Umbra."] {
+        assert_eq!(self::card(&["site_sigma"], said).columns.len(), 2, "{said}");
+    }
+    // A word inside a name is not the name: "polaris" is no Polar.
+    let ship = self::card(&["site_sigma"], "Bring a Polaris.");
+    assert!(ship.columns.is_empty() && has(&ship, "Buildings"));
+}
+
+#[test]
+fn a_site_shows_chances_as_whole_percents_and_counts_what_does_not_fit() {
+    // Without the first pool, the second fits whole and the third has one line.
+    let fewer = sigma(|r| {
+        let pools = r["site"]["loot"]["componentSlots"]["pools"]
+            .as_array_mut()
+            .unwrap();
+        pools.remove(0);
+    });
+    let found = Subject::find(&[fewer], "", true, None).unwrap();
+    let card = found.card("Its loot is mostly coolers.", false);
+    let rows = table(&card);
+    assert_eq!(rows.len(), 12);
+    assert_eq!(rows[2], ("S1 Rare, 4 slots", "", vec![]));
+    // 0.1429 and 0.4603, 0.1111 and 0.2976.
+    assert_eq!(rows[3], ("Glacier cooler", "", vec!["14%", "46%"]));
+    assert_eq!(
+        rows[10..],
+        [
+            ("S2 Rare, 3 slots", "", vec![]),
+            ("Avalanche cooler", "", vec!["11%", "30%"]),
+        ]
+    );
+    assert_eq!(card.notes[1], "8 more components in its pools.");
+    // 0.7379 is 74%, not 73.8%.
+    let whole = self::card(&["site_sigma"], "Loot: a Polar.");
+    assert_eq!(table(&whole)[3].2, ["20%", "74%"]);
+}
+
+#[test]
+fn a_site_without_loot_data_has_where_it_is() {
+    let card = card(&["site_noloot"], "");
+    assert_eq!(
+        (
+            card.kind,
+            card.name.as_str(),
+            card.subtitle.as_str(),
+            card.aside.as_str()
+        ),
+        (
+            CardKind::Site,
+            "Underground facility",
+            "Bunker",
+            "Hurston, Stanton"
+        )
+    );
+    assert_eq!(
+        values(&card),
+        [
+            ("Position", "39.740° S 5.530° W", ""),
+            ("Altitude", "1.5 km", "over the mean radius"),
+        ]
+    );
+    assert!(card.columns.is_empty());
+    assert_eq!(
+        card.notes[0],
+        "No loot or missions here: the Lab's loot data covers Nyx I only, not Hurston."
+    );
+    // Asked about loot, there is none to show: the same card.
+    assert_eq!(self::card(&["site_noloot"], "No loot data there."), card);
+}
+
+#[test]
+fn of_several_sites_the_card_is_the_one_the_answer_names_alone() {
+    // None named, or only the words they share: no card.
+    assert!(subject(&["site_several"], "").is_none());
+    assert!(
+        subject(
+            &["site_several"],
+            "There are 19 Liberated Stronghold sites."
+        )
+        .is_none()
+    );
+    // One named in full: its row, and the card wants the whole record by its map id.
+    let answer = "Liberated Stronghold Epsilon is in the Eastern Expanse.";
+    let found = subject_of(&["site_several"], answer);
+    let card = found.card(answer, false);
+    assert_eq!(
+        (
+            card.kind,
+            card.name.as_str(),
+            card.subtitle.as_str(),
+            card.aside.as_str()
+        ),
+        (
+            CardKind::Site,
+            "Liberated Stronghold Epsilon",
+            "Compound",
+            "Nyx I, Nyx"
+        )
+    );
+    assert_eq!(
+        values(&card),
+        [
+            ("Region", "Eastern Expanse", ""),
+            ("Cluster", "Winter Junction", ""),
+        ]
+    );
+    assert_eq!(
+        found.wants(),
+        [("site", json!({"query": "s:Nyx1:4c0313d9a3"}))]
+    );
+    // Two named are no telling which.
+    let both = "Liberated Stronghold Hiram or Liberated Stronghold Hunter.";
+    assert!(subject(&["site_several"], both).is_none());
+    // The record in full, learnt later, fills the same card in.
+    let mut learnt = found;
+    let full = sigma(|r| {
+        r["site"]["id"] = json!("s:Nyx1:4c0313d9a3");
+        r["site"]["name"] = json!("Liberated Stronghold Epsilon");
+    });
+    learnt.learn(&full);
+    assert!(learnt.wants().is_empty());
+    let card = learnt.card(answer, false);
+    assert_eq!(card.id, "site s:Nyx1:4c0313d9a3");
+    assert!(has(&card, "Held by") && has(&card, "Buildings"));
+}
+
+#[test]
+fn no_site_found_has_no_card() {
+    assert!(subject(&["site_none"], "Nothing by that name.").is_none());
+}
+
+#[test]
+fn a_terminal_and_an_ore_keep_their_own_cards() {
+    let terminal = card(&["terminal_prices"], "");
+    assert_eq!(
+        (terminal.kind, terminal.name.as_str()),
+        (CardKind::Terminal, "Admin, ARC-L1")
+    );
+    let ore = card(&["ore_mined", "ore_prices", "ore_signatures"], "");
+    assert_eq!(ore.kind, CardKind::Ore);
+    // Nor does a body looked up beside them take their place when the answer names them.
+    let with = card(
+        &["planet_daymar", "terminal_prices"],
+        "Admin ARC-L1 pays most.",
+    );
+    assert_eq!(with, terminal);
+}
+
+#[test]
+fn a_blueprint_has_the_contracts_that_give_it_best_odds_first() {
+    // Asked for by its name: the one pool it is in, each contract's chance times its share.
+    let card = card(&["pools_palatino"], "");
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (CardKind::Blueprint, "Palatino Helmet", "palatino helmet")
+    );
+    assert_eq!(card.subtitle, "Contracts that give the blueprint");
+    let lines: Vec<(&str, &str, &str)> = card
+        .rows
+        .iter()
+        .map(|r| (r.label.as_str(), r.value.as_str(), r.detail.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("Verified Bounty", "Pool, 1 of 10", "10% for this one"),
+            (
+                "Additional Resources For Research",
+                "Chance 25%, of a pool of 10",
+                "2.5% for this one"
+            ),
+        ]
+    );
+    assert_eq!(card.notes, ["Odds are for each mission finished."]);
+    assert!(card.figures.is_empty() && card.prices.is_none());
+    assert!(subject(&["pools_palatino"], "").unwrap().wants().is_empty());
+
+    // Several pools: the one the answer names in full, contracts of one title as one line.
+    let said = "The Karna Rifle Battery (35 cap) comes from CFP outpost contracts.";
+    let battery = self::card(&["pools_karna"], said);
+    assert_eq!(battery.name, "Karna Rifle Battery (35 cap)");
+    assert_eq!(
+        (
+            battery.rows[0].label.as_str(),
+            battery.rows[0].value.as_str()
+        ),
+        ("Campaign to reclaim XenoThreat outposts", "Pool, 1 of 4")
+    );
+    let help = row(&battery, "Call for Help");
+    assert_eq!(
+        (help.value.as_str(), help.detail.as_str()),
+        ("Pool, 1 of 6", "16.7% for this one, 2 missions")
+    );
+    assert_eq!(battery.rows.len(), 6);
+    assert!(
+        battery
+            .notes
+            .contains(&"14 more missions give it.".to_owned()),
+        "{:?}",
+        battery.notes
+    );
+
+    // One of many, and the answer names none: no card. Nothing found: none either.
+    assert!(subject(&["pools_karna"], "CFP outposts in Pyro give them.").is_none());
+    assert!(subject(&["pools_none"], "").is_none());
+    // The thing itself looked up as well: its own card.
+    let both = ["p8_item", "pools_palatino"];
+    assert_eq!(
+        self::card(&both, "The P8-AR Rifle does 176.").kind,
+        CardKind::Weapon
+    );
+}
+
+/// `reward_pools` with one pool that gives `blueprint`.
+fn pools_of(blueprint: &str) -> ToolCall {
+    let result = json!({
+        "channel": "LIVE",
+        "build": "5.0.205.51942",
+        "pools": {"total": 1, "rows": [{
+            "pool": "BP_MISSIONREWARD_ClearTheBoard",
+            "blueprintCount": 2,
+            "blueprints": [
+                {"name": blueprint, "weight": 1, "share": 0.5},
+                {"name": "Something Else", "weight": 1, "share": 0.5},
+            ],
+            "awardedByCount": 1,
+            "awardedBy": [{
+                "contract": "ClearTheBoard",
+                "mission": "Clear the Board",
+                "generator": "Somebody",
+                "chance": 1,
+            }],
+        }]},
+    });
+    ToolCall {
+        name: "mcp__starorg-codex__reward_pools".to_owned(),
+        args: json!({"query": blueprint}),
+        result: result.to_string(),
+    }
+}
+
+/// `reward_pools` for `blueprint`: each pool its size, this one's share, and the chance its
+/// one contract gives from it.
+fn pools(blueprint: &str, pools: &[(u64, f64, Value)]) -> ToolCall {
+    let rows: Vec<Value> = pools
+        .iter()
+        .enumerate()
+        .map(|(n, (size, share, chance))| {
+            json!({
+                "pool": format!("BP_MISSIONREWARD_{n}"),
+                "blueprintCount": size,
+                "blueprints": [{"name": blueprint, "weight": 1, "share": share}],
+                "awardedByCount": 1,
+                "awardedBy": [{"contract": format!("Contract_{n}"), "mission": format!("Mission {n}"),
+                               "chance": chance}],
+            })
+        })
+        .collect();
+    let total = rows.len();
+    let result = json!({"build": "5.0.205.51942", "pools": {"total": total, "rows": rows}});
+    ToolCall {
+        name: "mcp__starorg-codex__reward_pools".to_owned(),
+        args: json!({"query": blueprint}),
+        result: result.to_string(),
+    }
+}
+
+#[test]
+fn a_blueprint_is_guaranteed_one_of_a_pool_or_a_chance() {
+    let calls = [pools(
+        "Karna Rifle",
+        &[
+            (1, 1.0, json!(1)),
+            (6, 0.1667, json!(1)),
+            (1, 1.0, json!(0.3)),
+            (4, 0.25, json!(0.5)),
+        ],
+    )];
+    let card = Subject::find(&calls, "", true, None)
+        .unwrap()
+        .card("", false);
+    let lines: Vec<(&str, &str, &str)> = card
+        .rows
+        .iter()
+        .map(|r| (r.label.as_str(), r.value.as_str(), r.detail.as_str()))
+        .collect();
+    assert_eq!(
+        lines,
+        [
+            ("Mission 0", "Guaranteed", ""),
+            ("Mission 2", "Chance 30%", "30% for this one"),
+            ("Mission 1", "Pool, 1 of 6", "16.7% for this one"),
+            (
+                "Mission 3",
+                "Chance 50%, of a pool of 4",
+                "12.5% for this one"
+            ),
+        ]
+    );
+    // Without a chance there is nothing to say of a contract, and no card.
+    let none = [pools("Karna Rifle", &[(6, 0.1667, Value::Null)])];
+    assert!(Subject::find(&none, "", true, None).is_none());
+}
+
+#[test]
+fn the_pools_of_a_thing_looked_up_some_other_way_too_leave_its_card() {
+    // How to get it: the item's card, which goes on to fill in its stats and shops.
+    let calls = [call("rifle_obtain"), pools_of("Model-K2 Rifle")];
+    let said = "Buy or loot the Model-K2 Rifle, or craft it.";
+    let rifle = Subject::find(&calls, said, true, None).unwrap();
+    let card = rifle.card(said, false);
+    assert_eq!(card.kind, CardKind::Item);
+    assert_eq!(row(&card, "Blueprint").value, "Clear the Board");
+    let tools: Vec<&str> = rifle.wants().iter().map(|want| want.0).collect();
+    assert_eq!(tools, ["item", "where_to_buy"]);
+
+    // Where to buy it.
+    let calls = [call("p8_shops"), pools_of("P8-AR Rifle")];
+    let p8 = Subject::find(&calls, "", true, None).unwrap();
+    assert_eq!(p8.card("", false).kind, CardKind::Item);
+    let tools: Vec<&str> = p8.wants().iter().map(|want| want.0).collect();
+    assert_eq!(tools, ["item", "where_found"]);
+
+    // Where it is found: still the loot card.
+    let calls = [call("rifle_loot"), pools_of("Model-K2 Rifle")];
+    assert_eq!(
+        Subject::find(&calls, "", true, None)
+            .unwrap()
+            .card("", false)
+            .kind,
+        CardKind::Loot
+    );
+}
+
+#[test]
+fn a_place_has_what_its_shops_sell() {
+    // Several shops: what the answer names, cheapest shop first, then the shops by size.
+    let card = card(
+        &["place_shops"],
+        "Grim HEX's pharmacy has the MedPen for 265.",
+    );
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (CardKind::Shop, "Grim HEX", "shops grim hex")
+    );
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Shops", "Yela, Stanton")
+    );
+    assert_eq!(
+        (
+            card.figures[0].value.as_str(),
+            card.figures[0].label.as_str()
+        ),
+        ("5", "shops")
+    );
+    let medpen = &card.rows[0];
+    assert_eq!(
+        (medpen.label.as_str(), medpen.value.as_str(), medpen.tone),
+        ("MedPen (Hemozal)", "265 aUEC", Tone::Old)
+    );
+    assert!(
+        medpen.detail.starts_with("Pharmacy GrimHEX, old price"),
+        "{medpen:?}"
+    );
+    let shops: Vec<(&str, &str)> = card.rows[1..]
+        .iter()
+        .map(|row| (row.label.as_str(), row.value.as_str()))
+        .collect();
+    assert_eq!(
+        shops,
+        [
+            ("Dumper's GrimHEX", "188 items"),
+            ("Skutters Grim", "137 items"),
+            ("KC Trending GrimHEX", "83 items"),
+            ("Pharmacy GrimHEX", "12 items"),
+            ("Technotic GrimHEX", "1 item"),
+        ]
+    );
+    assert!(card.prices.as_ref().is_some_and(|p| p.stale));
+    // Sold in two shops, it is one line.
+    let both = self::card(&["place_shops"], "An APX Fire Extinguisher is 1,150.");
+    let sold = both
+        .rows
+        .iter()
+        .filter(|row| row.label == "APX Fire Extinguisher");
+    assert_eq!(sold.count(), 1);
+    assert!(
+        both.rows[0].detail.starts_with("Dumper's GrimHEX"),
+        "{both:?}"
+    );
+
+    // One shop: all it sells, cheapest first, with no shop to name.
+    let one = self::card(&["place_one_shop"], "");
+    assert_eq!(
+        (one.name.as_str(), one.subtitle.as_str(), one.aside.as_str()),
+        ("Pharmacy Area 18", "Shop", "ArcCorp, Stanton")
+    );
+    assert!(one.figures.is_empty());
+    assert_eq!(one.rows.len(), 12);
+    let first = &one.rows[0];
+    assert_eq!(
+        (
+            first.label.as_str(),
+            first.value.as_str(),
+            first.detail.as_str(),
+            first.tone
+        ),
+        ("LifeGuard Refill", "125 aUEC", "", Tone::Price)
+    );
+    assert_eq!(one.rows[11].value, "100,000 aUEC");
+    assert!(one.notes.is_empty(), "it sells 12, all shown");
+
+    // A place too wide: the places in it with shops.
+    let wide = self::card(&["place_wide"], "");
+    assert_eq!(
+        (wide.name.as_str(), wide.subtitle.as_str()),
+        ("ArcCorp", "Places with shops")
+    );
+    let area = &wide.rows[0];
+    assert_eq!(
+        (
+            area.label.as_str(),
+            area.value.as_str(),
+            area.detail.as_str()
+        ),
+        ("Area 18", "1,012 items", "9 shops")
+    );
+    assert!(wide.prices.is_none());
+
+    // More shops than fit: the things named leave room for some, and a note says the rest.
+    let shop = |n: usize| {
+        let items: Vec<Value> = (0..14)
+            .map(|i| json!({"name": format!("Thing {i}"), "price_buy": 100 + i, "stale": false}))
+            .collect();
+        json!({"terminal": format!("Shop {n}"), "location": "Lorville, Hurston, Stanton",
+               "itemCount": 14, "items": items})
+    };
+    let shops: Vec<Value> = (0..15).map(shop).collect();
+    let many = ToolCall {
+        name: "mcp__starorg-codex__where_to_buy".to_owned(),
+        args: json!({"place": "Lorville"}),
+        result: json!({"place": "Lorville", "terminals": {"total": 15, "rows": shops}}).to_string(),
+    };
+    let named: Vec<String> = (0..14).map(|i| format!("Thing {i}")).collect();
+    let said = format!("They sell {}.", named.join(", "));
+    let card = Subject::find(&[many], &said, true, None)
+        .unwrap()
+        .card(&said, false);
+    assert_eq!(card.rows.len(), 12);
+    assert_eq!(
+        (card.rows[7].label.as_str(), card.rows[8].label.as_str()),
+        ("Thing 7", "Shop 0")
+    );
+    assert_eq!(card.notes, ["11 more shops here."]);
+    // And more places than fit.
+    let places: Vec<Value> = (0..15)
+        .map(|n| json!({"location": format!("Place {n}, Hurston, Stanton"), "terminals": 2, "items": 30}))
+        .collect();
+    let wide = ToolCall {
+        name: "mcp__starorg-codex__where_to_buy".to_owned(),
+        args: json!({"place": "Hurston"}),
+        result: json!({"place": "Hurston", "places": places, "placeCount": 20}).to_string(),
+    };
+    let card = Subject::find(&[wide], "", true, None)
+        .unwrap()
+        .card("", false);
+    assert_eq!(card.rows.len(), 12);
+    assert_eq!(card.notes, ["8 more places with shops."]);
+
+    // Nothing there: no card. With an item it is still the item's shops.
+    assert!(subject(&["place_none"], "").is_none());
+    assert_eq!(self::card(&["p8_shops"], "").kind, CardKind::Item);
+}
+
+#[test]
 fn more_about_the_same_thing_adds_to_what_is_known() {
     let before = subject(&["rifle"], "").unwrap();
     let shops = [call("rifle_obtain")];
@@ -560,6 +1825,597 @@ fn more_about_the_same_thing_adds_to_what_is_known() {
     ] {
         assert_eq!(before.still_meant(question, answer), meant, "{question}");
     }
+}
+
+// -- what is not on a card ------------------------------------------------------------
+
+/// A lookup made up here, as starorg-codex gives it.
+fn made(tool: &str, args: Value, result: &Value) -> ToolCall {
+    ToolCall {
+        name: format!("mcp__starorg-codex__{tool}"),
+        args,
+        result: result.to_string(),
+    }
+}
+
+fn today() -> String {
+    jiff::Zoned::now().date().to_string()
+}
+
+/// `where_to_buy` of one item, at one shop.
+fn sold_at(key: &str, name: &str, price: f64, updated: &str, stale: bool) -> ToolCall {
+    let shop = json!({"terminal": "Cubby Area 18", "location": "Area 18, ArcCorp, Stanton",
+                      "priceBuy": price, "updated": updated, "stale": stale});
+    let result = json!({"build": "5.0.205.51942", "matches": 1, "results": [{
+        "item": {"key": key, "name": name}, "shops": {"total": 1, "rows": [shop]}}]});
+    made("where_to_buy", json!({"item": name}), &result)
+}
+
+#[test]
+fn what_grows_is_where_it_grows_and_what_is_also_sold_has_its_price() {
+    assert_eq!(card(&["plant"], "").kind, CardKind::Plant);
+    let one = subject(&["plant_one_place"], "").unwrap();
+    assert_eq!(one.card("", false).kind, CardKind::Plant);
+    // Where it is looted and where it is bought: the thing, with its price.
+    let calls = [
+        call("rifle_loot"),
+        sold_at(
+            "asad_rifle_energy_01",
+            "Model-K2 Rifle",
+            5409.0,
+            &today(),
+            false,
+        ),
+    ];
+    let both = Subject::find(&calls, "", true, None).unwrap();
+    let card = both.card("", false);
+    assert_ne!(card.kind, CardKind::Loot);
+    assert_eq!(row(&card, "Buy for").value, "5,409 aUEC");
+    assert!(both.wants().iter().any(|want| want.0 == "item"));
+}
+
+#[test]
+fn one_material_named_among_other_words_is_no_recipe() {
+    let said = "The P8-AR does 176 DPS with iron sights and a 30 round magazine.";
+    assert_eq!(card(&["p8_item"], said).kind, CardKind::Weapon);
+    assert_eq!(card(&["rifle"], "Copper is cheap.").kind, CardKind::Weapon);
+}
+
+#[test]
+fn a_word_two_names_share_names_neither() {
+    let mut pistol = call("p8_item");
+    pistol.result = pistol.result.replace("P8-AR Rifle", "S-38 Pistol").replace(
+        "\"behr_rifle_ballistic_02_civilian\"",
+        "\"behr_pistol_ballistic_01\"",
+    );
+    let calls = [call("p8_item"), call("rifle"), pistol];
+    let said = "The P8-AR rifle out-damages the S-38 pistol.";
+    let card = Subject::find(&calls, said, true, None)
+        .unwrap()
+        .card(said, false);
+    assert_eq!(card.kind, CardKind::Comparison);
+    assert_eq!(
+        card.columns,
+        ["P8-AR Rifle", "S-38 Pistol"],
+        "the K2 is not named"
+    );
+}
+
+#[test]
+fn a_compare_lookup_is_the_comparison_the_items_fill_in() {
+    let said = "The P8 hits harder than the K2.";
+    let card = card(&["rifle", "p8_item", "comparison"], said);
+    assert_eq!(card.columns, ["P8-AR", "Model-K2"], "as `compare` has them");
+    assert_eq!(row(&card, "DPS").to_values[1], "185");
+}
+
+#[test]
+fn an_old_price_as_low_as_a_fresh_one_is_no_better() {
+    let calls = [
+        call("p8_item"),
+        call("rifle"),
+        sold_at(
+            "behr_rifle_ballistic_02_civilian",
+            "P8-AR Rifle",
+            5409.0,
+            &today(),
+            false,
+        ),
+        sold_at(
+            "asad_rifle_energy_01",
+            "Model-K2 Rifle",
+            5409.0,
+            "2026-09-12",
+            true,
+        ),
+    ];
+    let said = "The P8 hits harder than the K2.";
+    let card = Subject::find(&calls, said, true, None)
+        .unwrap()
+        .card(said, false);
+    let price = row(&card, "Buy for, aUEC");
+    assert_eq!(price.values, ["5,409", "5,409*"]);
+    assert_eq!(price.best, None);
+}
+
+/// A row of a terminal's prices, `days` old.
+fn traded(name: &str, sell: Option<f64>, buy: Option<f64>, days: i64) -> Value {
+    let when = jiff::Timestamp::now().as_second() - days * 86_400;
+    json!({"commodity_name": name, "terminal_name": "TDD - Area 18", "planet_name": "ArcCorp",
+           "star_system_name": "Stanton", "price_sell": sell, "price_buy": buy,
+           "date_modified": when})
+}
+
+fn terminal(rows: Vec<Value>, total: usize, next: Value) -> ToolCall {
+    let result = json!({"for": "TDD - Area 18",
+                        "prices": {"total": total, "nextCursor": next, "rows": rows}});
+    made(
+        "uex_commodity_prices",
+        json!({"terminal": "TDD Area 18"}),
+        &result,
+    )
+}
+
+#[test]
+fn a_terminal_card_says_only_of_the_prices_it_shows() {
+    let mut rows: Vec<Value> = (0..8)
+        .map(|i| traded(&format!("Ore {i}"), Some(1000.0 - f64::from(i)), None, 0))
+        .collect();
+    rows.extend((0..4).map(|i| traded(&format!("Food {i}"), None, Some(500.0 - f64::from(i)), 0)));
+    rows.push(traded("Waste", None, Some(10.0), 60));
+    let card = Subject::find(&[terminal(rows, 13, Value::Null)], "", true, None)
+        .unwrap()
+        .card("", false);
+    assert_eq!(card.rows.len(), 12);
+    assert!(!has(&card, "Waste"));
+    assert!(
+        !card.notes.iter().any(|note| note.contains("old")),
+        "{card:?}"
+    );
+    let prices = card.prices.unwrap();
+    let day = jiff::Timestamp::now().strftime("%Y-%m-%d").to_string();
+    assert_eq!((prices.stale, prices.updated), (false, day));
+}
+
+#[test]
+fn a_terminal_is_followed_to_what_it_sells_two_pages_at_most() {
+    let first: Vec<Value> = (0..50)
+        .map(|i| traded(&format!("Ore {i}"), Some(1000.0 - f64::from(i)), None, 0))
+        .collect();
+    let mut subject =
+        Subject::find(&[terminal(first.clone(), 85, json!("50"))], "", true, None).unwrap();
+    let wants = subject.wants();
+    assert_eq!(
+        wants[0].1,
+        json!({"terminal": "TDD - Area 18", "limit": 50, "cursor": "50"})
+    );
+    let rest = vec![
+        traded("Ship Ammunition", Some(11.0), None, 0),
+        traded("Processed Food", None, Some(1202.0), 0),
+    ];
+    subject.learn(&terminal(rest, 85, Value::Null));
+    let card = subject.card("", false);
+    assert_eq!(row(&card, "Processed Food").values, ["", "1,202"]);
+    assert_eq!(
+        row(&card, "Ore 0").values[0],
+        "1,000",
+        "the first page stays"
+    );
+    assert!(subject.wants().is_empty());
+
+    // Two more pages and no more, whatever they bring.
+    let mut subject = Subject::find(&[terminal(first, 200, json!("50"))], "", true, None).unwrap();
+    for page in 1..=2 {
+        assert_eq!(subject.wants().len(), 1, "page {page}");
+        let rows = (0..50)
+            .map(|i| traded(&format!("Ore {page} {i}"), Some(10.0), None, 0))
+            .collect();
+        subject.learn(&terminal(
+            rows,
+            200,
+            json!((page + 1) * 50).to_string().into(),
+        ));
+    }
+    assert!(subject.wants().is_empty());
+}
+
+fn guild() -> ToolCall {
+    call("reputation_guild")
+}
+
+/// The Guild's track alone.
+fn contractors() -> ToolCall {
+    let mut one = guild();
+    let mut data: Value = serde_json::from_str(&one.result).unwrap();
+    data["scopes"]["rows"].as_array_mut().unwrap().remove(0);
+    data["scopes"]["total"] = json!(1);
+    one.result = data.to_string();
+    one
+}
+
+fn standing(call: &ToolCall, said: &str) -> Card {
+    let subject = Subject::find(std::slice::from_ref(call), said, true, None);
+    subject.expect("a subject").card(said, false)
+}
+
+fn estimate(card: &Card) -> Option<&str> {
+    let figure = card.figures.iter().find(|f| f.label == "your rep, est.");
+    figure.map(|f| f.value.as_str())
+}
+
+fn held(card: &Card) -> Vec<&str> {
+    let held = card.rows.iter().filter(|row| row.detail == "Your rank");
+    held.map(|row| row.label.as_str()).collect()
+}
+
+#[test]
+fn the_rank_held_is_the_one_named_and_not_the_longest() {
+    let both = "You're a Contractor with about 1,650 rep. Sr. Contractor starts at 2,600.";
+    let card = standing(&contractors(), both);
+    assert!(
+        held(&card).is_empty() && card.figures.is_empty(),
+        "{card:?}"
+    );
+    let said = "You're a Contractor at about 1,650. Sr. Contractor needs 2,600, and the 3,000 \
+                aUEC contracts are the quickest way there.";
+    assert_eq!(estimate(&standing(&contractors(), said)), None);
+    // One name in another is that one: "Sr. Contractor".
+    assert_eq!(
+        held(&standing(&contractors(), "You are a Sr. Contractor.")),
+        ["Sr. Contractor"]
+    );
+    // Words that happen to be a rank's name.
+    let mut bounty = guild();
+    let mut data: Value = serde_json::from_str(&bounty.result).unwrap();
+    data["scopes"]["rows"].as_array_mut().unwrap().remove(1);
+    bounty.result = data.to_string();
+    let said = "You're an Applicant with about 300 rep, so you're not eligible for the tracker \
+                permit yet.";
+    let card = standing(&bounty, said);
+    assert!(!held(&card).contains(&"Not Eligible"), "{card:?}");
+}
+
+#[test]
+fn a_number_that_counts_something_else_is_no_standing() {
+    for said in [
+        "You're an Applicant, the bar is about 40% full.",
+        "You're an Applicant; these contracts give up to 400 each.",
+        "You're a Head Contractor, about 6,000 short of Elite.",
+        "You're an Applicant, 300 more to go.",
+        "You're an Applicant; tiers 1,2,3 open later.",
+        "You're an Applicant, 1 650 on the bar.",
+        "You're an Applicant with the P8 rifle.",
+    ] {
+        let card = standing(&contractors(), said);
+        assert_eq!(estimate(&card), None, "{said}");
+        assert!(!held(&card).is_empty(), "{said}");
+    }
+    for (said, rep) in [
+        ("You're a Contractor at about 1.6k.", "1,600"),
+        ("You're a Contractor, 1 650 rep.", "1,650"),
+        ("You're a Contractor, 1650 rep.", "1,650"),
+        ("You're a Contractor at 1,650.75.", "1,651"),
+        (
+            "You're a Contractor, about 1,650; from 1,650 that is 950 more.",
+            "1,650",
+        ),
+    ] {
+        assert_eq!(
+            estimate(&standing(&contractors(), said)),
+            Some(rep),
+            "{said}"
+        );
+    }
+}
+
+#[test]
+fn of_several_tracks_the_card_is_the_one_the_answer_names() {
+    let said = "You are a Contractor with the Mercenary Guild, about 1,650.";
+    let card = standing(&guild(), said);
+    assert_eq!(held(&card), ["Contractor"]);
+    assert_eq!(estimate(&card), Some("1,650"));
+    assert!(!has(&card, "Guild Member"));
+    // Both have an Applicant; neither is named.
+    for said in ["You are an Applicant.", "Here are the ranks."] {
+        let calls = [guild()];
+        assert!(Subject::find(&calls, said, true, None).is_none(), "{said}");
+    }
+}
+
+/// `p8_item` as another thing of that name: `name`, `key` and `type` changed.
+fn p8_as(name: &str, key: &str, kind: &str) -> ToolCall {
+    let mut call = call("p8_item");
+    let mut data: Value = serde_json::from_str(&call.result).unwrap();
+    data["item"]["name"] = json!(name);
+    data["item"]["key"] = json!(key);
+    data["item"]["type"] = json!(kind);
+    call.args = json!({"key": key});
+    call.result = data.to_string();
+    call
+}
+
+#[test]
+fn a_name_inside_another_is_named_where_the_longer_one_is_not() {
+    let magazine = || {
+        p8_as(
+            "P8-AR Rifle Magazine",
+            "behr_rifle_ballistic_02_mag",
+            "WeaponAttachment",
+        )
+    };
+    let name =
+        |calls: Vec<ToolCall>, said: &str| Subject::find(&calls, said, true, None).map(|s| s.name);
+    let said = "The P8-AR Rifle does 176 DPS.";
+    let p8 = Some("P8-AR Rifle".to_owned());
+    assert_eq!(
+        name(vec![call("p8_item"), magazine(), call("rifle")], said),
+        p8
+    );
+    assert_eq!(
+        name(vec![call("rifle"), call("p8_item"), magazine()], said),
+        p8
+    );
+    assert_eq!(name(vec![call("p8_item"), magazine()], said), p8);
+    let said = "The P8-AR Rifle Magazine holds 30 rounds.";
+    assert_eq!(
+        name(vec![call("p8_item"), magazine(), call("rifle")], said).as_deref(),
+        Some("P8-AR Rifle Magazine")
+    );
+    // Compared: each of the three the answer names.
+    let mk2 = p8_as(
+        "P8-AR Rifle Mk2",
+        "behr_rifle_ballistic_02_mk2",
+        "WeaponPersonal",
+    );
+    let calls = [call("p8_item"), mk2, call("rifle")];
+    let said = "The P8-AR Rifle does 176, the P8-AR Rifle Mk2 180 and the Model-K2 Rifle 154.";
+    let card = Subject::find(&calls, said, true, None)
+        .unwrap()
+        .card(said, false);
+    assert_eq!(card.columns.len(), 3, "{:?}", card.columns);
+    // A ship known from its sellers, and an item that has its name in a longer one.
+    let calls = [call("atls_buy"), call("atls_item")];
+    let said = "The ATLS is cheapest at New Deal in Lorville for 71,820 aUEC.";
+    let atls = Subject::find(&calls, said, true, None).unwrap();
+    assert_eq!(atls.name, "ATLS");
+    assert_eq!(atls.card(said, false).kind, CardKind::Ship);
+}
+
+#[test]
+fn a_number_said_as_something_else_is_no_standing_either() {
+    let bounty = || {
+        let mut one = guild();
+        let mut data: Value = serde_json::from_str(&one.result).unwrap();
+        data["scopes"]["rows"].as_array_mut().unwrap().remove(1);
+        data["scopes"]["total"] = json!(1);
+        one.result = data.to_string();
+        one
+    };
+    for (call, said) in [
+        (contractors(), "You're an Applicant, the first of 8 ranks."),
+        (
+            contractors(),
+            "You're an Applicant. About 4 contracts would get you promoted.",
+        ),
+        (
+            contractors(),
+            "You're a Contractor. You need another 2,000 for the next rank.",
+        ),
+        (
+            contractors(),
+            "You're a Contractor; you need 1,800 rep for the tracker permit.",
+        ),
+        (
+            contractors(),
+            "You're a Contractor as of 12:30 today, 2026.",
+        ),
+        (
+            bounty(),
+            "You're a Guild Member, and the certification pays 4,000 credits.",
+        ),
+        (
+            bounty(),
+            "You're a Guild Member and need 15,000 to rank up.",
+        ),
+        (
+            bounty(),
+            "You're a Guild Member; the next bounty gives 2,500.",
+        ),
+    ] {
+        let card = standing(&call, said);
+        assert_eq!(estimate(&card), None, "{said}: {:?}", card.figures);
+        assert!(!held(&card).is_empty(), "{said}");
+    }
+    let card = standing(&bounty(), "You're a Guild Member at about 5,000 rep.");
+    assert_eq!(estimate(&card), Some("5,000"));
+}
+
+#[test]
+fn of_several_tracks_a_rank_inside_another_or_a_shared_one_with_its_faction_tells() {
+    let track = |call: &ToolCall, said: &str| {
+        let subject = Subject::find(std::slice::from_ref(call), said, true, None);
+        let card = subject.map(|s| s.card(said, false));
+        card.map(|card| {
+            held(&card)
+                .iter()
+                .map(|r| (*r).to_owned())
+                .collect::<Vec<_>>()
+        })
+    };
+    let guild = guild();
+    let applicant = Some(vec!["Applicant".to_owned()]);
+    let said = "You're an Applicant with the Mercenary Guild, about 300 rep.";
+    let card = standing(&guild, said);
+    assert!(has(&card, "Jr. Contractor"), "the Guild's track: {card:?}");
+    assert_eq!(track(&guild, said), applicant);
+    let said = "With the Bounty Hunters Guild you're an Applicant, about 300 rep.";
+    assert!(has(&standing(&guild, said), "Guild Member"));
+    let eckhart = call("reputation_eckhart");
+    for (said, rank) in [
+        (
+            "With Eckhart Security you're a Security Contractor.",
+            "Security Contractor",
+        ),
+        (
+            "You're a Security Contractor, at about 45,000.",
+            "Security Contractor",
+        ),
+        (
+            "With Eckhart Security you're a Jr. Security Contractor at about 12,000.",
+            "Jr. Security Contractor",
+        ),
+        (
+            "With Foxwell Enforcement you are a Sr. Contractor at about 2,000.",
+            "Sr. Contractor",
+        ),
+    ] {
+        assert_eq!(track(&eckhart, said), Some(vec![rank.to_owned()]), "{said}");
+    }
+    let card = standing(&eckhart, "You're a Security Contractor, at about 45,000.");
+    assert_eq!(estimate(&card), Some("45,000"));
+}
+
+#[test]
+fn a_page_of_pools_says_there_are_more_and_asks_for_them() {
+    let mut page = call("pools_karna");
+    let mut data: Value = serde_json::from_str(&page.result).unwrap();
+    let rows = data["pools"]["rows"].as_array().unwrap().clone();
+    data["pools"]["rows"] = json!([rows[0], rows[2]]);
+    data["pools"]["nextCursor"] = json!("2");
+    page.result = data.to_string();
+    let said = "The Karna Rifle Battery (35 cap) comes from CFP outpost contracts.";
+    let subject = Subject::find(std::slice::from_ref(&page), said, true, None).unwrap();
+    let card = subject.card(said, false);
+    assert_eq!(card.kind, CardKind::Blueprint);
+    assert!(
+        !card
+            .notes
+            .iter()
+            .any(|note| note.contains("more missions give it")),
+        "a count of a page: {:?}",
+        card.notes
+    );
+    assert!(
+        card.notes.iter().any(|note| note.contains("more pools")),
+        "{:?}",
+        card.notes
+    );
+    assert_eq!(
+        subject.wants(),
+        [(
+            "reward_pools",
+            json!({"query": "Karna Rifle Battery (35 cap)", "limit": 50})
+        )]
+    );
+}
+
+#[test]
+fn a_terminal_whose_prices_are_no_list_has_no_lines() {
+    let odd = made(
+        "uex_commodity_prices",
+        json!({"terminal": "x"}),
+        &json!({"for": "TDD - Area 18", "prices": []}),
+    );
+    let subject = Subject::find(&[odd], "", true, None).unwrap();
+    assert!(subject.card("", false).rows.is_empty());
+}
+
+#[test]
+fn a_recipe_has_what_the_best_materials_make_of_armour_and_drives() {
+    let armour = card(&["armor"], "The ADP takes ouratite and aslarite.");
+    assert_eq!(armour.kind, CardKind::Recipe);
+    let taken = row(&armour, "Damage taken");
+    assert_eq!((taken.value.as_str(), taken.to.as_str()), ("60%", "54%"));
+    assert_eq!(row(&armour, "Stun taken").to, "31%");
+    assert_eq!(row(&armour, "Temperature").to, "-93 to 123 °C");
+    let drive = card(
+        &["quantum_drive"],
+        "The Atlas is built from torite, tungsten and bexalite.",
+    );
+    assert_eq!(drive.kind, CardKind::Recipe);
+    assert_eq!(row(&drive, "Top speed").to, "310,865 km/s");
+}
+
+#[test]
+fn a_blueprint_from_contracts_names_them_whole_and_counts_the_rest() {
+    let card = card(&["obtain_br2"], "");
+    let giver = row(&card, "Blueprint");
+    assert_eq!(
+        giver.value,
+        "Assistance Needed Against XenoThreat Raid, Clear Outlaw Data Center and 12 more"
+    );
+}
+
+#[test]
+fn places_of_a_box_from_a_page_are_not_counted_as_all() {
+    let loot = card(&["rifle_loot"], "");
+    assert!(loot.rows.iter().all(|row| !row.detail.contains(" 1 more")));
+    let boxes = &loot.rows[0];
+    assert_eq!(boxes.detail, "ASD Delving, Kaboos, Orbageddon and more");
+}
+
+#[test]
+fn a_marketplace_nearest_match_names_what_was_asked() {
+    let card = card(&["marketplace_nearest"], "");
+    assert_eq!(
+        (card.name.as_str(), card.nearest_to.as_str()),
+        ("Polaris Bit", "Polaris")
+    );
+    assert_eq!(self::card(&["marketplace"], "").nearest_to, "");
+}
+
+#[test]
+fn an_ore_counts_places_and_not_rocks() {
+    let card = card(&["gold_mined"], "");
+    let place = row(&card, "Where");
+    assert_eq!(place.value, "Pyro IV, Bloom, Ignis");
+    assert_eq!(place.detail, "and more places");
+}
+
+#[test]
+fn a_contract_counts_every_earlier_one_and_its_variants_by_place() {
+    let master = card(&["contract_master"], "");
+    assert_eq!(row(&master, "Finish first").value, "5 earlier contracts");
+    // Two variants: what both give, both places.
+    let lines = |card: &Card| {
+        let rows = card.rows.iter().filter(|r| r.label == "Reputation");
+        rows.map(|r| format!("{} {}", r.value, r.detail))
+            .collect::<Vec<_>>()
+    };
+    let tracker = card(&["contract_tracker"], "");
+    assert_eq!(lines(&tracker), ["+50 Bounty Hunters Guild"]);
+    assert_eq!(row(&tracker, "Where").value, "Nyx, Stanton1");
+    assert!(
+        tracker.notes.iter().any(|n| n.contains("variants")),
+        "{:?}",
+        tracker.notes
+    );
+    // The answer names the place: that one.
+    let said = "In Nyx the Tracker Training Permit Certification gives 50 to each guild.";
+    let nyx = card(&["contract_tracker"], said);
+    assert_eq!(lines(&nyx).len(), 2);
+    assert_eq!(row(&nyx, "Where").value, "Nyx");
+}
+
+#[test]
+fn a_mission_has_its_reward_and_buy_in_and_its_blueprints() {
+    let said = "Tracker Training Permit Certification pays 4,000 aUEC with a 500 buy-in.";
+    let card = card(&["mission_tracker"], said);
+    assert_eq!(card.name, "Tracker Training Permit Certification");
+    assert_eq!(row(&card, "Pays").value, "4,000 aUEC");
+    assert_eq!(row(&card, "Buy-in").value, "500 aUEC");
+    let both = self::card(&["mission_tracker", "contract_tracker"], said);
+    assert_eq!(row(&both, "Pays").value, "4,000 aUEC");
+    assert!(has(&both, "Reputation"));
+    let said = "End of a Salamander always awards one blueprint from a pool of eleven.";
+    let subject = subject(&["mission_salamander"], said).unwrap();
+    let card = subject.card(said, false);
+    let blueprint = row(&card, "Blueprint");
+    assert_eq!(
+        (blueprint.value.as_str(), blueprint.detail.as_str()),
+        ("100% chance of one", "out of 11")
+    );
+    assert!(subject.wants().is_empty(), "{:?}", subject.wants());
 }
 
 // -- keeping and filling it in ---------------------------------------------------------
@@ -791,6 +2647,21 @@ fn a_lookup_that_finds_nothing_does_not_end_the_others() {
 }
 
 #[test]
+fn a_body_looks_up_its_trading_posts() {
+    let codex = Codex::start(&[("uex_terminals", "terminals_daymar")]);
+    let rig = Rig::hosted(&codex);
+    rig.turn("what is Daymar like", &["planet_daymar"], "A hot moon.");
+    assert!(!has(&rig.card(), "Trading posts"));
+    let card = rig.filled();
+    assert!(
+        row(&card, "Trading posts")
+            .value
+            .starts_with("ArcCorp Mining Area 141")
+    );
+    assert_eq!(codex.tools(), ["uex_terminals"]);
+}
+
+#[test]
 fn only_what_the_module_allows_is_looked_up() {
     let codex = Codex::start(&RIFLE);
     let mut rig = Rig::hosted(&codex);
@@ -919,6 +2790,47 @@ for line in sys.stdin:
     let rig = rig(&server, Limits::default());
     rig.turn("where can I buy a P8", &["p8_shops"], "Nobody sells it.");
     assert_eq!(rig.filled().figures[0].value, "176");
+}
+
+#[test]
+fn a_recipe_the_end_of_the_answer_reveals_still_looks_up_its_ores() {
+    let codex = Codex::start(&[("where_mined", "copper_mined")]);
+    let rig = Rig::hosted(&codex);
+    let mut turn = rig.cards.begin(false);
+    turn.found(&[call("rifle")], "The Model-K2 ", || rig.backend.clone());
+    let said = "The Model-K2 takes corundum, copper and dolivine.";
+    turn.finish("what is the K2 made of", said, || rig.backend.clone());
+    let card = loop {
+        let card = rig.card();
+        if card.kind == CardKind::Recipe && !card.partial {
+            break card;
+        }
+    };
+    assert!(row(&card, "Wiring").detail.contains("mined on"), "{card:?}");
+    assert!(codex.tools().contains(&"where_mined".to_owned()));
+}
+
+#[test]
+fn filling_in_a_terminal_follows_its_pages() {
+    let codex = Codex::start(&[("uex_commodity_prices", "terminal_page")]);
+    let rig = Rig::hosted(&codex);
+    let first: Vec<Value> = (0..50)
+        .map(|i| traded(&format!("Ore {i}"), Some(1000.0 - f64::from(i)), None, 0))
+        .collect();
+    let mut turn = rig.cards.begin(false);
+    let calls = [terminal(first, 120, json!("50"))];
+    rig.run(&mut turn, "what does TDD buy", &calls, "Ore 0 pays most.");
+    rig.filled();
+    eventually("the session to be ended", || {
+        codex.seen.lock().unwrap().contains(&"DELETE".to_owned())
+    });
+    let asked: Vec<String> = codex
+        .take()
+        .into_iter()
+        .filter(|line| line.starts_with("uex_commodity_prices"))
+        .collect();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].contains(r#""cursor":"50""#) && asked[1].contains(r#""cursor":"100""#));
 }
 
 // -- who may see it --------------------------------------------------------------------

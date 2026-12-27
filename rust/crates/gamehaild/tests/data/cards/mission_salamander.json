@@ -1,0 +1,105 @@
+{
+ "tool": "mission",
+ "args": {
+  "query": "End of a Salamander"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "missions": {
+   "total": 0,
+   "rows": []
+  },
+  "contracts": {
+   "total": 1,
+   "rows": [
+    {
+     "contract": "Vaughn_Rockcracker_Warehouse_EliminateBoss",
+     "missions": [
+      "End of a Salamander"
+     ],
+     "blueprints": [
+      {
+       "name": "Monde Arms Crimson Camo",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "Monde Arms Daimyo",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "Monde Core Crimson Camo",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "Monde Core Daimyo",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "Monde Helmet Crimson Camo",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "Monde Helmet Daimyo",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "Monde Legs Crimson Camo",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "Monde Legs Daimyo",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "R97 \"Scorched\" Shotgun",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "R97 Shotgun",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      },
+      {
+       "name": "R97 Shotgun Magazine (18 cap)",
+       "pool": "BP_MISSIONREWARD_RDC_Boss",
+       "chance": 1,
+       "weight": 1,
+       "poolWeight": 11
+      }
+     ],
+     "items": []
+    }
+   ]
+  }
+ }
+}

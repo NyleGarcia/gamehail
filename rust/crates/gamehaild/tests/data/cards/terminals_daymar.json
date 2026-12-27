@@ -1,0 +1,114 @@
+{
+ "tool": "uex_terminals",
+ "args": {
+  "query": "Daymar",
+  "limit": 50
+ },
+ "result": {
+  "terminals": {
+   "total": 9,
+   "rows": [
+    {
+     "id": 10,
+     "name": "ArcCorp Mining Area 141",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "ArcCorp Mining Area 141",
+     "max_container_size": 32,
+     "is_refinery": 0
+    },
+    {
+     "id": 15,
+     "name": "Bountiful Harvest Hydroponics",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "Bountiful Harvest Hydroponics",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 16,
+     "name": "Brio's Breaker Yard",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "Brio's Breaker Yard",
+     "max_container_size": 24,
+     "is_refinery": 0
+    },
+    {
+     "id": 50,
+     "name": "Kudre Ore",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "Kudre Ore",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 61,
+     "name": "Nuen Waste Management",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "Nuen Waste Management",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 79,
+     "name": "Shubin Mining Facility SCD-1",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "Shubin Mining Facility SCD-1",
+     "max_container_size": 32,
+     "is_refinery": 0
+    },
+    {
+     "id": 332,
+     "name": "Jumptown",
+     "type": "commodity",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "Jumptown",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 362,
+     "name": "Landing Services - ArcCorp Mining Area 141",
+     "type": "fuel",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "ArcCorp Mining Area 141",
+     "max_container_size": 0,
+     "is_refinery": 0
+    },
+    {
+     "id": 408,
+     "name": "Landing Services - Shubin Mining Facility SCD-1",
+     "type": "fuel",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "moon_name": "Daymar",
+     "outpost_name": "Shubin Mining Facility SCD-1",
+     "max_container_size": 0,
+     "is_refinery": 0
+    }
+   ]
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

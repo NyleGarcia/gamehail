@@ -1,0 +1,64 @@
+{
+ "tool": "uex_terminals",
+ "args": {
+  "query": "Stanton",
+  "type": "refinery",
+  "limit": 50
+ },
+ "result": {
+  "terminals": {
+   "total": 14,
+   "rows": [
+    {
+     "id": 242,
+     "name": "Refinement Processing - MIC-L1",
+     "type": "refinery",
+     "star_system_name": "Stanton",
+     "planet_name": "MicroTech",
+     "space_station_name": "MIC-L1 Shallow Frontier Station",
+     "max_container_size": 0,
+     "is_refinery": 1
+    },
+    {
+     "id": 245,
+     "name": "Refinement Processing - CRU-L1",
+     "type": "refinery",
+     "star_system_name": "Stanton",
+     "planet_name": "Crusader",
+     "space_station_name": "CRU-L1 Ambitious Dream Station",
+     "max_container_size": 0,
+     "is_refinery": 1
+    },
+    {
+     "id": 248,
+     "name": "Refinement Processing - HUR-L1",
+     "type": "refinery",
+     "star_system_name": "Stanton",
+     "planet_name": "Hurston",
+     "space_station_name": "HUR-L1 Green Glade Station",
+     "max_container_size": 0,
+     "is_refinery": 1
+    },
+    {
+     "id": 254,
+     "name": "Refinement Processing - Pyro Gateway (Stanton)",
+     "type": "refinery",
+     "star_system_name": "Stanton",
+     "space_station_name": "Pyro Gateway (Stanton)",
+     "max_container_size": 0,
+     "is_refinery": 1
+    },
+    {
+     "id": 581,
+     "name": "Refinement Processing - Stanton Gateway (Pyro)",
+     "type": "refinery",
+     "star_system_name": "Pyro",
+     "space_station_name": "Stanton Gateway (Pyro)",
+     "max_container_size": 0,
+     "is_refinery": 0
+    }
+   ]
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

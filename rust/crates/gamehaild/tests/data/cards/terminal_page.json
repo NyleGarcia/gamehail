@@ -1,0 +1,97 @@
+{
+ "tool": "uex_commodity_prices",
+ "args": {
+  "terminal": "TDD - Area 18",
+  "limit": 50,
+  "cursor": "50"
+ },
+ "result": {
+  "for": "TDD - Area 18",
+  "prices": {
+   "total": 120,
+   "nextCursor": "100",
+   "rows": [
+    {
+     "commodity_name": "Ore 50",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 850,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 51",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 849,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 52",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 848,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 53",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 847,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 54",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 846,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 55",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 845,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 56",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 844,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 57",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 843,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 58",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 842,
+     "date_modified": 1798308371
+    },
+    {
+     "commodity_name": "Ore 59",
+     "terminal_name": "TDD - Area 18",
+     "star_system_name": "Stanton",
+     "planet_name": "ArcCorp",
+     "price_sell": 841,
+     "date_modified": 1798308371
+    }
+   ]
+  }
+ }
+}

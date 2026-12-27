@@ -1,0 +1,193 @@
+{
+ "tool": "contract",
+ "args": {
+  "query": "Master Tracker License Certification",
+  "limit": 2
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "contracts": {
+   "total": 2,
+   "rows": [
+    {
+     "title": "Master Tracker License Certification",
+     "contractor": "Bounty Hunters Guild",
+     "type": "bountyhunter",
+     "needs": {
+      "standing": {
+       "faction": "Bounty Hunters Guild",
+       "scope": "BountyHunter_BountyHuntersGuild",
+       "from": {
+        "rank": "Guild Steward",
+        "rep": 128550
+       },
+       "to": {
+        "rank": "Guild Steward",
+        "rep": 128550
+       }
+      },
+      "reputation": [
+       {
+        "faction": "Guild Mercenary",
+        "scope": "Guild",
+        "from": {
+         "rank": "Elite Contractor",
+         "rep": 18461
+        },
+        "to": {
+         "rank": "ReputationStanding_Guild_50",
+         "rep": 1282000
+        }
+       }
+      ],
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Tracker Training Permit Certification"
+        ]
+       },
+       {
+        "count": 1,
+        "of": [
+         "Tracker Beginner's Permit Certification"
+        ]
+       },
+       {
+        "count": 1,
+        "of": [
+         "Tracker License Certification"
+        ]
+       },
+       {
+        "count": 1,
+        "of": [
+         "Journeyman Tracker License Certification",
+         "Reclusive Bounty: ~mission(TargetName) | High Risk"
+        ]
+       },
+       {
+        "count": 1,
+        "of": [
+         "Advanced Tracker License Certification",
+         "Reclusive Bounty: ~mission(TargetName) | Very-High Risk"
+        ]
+       }
+      ],
+      "buyIn": 25000
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Guild Mercenary",
+        "scope": "Guild",
+        "amount": 300
+       },
+       {
+        "faction": "Bounty Hunters Guild",
+        "scope": "BountyHunter_BountyHuntersGuild",
+        "amount": 425
+       }
+      ]
+     },
+     "onceOnly": true,
+     "unlocks": {
+      "contracts": [
+       "Verified Bounty: ~mission(TargetName) | ~mission(Danger)",
+       "Verified Bounty: ~mission(TargetName) | XenoThreat | ~mission(Danger)"
+      ]
+     },
+     "cooldown": 15,
+     "where": [
+      "Nyx"
+     ]
+    },
+    {
+     "title": "Master Tracker License Certification",
+     "contractor": "Bounty Hunters Guild",
+     "type": "bountyhunter",
+     "needs": {
+      "standing": {
+       "faction": "Bounty Hunters Guild",
+       "scope": "BountyHunter_BountyHuntersGuild",
+       "from": {
+        "rank": "Guild Steward",
+        "rep": 128550
+       },
+       "to": {
+        "rank": "Guild Steward",
+        "rep": 128550
+       }
+      },
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Tracker Training Permit Certification"
+        ]
+       },
+       {
+        "count": 1,
+        "of": [
+         "Tracker Beginner's Permit Certification"
+        ]
+       },
+       {
+        "count": 1,
+        "of": [
+         "Tracker License Certification"
+        ]
+       },
+       {
+        "count": 1,
+        "of": [
+         "Journeyman Tracker License Certification",
+         "Reclusive Bounty: ~mission(TargetName) | High Risk"
+        ]
+       },
+       {
+        "count": 1,
+        "of": [
+         "Advanced Tracker License Certification",
+         "Reclusive Bounty: ~mission(TargetName) | Very-High Risk"
+        ]
+       }
+      ],
+      "buyIn": 25000
+     },
+     "gives": {
+      "payout": "calculated",
+      "reputation": [
+       {
+        "faction": "Bounty Hunters Guild",
+        "scope": "BountyHunter_BountyHuntersGuild",
+        "amount": 50
+       }
+      ]
+     },
+     "onceOnly": true,
+     "unlocks": {
+      "contracts": [
+       "Verified Bounty: ~mission(TargetName) | ~mission(Danger)",
+       "Verified Bounty: ~mission(TargetName) | XenoThreat | ~mission(Danger)"
+      ]
+     },
+     "cooldown": 15,
+     "where": [
+      "Stanton1"
+     ]
+    }
+   ]
+  }
+ }
+}

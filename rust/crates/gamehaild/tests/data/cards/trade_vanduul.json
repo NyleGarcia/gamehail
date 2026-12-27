@@ -1,0 +1,101 @@
+{
+ "tool": "contract",
+ "args": {
+  "query": "Armor with Vanduul"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "contracts": {
+   "total": 1,
+   "rows": [
+    {
+     "title": "Armor with Vanduul",
+     "contractor": "Wikelo",
+     "type": "collection",
+     "needs": {
+      "crimeStat": {
+       "min": 0,
+       "max": 2
+      },
+      "completed": [
+       {
+        "count": 1,
+        "of": [
+         "Wikelo Arrive to System"
+        ]
+       }
+      ],
+      "handIns": [
+       {
+        "item": "Vanduul Plating",
+        "amount": 15
+       },
+       {
+        "item": "Vanduul Metal",
+        "amount": 15
+       },
+       {
+        "item": "Testudo Arms Turfwar",
+        "amount": 1
+       },
+       {
+        "item": "Testudo Backpack Turfwar",
+        "amount": 1
+       },
+       {
+        "item": "Testudo Core Turfwar",
+        "amount": 1
+       },
+       {
+        "item": "Testudo Helmet Turfwar",
+        "amount": 1
+       },
+       {
+        "item": "Testudo Legs Turfwar",
+        "amount": 1
+       }
+      ]
+     },
+     "gives": {
+      "reputation": [
+       {
+        "faction": "Wikelo",
+        "scope": "Wikelo",
+        "amount": 25
+       }
+      ],
+      "items": [
+       {
+        "item": "Testudo Helmet Clanguard",
+        "amount": 1,
+        "choice": 0
+       },
+       {
+        "item": "Testudo Arms Clanguard",
+        "amount": 1,
+        "choice": 0
+       },
+       {
+        "item": "Testudo Core Clanguard",
+        "amount": 1,
+        "choice": 0
+       },
+       {
+        "item": "Testudo Legs Clanguard",
+        "amount": 1,
+        "choice": 0
+       },
+       {
+        "item": "Testudo Backpack Clanguard",
+        "amount": 1,
+        "choice": 0
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "note": "standing from/to: the rank range the contract is offered in, rep = the reputation that rank starts at. payout \"calculated\": the server works it out, the records hold no amount. cooldown: as the record states it, no unit given (values fit minutes). completed: earlier contracts to finish first (count of them, `of` the ones that unlock it). handIns: what a Wikelo trade takes. where: mission localities"
+ }
+}

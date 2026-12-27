@@ -1,0 +1,42 @@
+{
+ "tool": "where_to_buy",
+ "args": {
+  "item": "Argo ATLS"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "matches": 0,
+  "results": [],
+  "source": "UEX (player-reported), not game files",
+  "vehicle": {
+   "vehicle": "ATLS",
+   "buy": {
+    "shops": [
+     {
+      "terminal": "New Deal Lorville",
+      "location": "Lorville, Hurston, Stanton",
+      "price": 71820,
+      "updated": "2026-12-21"
+     },
+     {
+      "terminal": "Astro Armada",
+      "location": "Area 18, ArcCorp, Stanton",
+      "price": 75600,
+      "updated": "2026-12-19"
+     },
+     {
+      "terminal": "New Deal Crusader",
+      "location": "Orison, Crusader, Stanton",
+      "price": 75600,
+      "updated": "2026-12-22"
+     }
+    ]
+   },
+   "rent": {
+    "shops": []
+   },
+   "source": "UEX (player-reported), not game files"
+  }
+ }
+}

@@ -1,0 +1,170 @@
+{
+ "tool": "reputation",
+ "args": {
+  "faction": "eckhart"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "scopes": {
+   "total": 3,
+   "rows": [
+    {
+     "scope": "Affinity",
+     "factions": [
+      "Citizens For Prosperity",
+      "Eckhart Security",
+      "FTL",
+      "Head Hunters",
+      "Klescher Rehabilitation Services",
+      "Red Wind Linehaul"
+     ],
+     "ranks": [
+      {
+       "rank": "Neutral",
+       "rep": 0
+      },
+      {
+       "rank": "Exalted",
+       "rep": 10000
+      }
+     ],
+     "repPerContract": {
+      "min": -250,
+      "max": 3200,
+      "contracts": 321,
+      "e.g.": [
+       "Destroy Headhunter Stolen Data",
+       "Take Outlaws at ~mission(Location) Offline",
+       "Destroy XenoThreat Logistic Data"
+      ]
+     }
+    },
+    {
+     "scope": "FactionReputation",
+     "factions": [
+      "Adagio Holdings",
+      "Bit Zeros",
+      "Citizens For Prosperity",
+      "Head Hunters",
+      "Cornerstone Developments",
+      "Covalex Shipping",
+      "Dead Saints",
+      "Eckhart Security",
+      "Foxwell Enforcement",
+      "FTL",
+      "Highpoint Wilderness Specialists",
+      "Hockrow Agency",
+      "Inter Sec Defense Solutions",
+      "Ling Family Hauling",
+      "Northrock Service Group",
+      "Rayari Inc",
+      "Red Wind Linehaul",
+      "Shubin Interstellar",
+      "United Wayfarers Club",
+      "Vaughn"
+     ],
+     "ranks": [
+      {
+       "rank": "Hostile",
+       "rep": -1
+      },
+      {
+       "rank": "Applicant",
+       "rep": 0
+      },
+      {
+       "rank": "Jr. Contractor",
+       "rep": 350
+      },
+      {
+       "rank": "Contractor",
+       "rep": 750
+      },
+      {
+       "rank": "Sr. Contractor",
+       "rep": 1650
+      },
+      {
+       "rank": "Veteran Contractor",
+       "rep": 4800
+      },
+      {
+       "rank": "Head Contractor",
+       "rep": 10250
+      },
+      {
+       "rank": "Elite Contractor",
+       "rep": 21150
+      }
+     ],
+     "repPerContract": {
+      "min": 25,
+      "max": 3200,
+      "contracts": 1412,
+      "e.g.": [
+       "Used Power Plant Order",
+       "Used Cooler Order",
+       "Used Shield Generator Order"
+      ]
+     }
+    },
+    {
+     "scope": "Security",
+     "factions": [
+      "Eckhart Security",
+      "Foxwell Enforcement"
+     ],
+     "ranks": [
+      {
+       "rank": "Not Eligible",
+       "rep": -1000,
+       "drift": {
+        "amount": 250,
+        "everyHours": 1
+       }
+      },
+      {
+       "rank": "Applicant",
+       "rep": 0
+      },
+      {
+       "rank": "Security Trainee",
+       "rep": 1
+      },
+      {
+       "rank": "Jr. Security Contractor",
+       "rep": 5000
+      },
+      {
+       "rank": "Security Contractor",
+       "rep": 30000
+      },
+      {
+       "rank": "Sr. Security Contractor",
+       "rep": 120000
+      },
+      {
+       "rank": "Lead Security Contractor",
+       "rep": 480000
+      },
+      {
+       "rank": "Elite Security Contractor",
+       "rep": 1600000
+      }
+     ],
+     "repPerContract": {
+      "min": -4000,
+      "max": 2000,
+      "contracts": 29,
+      "e.g.": [
+       "PURGE ASD SERVERS",
+       "INFILITRATE ASD SITE AND DESTROY SERVERS",
+       "FIND SERVERS AT ASD SITE AND DESTROY"
+      ]
+     }
+    }
+   ]
+  }
+ }
+}
