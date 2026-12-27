@@ -22,6 +22,8 @@ use crate::{
 const TEXT_MAX: usize = 120;
 const ROWS_MAX: usize = 12;
 const COLUMNS_MAX: usize = 3;
+/// As many of a terminal's commodities as one lookup gives.
+const TERMINAL_PAGE: usize = 50;
 /// A price this many days old is one starorg-codex calls stale too.
 const STALE_DAYS: i64 = 30;
 
@@ -55,6 +57,8 @@ pub enum Fact {
     /// `mission`.
     Mission,
     Compared,
+    /// `reputation`: a faction's ranks.
+    Standing,
 }
 
 /// Things of different classes are never the same, whatever they are called.
@@ -65,6 +69,22 @@ enum Class {
     Scan,
     Mission,
     Comparison,
+    /// A trade terminal, with all it trades.
+    Terminal,
+    /// A faction's reputation track.
+    Standing,
+}
+
+/// What of a thing its card is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Focus {
+    /// The thing itself: its numbers, and where it is had.
+    #[default]
+    Whole,
+    /// What it is crafted from: the answer named a material of it.
+    Recipe,
+    /// Where it is looted: that was looked up, and the thing itself was not.
+    Loot,
 }
 
 /// What a card is about, with everything known of it.
@@ -79,6 +99,10 @@ pub struct Subject {
     build: String,
     nearest_to: String,
     facts: BTreeMap<Fact, Value>,
+    /// Of a comparison: the things compared, each with what is known of it. Of a recipe: its
+    /// materials.
+    parts: Vec<Subject>,
+    focus: Focus,
 }
 
 /// One thing one lookup returned.
@@ -199,6 +223,16 @@ fn lookup(call: &ToolCall) -> Option<Lookup> {
                 let name = name.unwrap_or_else(|| text(&args["commodity"]));
                 let (class, value) = (Class::Thing, data["prices"].clone());
                 findings.push(named(class, String::new(), name, Fact::Prices, value));
+            } else if args["terminal"].is_string() && data["for"].is_string() {
+                let name = terminal(&text(&data["for"]));
+                let key = format!("terminal {}", fold(&name));
+                findings.push(named(
+                    Class::Terminal,
+                    key,
+                    name,
+                    Fact::Prices,
+                    data.clone(),
+                ));
             }
         }
         "uex_marketplace" => {
@@ -251,6 +285,17 @@ fn lookup(call: &ToolCall) -> Option<Lookup> {
                         ..named(Class::Mission, key, title, fact, value)
                     });
                 }
+            }
+        }
+        "reputation" => {
+            if let Some(scope) = rows(&data["scopes"]).first() {
+                // "mercenary guild" as asked: the track is shared by several guilds.
+                let asked = text(&args["faction"]);
+                let words = asked.split_whitespace().map(capital);
+                let name = words.collect::<Vec<_>>().join(" ");
+                let key = format!("standing {}", fold(&name));
+                let value = (*scope).clone();
+                findings.push(named(Class::Standing, key, name, Fact::Standing, value));
             }
         }
         "compare" => {
@@ -379,6 +424,87 @@ fn choose<'a>(found: &[&'a Finding], answer: &str, done: bool) -> Option<&'a Fin
     }
 }
 
+/// The things of one sort that were each looked up and that the answer names, as a comparison:
+/// asked about two rifles, the answer is about both. `None` when it names fewer than two.
+fn versus(found: &[&Finding], answer: &str) -> Option<Finding> {
+    let mut things: Vec<&Finding> = Vec::new();
+    let looked_up = |f: &&&Finding| {
+        f.certain && f.class == Class::Thing && f.fact == Fact::Item && f.nearest_to.is_empty()
+    };
+    for &finding in found.iter().filter(looked_up) {
+        if !things.iter().any(|known| known.same(finding)) {
+            things.push(finding);
+        }
+    }
+    let answer = fold(answer);
+    let answer: Vec<&str> = answer.split(' ').collect();
+    let names: Vec<&str> = things.iter().map(|f| f.name.as_str()).collect();
+    things.retain(|f| heard(&f.name, &names, &answer).0 > 0);
+    let sort = |f: &Finding| {
+        (
+            text(&f.value["item"]["kind"]),
+            text(&f.value["item"]["type"]),
+        )
+    };
+    let first = things.first()?;
+    if things.len() < 2 || things.iter().any(|f| sort(f) != sort(first)) {
+        return None;
+    }
+    let items: Vec<Value> = things.iter().map(|f| f.value["item"].clone()).collect();
+    let names: Vec<String> = items.iter().map(short).collect();
+    Some(Finding {
+        class: Class::Comparison,
+        key: format!("compare {}", fold(&names.join(" "))),
+        name: names.join(" vs "),
+        nearest_to: String::new(),
+        fact: Fact::Compared,
+        value: json!({ "items": items }),
+        certain: true,
+        lists: true,
+    })
+}
+
+/// The materials a blueprint takes, each once, as they are called.
+fn materials(item: &Value) -> Vec<String> {
+    let slots = dicts(&item["crafted"]["materials"]);
+    let all = slots
+        .into_iter()
+        .flat_map(|slot| slot["materials"].as_array().into_iter().flatten());
+    unique(all.map(|material| tidy(&text(material))))
+}
+
+/// The thing whose materials the answer lists, two of them or more: the answer is about
+/// making it, though an ore was looked up as well and it is the ore that is named.
+fn recipe_of<'a>(found: &[&'a Finding], answer: &str) -> Option<&'a Finding> {
+    let answer = format!(" {} ", fold(answer));
+    let named = |material: &String| answer.contains(&format!(" {} ", fold(material)));
+    let crafted = |f: &&&Finding| {
+        f.certain
+            && f.fact == Fact::Item
+            && materials(&f.value).iter().filter(|m| named(m)).count() > 1
+    };
+    found.iter().rev().find(crafted).copied()
+}
+
+/// A stat of `item`'s `crafted` at the best quality everywhere, and whether it is estimated.
+/// `damageTaken:physical` is the one of that damage type.
+fn crafted_best(crafted: &Value, stat: &str) -> Option<(f64, bool)> {
+    let (stat, of) = stat.split_once(':').unwrap_or((stat, ""));
+    let stats = dicts(&crafted["stats"]);
+    let found = stats.iter().find(|s| {
+        let kinds = s["of"].as_array();
+        s["stat"] == stat
+            && s["mode"].is_null()
+            && (of.is_empty() || kinds.is_some_and(|k| k.iter().any(|k| k == of)))
+    })?;
+    Some((number(&found["q1000"])?, found["estimated"] == true))
+}
+
+/// `record[a][b]` for `a.b`; `null` when there is none.
+fn at<'a>(record: &'a Value, path: &str) -> &'a Value {
+    path.split('.').fold(record, |value, name| &value[name])
+}
+
 impl Subject {
     /// What a turn's lookups were about, with all they said of it. `before` is the subject of
     /// the card that is up: about the same thing, what was known stays.
@@ -390,7 +516,12 @@ impl Subject {
     ) -> Option<Self> {
         let lookups: Vec<Lookup> = calls.iter().filter_map(lookup).collect();
         let all: Vec<&Finding> = lookups.iter().flat_map(|l| &l.findings).collect();
-        let chosen = choose(&all, answer, done)?;
+        let made = versus(&all, answer);
+        let chosen = match (&made, recipe_of(&all, answer)) {
+            (Some(made), _) => made,
+            (None, Some(crafted)) => crafted,
+            (None, None) => choose(&all, answer, done)?,
+        };
         let fresh = Self {
             class: chosen.class,
             key: chosen.key.clone(),
@@ -399,6 +530,8 @@ impl Subject {
             build: String::new(),
             nearest_to: chosen.nearest_to.clone(),
             facts: BTreeMap::new(),
+            parts: Vec::new(),
+            focus: Focus::Whole,
         };
         let known = before.filter(|before| {
             let newer = |l: &Lookup| !l.build.is_empty() && l.build != before.build;
@@ -406,6 +539,13 @@ impl Subject {
         });
         let mut subject = known.cloned().unwrap_or(fresh);
         subject.nearest_to.clone_from(&chosen.nearest_to);
+        if let Some(made) = &made {
+            subject.compare(&dicts(&made.value["items"]));
+        }
+        for lookup in &lookups {
+            subject.take(lookup);
+        }
+        subject.focus(&all, answer);
         for lookup in &lookups {
             subject.take(lookup);
         }
@@ -421,8 +561,81 @@ impl Subject {
         self.class == other.class && same((&self.key, &self.name), (&other.key, &other.name))
     }
 
-    /// Keep what a lookup says of this subject.
-    fn take(&mut self, lookup: &Lookup) {
+    /// What of the thing this turn was about, from what it looked up and what the answer names.
+    fn focus(&mut self, found: &[&Finding], answer: &str) {
+        if self.class != Class::Thing {
+            return;
+        }
+        let answer = format!(" {} ", fold(answer));
+        let materials = materials(self.fact(Fact::Item));
+        let named = |material: &String| answer.contains(&format!(" {} ", fold(material)));
+        let has = |fact: Fact| {
+            found
+                .iter()
+                .any(|f| f.fact == fact && self.is(f) && f.lists)
+        };
+        self.focus = if materials.iter().any(named) {
+            Focus::Recipe
+        } else if has(Fact::Found) && !has(Fact::Item) && self.fact(Fact::Mined).is_null() {
+            Focus::Loot
+        } else {
+            Focus::Whole
+        };
+        if self.focus == Focus::Recipe {
+            for name in materials {
+                if !self
+                    .parts
+                    .iter()
+                    .any(|part| fold(&part.name) == fold(&name))
+                {
+                    self.parts.push(Self {
+                        class: Class::Thing,
+                        key: String::new(),
+                        name,
+                        server: String::new(),
+                        build: String::new(),
+                        nearest_to: String::new(),
+                        facts: BTreeMap::new(),
+                        parts: Vec::new(),
+                        focus: Focus::Whole,
+                    });
+                }
+            }
+        } else {
+            self.parts.clear();
+        }
+    }
+
+    /// These are compared: each is a part, to be told more of.
+    fn compare(&mut self, items: &[&Value]) {
+        for item in items.iter().take(COLUMNS_MAX) {
+            let (key, name) = (key(item), text(&item["name"]));
+            let known = |part: &Subject| same((&part.key, &part.name), (&key, &name));
+            if !self.parts.iter().any(known) {
+                self.parts.push(Self {
+                    class: Class::Thing,
+                    key,
+                    name,
+                    server: String::new(),
+                    build: String::new(),
+                    nearest_to: String::new(),
+                    facts: BTreeMap::from([(Fact::Listed, (*item).clone())]),
+                    parts: Vec::new(),
+                    focus: Focus::Whole,
+                });
+            }
+        }
+    }
+
+    /// The part that `item` of a comparison is.
+    fn part(&self, item: &Value) -> Option<&Self> {
+        let (key, name) = (key(item), text(&item["name"]));
+        let is = |part: &&Self| same((&part.key, &part.name), (&key, &name));
+        self.parts.iter().find(is)
+    }
+
+    /// Keep what a lookup says of this subject. Whether it said anything.
+    fn take(&mut self, lookup: &Lookup) -> bool {
         let mut taken: Vec<Fact> = Vec::new();
         for finding in &lookup.findings {
             // Of several with one name (a contract's variants) the first.
@@ -440,12 +653,22 @@ impl Subject {
                 self.name.clone_from(&finding.name);
             }
         }
+        if self.class == Class::Comparison {
+            let items = self.fact(Fact::Compared)["items"].clone();
+            self.compare(&dicts(&items));
+        }
+        for part in &mut self.parts {
+            if part.take(lookup) {
+                taken.push(Fact::Item);
+            }
+        }
         if !taken.is_empty() {
             self.server.clone_from(&lookup.server);
             if !lookup.build.is_empty() {
                 self.build.clone_from(&lookup.build);
             }
         }
+        !taken.is_empty()
     }
 
     /// Add what another lookup says of this subject, if it says anything. A nearest match is
@@ -495,10 +718,32 @@ impl Subject {
                         dicts(&compared["items"]).iter().map(|i| key(i)).collect();
                     wants.push(("compare", json!({"keys": keys, "limit": 100})));
                 }
+                // What crafting makes of each, then what each costs.
+                for tool in ["item", "where_to_buy"] {
+                    let of_part = |part: &Self| part.wants().into_iter().find(|w| w.0 == tool);
+                    wants.extend(self.parts.iter().filter_map(of_part));
+                }
             }
             (Class::Mission, _) => {
                 want(&[Fact::Contract], "contract", json!({"query": name}));
             }
+            (Class::Terminal, _) => {
+                // The first page is what it pays most for; what it sells comes after.
+                let prices = self.fact(Fact::Prices);
+                let more = !prices["prices"]["nextCursor"].is_null();
+                if more && rows(&prices["prices"]).len() < TERMINAL_PAGE {
+                    let args = json!({"terminal": prices["for"], "limit": TERMINAL_PAGE});
+                    wants.push(("uex_commodity_prices", args));
+                }
+            }
+            (Class::Thing, _) if self.focus == Focus::Recipe => {
+                for part in &self.parts {
+                    if part.fact(Fact::Mined).is_null() {
+                        wants.push(("where_mined", json!({"ore": part.name, "limit": 5})));
+                    }
+                }
+            }
+            (Class::Thing, _) if self.focus == Focus::Loot => {}
             (Class::Thing, CardKind::Ore | CardKind::Commodity) => {
                 want(&[Fact::Mined], "where_mined", json!({"ore": name}));
                 want(
@@ -558,7 +803,14 @@ impl Subject {
             Class::Scan => return CardKind::Scan,
             Class::Mission => return CardKind::Mission,
             Class::Comparison => return CardKind::Comparison,
+            Class::Terminal => return CardKind::Terminal,
+            Class::Standing => return CardKind::Reputation,
             Class::Thing => {}
+        }
+        match self.focus {
+            Focus::Recipe => return CardKind::Recipe,
+            Focus::Loot => return CardKind::Loot,
+            Focus::Whole => {}
         }
         let has = |fact| self.facts.contains_key(&fact);
         let (item, stats) = (self.identity(), &self.fact(Fact::Item)["stats"]);
@@ -607,6 +859,7 @@ impl Subject {
             card,
             crafted: self.fact(Fact::Item)["crafted"].clone(),
             answer: fold(answer),
+            said: answer.to_owned(),
             days: Vec::new(),
             stale: false,
         };
@@ -621,6 +874,10 @@ impl Subject {
             CardKind::TradeRoute => draft.route(self),
             CardKind::Scan => draft.scan(self),
             CardKind::Comparison => draft.comparison(self),
+            CardKind::Recipe => draft.recipe(self),
+            CardKind::Loot => draft.loot_table(self),
+            CardKind::Terminal => draft.terminal(self),
+            CardKind::Reputation => draft.standing(self),
             CardKind::Commodity | CardKind::Item => draft.item(self),
         }
         draft.finish()
@@ -628,6 +885,23 @@ impl Subject {
 }
 
 // -- texts -----------------------------------------------------------------------------
+
+/// The numbers in what was said: "about 1,650" has 1650.
+fn numbers(said: &str) -> Vec<f64> {
+    let mut found = Vec::new();
+    let mut digits = String::new();
+    let mut letters = said.chars().peekable();
+    while let Some(letter) = letters.next() {
+        let grouping = letter == ',' && letters.peek().is_some_and(char::is_ascii_digit);
+        if letter.is_ascii_digit() {
+            digits.push(letter);
+        } else if !(grouping && !digits.is_empty()) {
+            found.extend(std::mem::take(&mut digits).parse::<f64>().ok());
+        }
+    }
+    found.extend(digits.parse::<f64>().ok());
+    found
+}
 
 /// `1234.56` as `1,235`, `16.5` as `16.5`, `0.08` as `0.08`: as many digits as mean anything.
 fn num(n: f64) -> String {
@@ -733,6 +1007,35 @@ fn place(shop: &str, location: &str) -> String {
     clean(&out.join(", "))
 }
 
+/// `lootgeneration slotpreset contestedzones` as players call it; `""` for one that is no
+/// place (`generic`).
+fn loot_area(area: &str) -> String {
+    let presets = [
+        "lootgeneration",
+        "slotpreset",
+        "multislotpreset",
+        "v3slotpreset",
+    ];
+    let words: Vec<&str> = area.split(' ').filter(|w| !presets.contains(w)).collect();
+    fn known(word: &&str) -> &'static str {
+        match *word {
+            "generic" => "",
+            "contestedzones" => "contested zones",
+            "derelictoutposts" => "derelict outposts",
+            "asteroidbases" => "asteroid bases",
+            "rockcracker" => "Rock Cracker",
+            "asddelving" => "ASD Delving",
+            "sciencewing" => "science wing",
+            _ => "",
+        }
+    }
+    let said = words.iter().map(|word| match known(word) {
+        "" if *word != "generic" => *word,
+        known => known,
+    });
+    capital(said.collect::<Vec<_>>().join(" ").trim())
+}
+
 /// `2026-12-19` as `19 Dec`, with the year when that is not this one; `""` for anything else.
 fn day(date: &str) -> String {
     let date: Option<jiff::civil::Date> = date.get(..10).and_then(|d| d.parse().ok());
@@ -797,6 +1100,61 @@ struct Offer {
     stale: bool,
 }
 
+/// A row of `where_to_buy`, for an item (`priceBuy`) or a ship (`price`).
+fn shop_offer(shop: &Value) -> Option<Offer> {
+    let price = number(&shop["priceBuy"]).or_else(|| number(&shop["price"]))?;
+    let updated = text(&shop["updated"]);
+    Some(Offer {
+        price,
+        place: place(&text(&shop["terminal"]), &text(&shop["location"])),
+        stale: shop["stale"].as_bool().unwrap_or_else(|| is_old(&updated)),
+        updated,
+    })
+}
+
+/// Names for the head of a column, without the last word when all end in the same one:
+/// "P8-AR" and "Model-K2", both rifles. The card's name has them in full.
+fn brief(mut names: Vec<String>) -> Vec<String> {
+    let last = |name: &String| name.rsplit_once(' ').map(|(_, last)| last.to_owned());
+    while let Some(word) = names.first().and_then(last)
+        && names.len() > 1
+        && names.iter().all(|name| last(name).as_ref() == Some(&word))
+    {
+        for name in &mut names {
+            name.truncate(name.len() - word.len() - 1);
+        }
+    }
+    names
+}
+
+/// Which way a number is better.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    More,
+    Less,
+    /// No telling: a crew of three is not better than one.
+    Neither,
+}
+
+/// The column with the best of `values`, as `shown`; `None` when two share it.
+fn lead(values: &[Option<f64>], shown: &[String], way: Way) -> Option<usize> {
+    let sign = match way {
+        Way::More => 1.0,
+        Way::Less => -1.0,
+        Way::Neither => return None,
+    };
+    let known = values
+        .iter()
+        .enumerate()
+        .filter_map(|(i, v)| Some((i, sign * (*v)?)));
+    let (best, _) = known.clone().max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let alone = known.clone().count() > 1
+        && known
+            .clone()
+            .all(|(i, _)| i == best || shown[i] != shown[best]);
+    alone.then_some(best)
+}
+
 /// A card being filled in.
 struct Draft {
     card: Card,
@@ -804,6 +1162,8 @@ struct Draft {
     crafted: Value,
     /// Folded.
     answer: String,
+    /// As it was said.
+    said: String,
     /// The days of the prices used.
     days: Vec<String>,
     stale: bool,
@@ -828,11 +1188,7 @@ impl Draft {
 
     /// The value of a stat at the best quality everywhere, and whether it is estimated.
     fn best(&self, stat: &str) -> Option<(f64, bool)> {
-        let stats = dicts(&self.crafted["stats"]);
-        let found = stats
-            .iter()
-            .find(|s| s["stat"] == stat && s["mode"].is_null())?;
-        Some((number(&found["q1000"])?, found["estimated"] == true))
+        crafted_best(&self.crafted, stat)
     }
 
     /// A stat with what crafting makes of it, `show` turning a number into words.
@@ -941,16 +1297,7 @@ impl Draft {
 
     /// Rows of `where_to_buy`, for an item (`priceBuy`) or a ship (`price`).
     fn shop_price(&mut self, label: &str, shops: &Value, count: u64) {
-        let offers = dicts(shops).into_iter().filter_map(|shop| {
-            let price = number(&shop["priceBuy"]).or_else(|| number(&shop["price"]))?;
-            let updated = text(&shop["updated"]);
-            Some(Offer {
-                price,
-                place: place(&text(&shop["terminal"]), &text(&shop["location"])),
-                stale: shop["stale"].as_bool().unwrap_or_else(|| is_old(&updated)),
-                updated,
-            })
-        });
+        let offers = dicts(shops).into_iter().filter_map(shop_offer);
         // "CenterMass Area 18, Stanton": by the shop, or by where it is.
         let locations: Vec<(String, String)> = dicts(shops)
             .iter()
@@ -1020,14 +1367,7 @@ impl Draft {
             let odds = format!("Up to about {} per box", percent(odds));
             self.row(SOURCES, "Loot", odds, String::new());
         }
-        let ways = dicts(&s.fact(Fact::Obtain)["rows"]);
-        if let Some(from) = ways.iter().find(|way| way["method"] == "craft") {
-            // "blueprint from Clear the Board"
-            let detail = text(&from["detail"]);
-            if let Some(giver) = detail.strip_prefix("blueprint from ") {
-                self.row(SOURCES, "Blueprint", clean(giver), String::new());
-            }
-        }
+        self.loot_blueprint(s);
     }
 
     /// What players ask on the marketplace, which is not what anything costs.
@@ -1753,39 +2093,73 @@ impl Draft {
 
     fn comparison(&mut self, s: &Subject) {
         type Show = fn(f64) -> String;
-        const FIELDS: [(&str, &str, Show); 24] = [
-            ("dps", "DPS", num),
-            ("sustainedDps", "Sustained DPS", num),
-            ("alpha", "Damage per shot", num),
-            ("fireRate", "Fire rate", num),
-            ("range", "Range", metres),
-            ("ammoCapacity", "Shots", num),
-            ("totals.weaponDps", "Gun DPS", num),
-            ("totals.shieldHealth", "Shield", num),
-            ("stats.MaxShieldHealth", "Shield", num),
-            ("stats.MaxShieldRegen", "Regeneration", num),
-            ("stats.coolantOutput", "Coolant output", num),
-            ("stats.powerOutput", "Power output", num),
-            ("stats.driveSpeed", "Top speed, km/s", |n| num(n / 1000.0)),
-            ("stats.spoolUpTime", "Spool up, s", num),
-            ("hull.health", "Hull", num),
-            ("totals.cargoScu", "Cargo, SCU", num),
-            ("totals.missiles", "Missiles", num),
-            ("crewSize", "Crew", num),
-            ("flight.scmSpeed", "Speed, m/s", num),
-            ("flight.maxSpeed", "Top speed, m/s", num),
-            ("resistances.physical.multiplier", "Damage taken", percent),
-            ("temperatureMin", "Coldest, °C", num),
-            ("temperatureMax", "Hottest, °C", num),
-            ("mass", "Mass, kg", num),
+        use Way::{Less, More, Neither};
+        // What `compare` calls it, what the card does, and what `item`'s `crafted` does.
+        const FIELDS: [(&str, &str, Show, Way, &str); 24] = [
+            ("dps", "DPS", num, More, "dps"),
+            ("sustainedDps", "Sustained DPS", num, More, "sustainedDps"),
+            ("alpha", "Damage per shot", num, More, "alpha"),
+            ("fireRate", "Fire rate", num, More, "fireRate"),
+            ("range", "Range", metres, More, "range"),
+            ("ammoCapacity", "Shots", num, More, "ammoCapacity"),
+            ("totals.weaponDps", "Gun DPS", num, More, ""),
+            ("totals.shieldHealth", "Shield", num, More, ""),
+            ("stats.MaxShieldHealth", "Shield", num, More, "shieldHealth"),
+            (
+                "stats.MaxShieldRegen",
+                "Regeneration",
+                num,
+                More,
+                "shieldRegen",
+            ),
+            (
+                "stats.coolantOutput",
+                "Coolant output",
+                num,
+                More,
+                "coolantOutput",
+            ),
+            (
+                "stats.powerOutput",
+                "Power output",
+                num,
+                More,
+                "powerOutput",
+            ),
+            (
+                "stats.driveSpeed",
+                "Top speed, km/s",
+                |n| num(n / 1000.0),
+                More,
+                "driveSpeed",
+            ),
+            ("stats.spoolUpTime", "Spool up, s", num, Less, ""),
+            ("hull.health", "Hull", num, More, ""),
+            ("totals.cargoScu", "Cargo, SCU", num, More, ""),
+            ("totals.missiles", "Missiles", num, More, ""),
+            ("crewSize", "Crew", num, Neither, ""),
+            ("flight.scmSpeed", "Speed, m/s", num, More, ""),
+            ("flight.maxSpeed", "Top speed, m/s", num, More, ""),
+            (
+                "resistances.physical.multiplier",
+                "Damage taken",
+                percent,
+                Less,
+                "damageTaken:physical",
+            ),
+            ("temperatureMin", "Coldest, °C", num, Less, "temperatureMin"),
+            ("temperatureMax", "Hottest, °C", num, More, "temperatureMax"),
+            ("mass", "Mass, kg", num, Neither, ""),
         ];
         let data = s.fact(Fact::Compared);
-        let items = dicts(&data["items"]);
-        self.card.columns = items
-            .iter()
-            .take(COLUMNS_MAX)
-            .map(|i| clean(&short(i)))
-            .collect();
+        // As `compare` has them, which is the order of its numbers.
+        let items = match dicts(&data["items"]) {
+            items if items.is_empty() => s.parts.iter().map(Subject::identity).collect(),
+            items => items,
+        };
+        let columns = items.len().min(COLUMNS_MAX);
+        let parts: Vec<Option<&Subject>> = items[..columns].iter().map(|i| s.part(i)).collect();
+        self.card.columns = brief(items[..columns].iter().map(|i| clean(&short(i))).collect());
         self.card.name = clean(
             &items
                 .iter()
@@ -1798,30 +2172,434 @@ impl Draft {
             let more = items.len() - COLUMNS_MAX;
             self.card.notes.push(format!("{more} more compared."));
         }
+        // What `item` says of each: the same numbers, and what crafting makes of them.
+        let record = |part: &Subject| {
+            let stats = &part.fact(Fact::Item)["stats"];
+            match &stats["record"] {
+                Value::Null => stats.clone(),
+                record => record.clone(),
+            }
+        };
+        let records: Vec<Value> = parts
+            .iter()
+            .map(|p| p.map_or(Value::Null, record))
+            .collect();
         let listed = rows(&data["rows"]);
-        for (field, label, show) in FIELDS {
-            let Some(row) = listed.iter().find(|row| row["field"] == field) else {
+        let of = |field: &str| -> Vec<Option<f64>> {
+            let row = listed.iter().find(|row| row["field"] == field);
+            let own = |column: usize| number(at(&records[column], field));
+            let one =
+                |column: usize| row.map_or_else(|| own(column), |r| number(&r["values"][column]));
+            (0..columns).map(one).collect()
+        };
+        let mut crafts = false;
+        for (field, label, show, way, crafted) in FIELDS {
+            let numbers = of(field);
+            if numbers.iter().all(Option::is_none) {
                 continue;
-            };
-            let burst = listed.iter().find(|other| other["field"] == "dps");
-            if field == "sustainedDps" && burst.is_some_and(|dps| dps["values"] == row["values"]) {
+            }
+            if field == "sustainedDps" && numbers == of("dps") {
                 continue; // nothing here overheats
             }
-            let values = row["values"]
+            let values: Vec<String> = numbers
+                .iter()
+                .map(|n| n.map_or_else(String::new, show))
+                .collect();
+            let best = |column: usize| {
+                let made = &parts[column]?.fact(Fact::Item)["crafted"];
+                crafted_best(made, crafted).filter(|_| !crafted.is_empty())
+            };
+            let made: Vec<Option<(f64, bool)>> = (0..columns)
+                .map(|c| best(c).filter(|(best, _)| show(*best) != values[c]))
+                .collect();
+            let listed_row = listed.iter().any(|row| row["field"] == field);
+            let same = values.iter().all(|value| *value == values[0]);
+            if same && !listed_row && made.iter().all(Option::is_none) {
+                continue; // `compare` leaves out what does not differ, too
+            }
+            let mut row = Row {
+                group: STATS.to_owned(),
+                label: label.to_owned(),
+                best: lead(&numbers, &values, way),
+                values,
+                ..Row::default()
+            };
+            if made.iter().any(Option::is_some) {
+                crafts = true;
+                let about = |estimated: bool| if estimated { "~" } else { "" };
+                row.to_values = made
+                    .iter()
+                    .map(|m| {
+                        m.map_or_else(String::new, |(n, est)| format!("{}{}", about(est), show(n)))
+                    })
+                    .collect();
+                row.estimated = made.iter().flatten().any(|(_, estimated)| *estimated);
+                // One that crafting does not change stays what it is.
+                let ends: Vec<Option<f64>> = (0..columns)
+                    .map(|c| made[c].map(|(n, _)| n).or(numbers[c]))
+                    .collect();
+                let shown: Vec<String> = ends
+                    .iter()
+                    .map(|n| n.map_or_else(String::new, show))
+                    .collect();
+                row.best_to = lead(&ends, &shown, way);
+            }
+            self.card.rows.push(row);
+        }
+        if crafts {
+            self.card
+                .notes
+                .push("After the arrow: crafted from the best materials.".to_owned());
+        }
+        self.card.rows.truncate(ROWS_MAX - 1);
+        self.costs(&parts);
+    }
+
+    /// What each of the things compared costs in a shop, where it is known.
+    fn costs(&mut self, parts: &[Option<&Subject>]) {
+        let cheapest = |part: &Subject| {
+            let sold = [
+                &part.fact(Fact::Shops)["shops"]["rows"],
+                &part.fact(Fact::Vehicle)["buy"]["shops"],
+            ];
+            let mut offers: Vec<Offer> = sold
+                .into_iter()
+                .flat_map(dicts)
+                .filter_map(shop_offer)
+                .collect();
+            offers.sort_by(|a, b| a.price.total_cmp(&b.price));
+            let fresh = offers.iter().position(|offer| !offer.stale).unwrap_or(0);
+            offers.into_iter().nth(fresh)
+        };
+        let offers: Vec<Option<Offer>> = parts.iter().map(|p| p.and_then(cheapest)).collect();
+        if offers.iter().all(Option::is_none) {
+            return;
+        }
+        let prices: Vec<Option<f64>> = offers.iter().map(|o| o.as_ref().map(|o| o.price)).collect();
+        let values: Vec<String> = offers
+            .iter()
+            .map(|offer| match offer {
+                Some(offer) if offer.stale => format!("{}*", num(offer.price)),
+                Some(offer) => num(offer.price),
+                None => String::new(),
+            })
+            .collect();
+        if offers.iter().flatten().any(|offer| offer.stale) {
+            self.card.notes.push("* An old price.".to_owned());
+        }
+        for offer in offers.iter().flatten() {
+            self.stale |= offer.stale;
+            self.days
+                .extend(Some(offer.updated.clone()).filter(|day| !day.is_empty()));
+        }
+        self.card.rows.push(Row {
+            group: PRICES.to_owned(),
+            label: "Buy for, aUEC".to_owned(),
+            tone: Tone::Price,
+            best: lead(&prices, &values, Way::Less),
+            values,
+            ..Row::default()
+        });
+    }
+
+    /// What it is crafted from, slot by slot, and what that changes.
+    fn recipe(&mut self, s: &Subject) {
+        self.rarity(s);
+        self.describe(&["crafting recipe".to_owned()], String::new());
+        let crafted = self.crafted.clone();
+        for slot in dicts(&crafted["materials"]) {
+            let part = text(&slot["slot"]);
+            let materials: Vec<String> = slot["materials"]
                 .as_array()
                 .into_iter()
                 .flatten()
-                .take(COLUMNS_MAX);
-            let values = values
-                .map(|v| number(v).map_or_else(String::new, show))
+                .map(|material| tidy(&text(material)))
                 .collect();
+            let changes = dicts(&crafted["properties"])
+                .into_iter()
+                .filter(|property| {
+                    let slots = property["slots"].as_array();
+                    slots.is_some_and(|slots| slots.iter().any(|slot| text(slot) == part))
+                });
+            let changes = names(changes.map(|p| text(&p["name"]).to_lowercase()), 2);
+            let mut detail = Vec::new();
+            if !changes.is_empty() {
+                detail.push(format!("Changes {changes}"));
+            }
+            let quality = &slot["quality"];
+            if let Some((low, high)) = number(&quality[0]).zip(number(&quality[1])) {
+                detail.push(format!("Quality {} to {}", num(low), num(high)));
+            }
+            // Where the first of them is mined: most common first.
+            let mined = materials
+                .first()
+                .and_then(|name| s.parts.iter().find(|p| fold(&p.name) == fold(name)));
+            if let Some(mined) = mined.map(|part| part.fact(Fact::Mined)) {
+                let belts = rows(&mined["belts"]);
+                let bodies = names(belts.iter().map(|belt| text(&belt["body"])), 3);
+                let how = belts.first().map(|belt| text(&belt["kind"]));
+                if !bodies.is_empty() {
+                    let how = how.filter(|how| !how.is_empty());
+                    let how = how.map_or_else(
+                        || "Mined".to_owned(),
+                        |how| capital(&format!("{how} mined")),
+                    );
+                    detail.push(format!("{how} on {bodies}"));
+                }
+            }
+            let label = if part.is_empty() { "Material" } else { &part };
+            self.row(
+                SOURCES,
+                &clean(label),
+                names(materials.into_iter(), 3),
+                clean(&detail.join(". ")),
+            );
+        }
+        // What the best materials make of it.
+        const STATS_SHOWN: [(&str, &str); 8] = [
+            ("dps", "DPS"),
+            ("alpha", "Damage per shot"),
+            ("fireRate", "Fire rate"),
+            ("shieldHealth", "Shield"),
+            ("shieldRegen", "Regeneration"),
+            ("coolantOutput", "Coolant output"),
+            ("powerOutput", "Power output"),
+            ("health", "Health"),
+        ];
+        for (stat, label) in STATS_SHOWN {
+            let found = dicts(&crafted["stats"])
+                .into_iter()
+                .find(|row| row["stat"] == stat && row["mode"].is_null());
+            if let Some(found) = found {
+                self.stat(label, &found["base"], stat, num);
+            }
+        }
+        self.loot_blueprint(s);
+    }
+
+    /// The boxes and racks it is looted from, best odds first, each with where they stand.
+    fn loot_table(&mut self, s: &Subject) {
+        self.rarity(s);
+        self.describe(&["where to loot it".to_owned()], String::new());
+        let found = s.fact(Fact::Found);
+        // Many places have the same box at the same odds: the box is what matters.
+        let mut boxes: Vec<(String, String, Vec<String>)> = Vec::new();
+        for area in rows(&found["areas"]) {
+            let fixed = area["kind"] == "fixed";
+            let (size, holds) = (text(&area["size"]), text(&area["contents"]));
+            let sort = if fixed {
+                let rack = text(&area["container"]).contains("rack");
+                if rack { "Weapon rack" } else { "Fixed spot" }.to_owned()
+            } else if holds.is_empty() {
+                text(&area["container"])
+            } else {
+                let holds = holds.strip_suffix('s').unwrap_or(&holds).to_lowercase();
+                capital(&format!("{size} {holds} boxes").trim().to_lowercase())
+            };
+            let odds = number(&area["oddsPerBox"]);
+            let odds = odds.map_or_else(String::new, |o| format!("about {}", percent(o)));
+            let place = match text(&area["place"]) {
+                place if place.is_empty() => loot_area(&text(&area["area"])),
+                place => place,
+            };
+            match boxes
+                .iter_mut()
+                .find(|known| known.0 == sort && known.1 == odds)
+            {
+                Some(known) => known.2.push(place),
+                None => boxes.push((sort, odds, vec![place])),
+            }
+        }
+        for (sort, odds, places) in boxes.into_iter().take(6) {
+            let places = names(places.into_iter(), 3);
+            self.row(SOURCES, &clean(&sort), odds, clean(&places));
+        }
+        if !self.card.rows.is_empty() {
+            self.card
+                .notes
+                .push("Odds are for each box opened.".to_owned());
+        }
+        let carried = dicts(&found["carriedBy"]);
+        let groups = names(carried.iter().map(|group| text(&group["group"])), 3);
+        self.row(SOURCES, "Carried by", clean(&groups), String::new());
+        self.loot_blueprint(s);
+    }
+
+    /// "blueprint from Clear the Board"
+    fn loot_blueprint(&mut self, s: &Subject) {
+        let ways = dicts(&s.fact(Fact::Obtain)["rows"]);
+        if let Some(from) = ways.iter().find(|way| way["method"] == "craft") {
+            let detail = text(&from["detail"]);
+            if let Some(giver) = detail.strip_prefix("blueprint from ") {
+                self.row(SOURCES, "Blueprint", clean(giver), String::new());
+            }
+        }
+    }
+
+    /// A faction's ranks. The answer says which one the player has, and may give a number it
+    /// read off the screen: the one thing on any card that is the model's, and marked so.
+    fn standing(&mut self, s: &Subject) {
+        let scope = s.fact(Fact::Standing);
+        // Those the game shows: the rest have no names yet.
+        let ranks: Vec<(String, f64)> = dicts(&scope["ranks"])
+            .into_iter()
+            .filter_map(|rank| Some((text(&rank["rank"]), number(&rank["rep"])?)))
+            .filter(|(name, _)| !name.is_empty() && !name.contains('_'))
+            .collect();
+        self.describe(&["reputation".to_owned()], String::new());
+        // "Sr. Contractor" before "Contractor".
+        let answer = format!(" {} ", self.answer);
+        let said = |name: &String| answer.contains(&format!(" {} ", fold(name)));
+        let held = (0..ranks.len())
+            .filter(|at| said(&ranks[*at].0))
+            .max_by_key(|at| ranks[*at].0.len());
+        let next = held.and_then(|at| ranks.get(at + 1));
+        // A number between where this rank starts and where the next one does.
+        let estimate = held.zip(next).and_then(|(at, next)| {
+            let mut inside = numbers(&self.said)
+                .into_iter()
+                .filter(|n| *n > ranks[at].1 && *n < next.1);
+            inside.next().filter(|_| inside.next().is_none())
+        });
+        let per = &scope["repPerContract"];
+        let each = number(&per["min"]).zip(number(&per["max"]));
+        if let Some((rep, next)) = estimate.zip(next) {
+            self.card.figures.push(Figure {
+                value: num(rep),
+                label: "your rep, est.".to_owned(),
+                estimated: true,
+                ..Figure::default()
+            });
+            self.card.figures.push(Figure {
+                value: num(next.1 - rep),
+                label: format!("to {}", next.0),
+                ..Figure::default()
+            });
+            self.card
+                .notes
+                .push("Your rep is read off the screen, not game data.".to_owned());
+        } else if let Some(next) = next {
+            self.card.figures.push(Figure {
+                value: num(next.1),
+                label: format!("for {}", next.0),
+                ..Figure::default()
+            });
+        }
+        // The ranks around the one held; from the first when none is.
+        let from = held.map_or(0, |at| at.saturating_sub(2));
+        for (at, (name, rep)) in ranks.iter().enumerate().skip(from).take(7) {
             self.card.rows.push(Row {
                 group: STATS.to_owned(),
-                label: label.to_owned(),
-                values,
+                label: clean(name),
+                value: num(*rep),
+                detail: if held == Some(at) {
+                    "Your rank".to_owned()
+                } else {
+                    String::new()
+                },
+                tone: if held == Some(at) {
+                    Tone::Better
+                } else {
+                    Tone::Plain
+                },
                 ..Row::default()
             });
         }
+        if let Some((least, most)) = each.filter(|(least, most)| *least > 0.0 && *most >= *least) {
+            let count = number(&per["contracts"]);
+            let of = count.map_or_else(String::new, |n| format!("{} contracts give it", num(n)));
+            self.row(
+                SOURCES,
+                "Per contract",
+                format!("{} to {}", num(least), num(most)),
+                of,
+            );
+            if let Some((rep, next)) = estimate.zip(next) {
+                let need = next.1 - rep;
+                let (few, many) = ((need / most).ceil(), (need / least).ceil());
+                let value = if few == many {
+                    num(few)
+                } else {
+                    format!("{} to {}", num(few), num(many))
+                };
+                self.row(SOURCES, "Contracts to go", value, format!("to {}", next.0));
+            }
+        }
+    }
+
+    /// What a terminal pays for each commodity, and what it asks.
+    fn terminal(&mut self, s: &Subject) {
+        let data = s.fact(Fact::Prices);
+        let list = rows(&data["prices"]);
+        let at = list.first().map_or_else(String::new, |row| {
+            names(
+                [&row["planet_name"], &row["star_system_name"]]
+                    .into_iter()
+                    .map(text),
+                2,
+            )
+        });
+        self.describe(&["trade terminal, aUEC per SCU".to_owned()], at);
+        self.card.columns = vec!["You get".to_owned(), "You pay".to_owned()];
+        let price = |row: &Value, field: &str| number(&row[field]).filter(|price| *price > 0.0);
+        let mut sold: Vec<&Value> = list
+            .iter()
+            .copied()
+            .filter(|r| price(r, "price_sell").is_some())
+            .collect();
+        sold.sort_by(|a, b| {
+            price(b, "price_sell")
+                .unwrap_or(0.0)
+                .total_cmp(&price(a, "price_sell").unwrap_or(0.0))
+        });
+        let mut bought: Vec<&Value> = list
+            .iter()
+            .copied()
+            .filter(|r| price(r, "price_sell").is_none() && price(r, "price_buy").is_some())
+            .collect();
+        bought.sort_by(|a, b| {
+            price(b, "price_buy")
+                .unwrap_or(0.0)
+                .total_cmp(&price(a, "price_buy").unwrap_or(0.0))
+        });
+        // Something of both, when there is both.
+        let most = ROWS_MAX - bought.len().min(4);
+        let mut old = false;
+        for (group, row) in sold
+            .iter()
+            .take(most)
+            .map(|r| (STATS, r))
+            .chain(bought.iter().take(ROWS_MAX).map(|r| (PRICES, r)))
+        {
+            let updated = date_of(&row["date_modified"]);
+            let stale = is_old(&updated);
+            old |= stale;
+            self.stale |= stale;
+            self.days
+                .extend(Some(updated).filter(|day| !day.is_empty()));
+            let mark = if stale { "*" } else { "" };
+            let show = |field: &str| {
+                price(row, field).map_or_else(String::new, |p| format!("{}{mark}", num(p)))
+            };
+            self.card.rows.push(Row {
+                group: group.to_owned(),
+                label: clean(&text(&row["commodity_name"])),
+                tone: Tone::Price,
+                values: vec![show("price_sell"), show("price_buy")],
+                ..Row::default()
+            });
+        }
+        if old {
+            self.card.notes.push("* An old price.".to_owned());
+        }
+        let total = usize::try_from(total(&data["prices"])).unwrap_or(0);
+        let shown = self.card.rows.len().min(ROWS_MAX);
+        if total > shown {
+            self.card
+                .notes
+                .push(format!("{} more traded here.", total - shown));
+        }
+        self.card.prices.get_or_insert_default();
     }
 
     fn finish(mut self) -> Card {
@@ -1836,7 +2614,7 @@ impl Draft {
         }
         let about_craft =
             card.rows.iter().any(|r| r.estimated) || card.figures.iter().any(|f| f.estimated);
-        if about_craft {
+        if about_craft && card.kind != CardKind::Reputation {
             card.notes
                 .push("Max craft is an estimate here (~).".to_owned());
         }

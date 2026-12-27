@@ -69,7 +69,7 @@ fn card(names: &[&str], answer: &str) -> Card {
 }
 
 /// Every kind of card, for `GAMEHAIL_CARDS_OUT` and to see that each says something.
-const SHOWCASE: [(&str, &[&str], &str); 21] = [
+const SHOWCASE: [(&str, &[&str], &str); 26] = [
     (
         "rifle",
         &["rifle", "rifle_loot", "p8_shops"],
@@ -99,6 +99,23 @@ const SHOWCASE: [(&str, &[&str], &str); 21] = [
     ("scan-nearest", &["scan_nearest"], ""),
     ("comparison", &["comparison"], ""),
     ("comparison-ships", &["comparison_ships"], ""),
+    (
+        "comparison-crafted",
+        &["p8_item", "rifle"],
+        "The P8 hits harder than the K2.",
+    ),
+    (
+        "recipe",
+        &["rifle", "rifle_obtain", "copper_mined", "dolivine_mined"],
+        "Corundum for the frame, copper wiring and dolivine lenses.",
+    ),
+    ("loot", &["rifle_loot"], ""),
+    ("terminal", &["terminal_prices"], ""),
+    (
+        "reputation",
+        &["reputation"],
+        "Your Mercenary Guild rep is about 1,650, only just past the 1,550 that Contractor starts at.",
+    ),
 ];
 
 #[test]
@@ -349,6 +366,170 @@ fn of_several_things_it_is_the_one_the_answer_names() {
     );
     let contract = name(&["contracts_many"], "Take Alliance Aid: Resource Raiders.");
     assert_eq!(contract.as_deref(), Some("Alliance Aid: Resource Raiders"));
+}
+
+#[test]
+fn things_compared_have_what_crafting_makes_of_each_and_which_is_best() {
+    // Two that were each looked up and that the answer names are a comparison.
+    let two = ["p8_item", "rifle"];
+    let versus = card(&two, "The P8 hits harder than the K2.");
+    assert_eq!(versus.kind, CardKind::Comparison);
+    assert_eq!(versus.columns, ["P8-AR", "Model-K2"], "both are rifles");
+    assert_eq!(versus.name, "P8-AR Rifle vs Model-K2 Rifle");
+    let dps = row(&versus, "DPS");
+    assert_eq!(dps.values, ["176", "154"]);
+    assert_eq!(dps.to_values[1], "185", "as on the rifle's own card");
+    assert_eq!(dps.best, Some(0));
+    let rate = row(&versus, "Fire rate");
+    assert_eq!((rate.best, rate.best_to), (Some(1), Some(1)));
+    assert!(versus.notes.iter().any(|note| note.contains("arrow")));
+    // What does not say which way is better has no best.
+    assert_eq!(row(&versus, "Mass, kg").best, None);
+
+    // `compare` has the numbers; the card asks for the rest, and takes it as it comes.
+    let mut subject = subject(&["comparison"], "").unwrap();
+    let plain = subject.card("", false);
+    assert!(row(&plain, "DPS").to_values.is_empty());
+    assert_eq!(row(&plain, "DPS").best, Some(0));
+    let wants = subject.wants();
+    let asked = |tool: &str| wants.iter().filter(|want| want.0 == tool).count();
+    assert_eq!((asked("item"), asked("where_to_buy")), (2, 2), "{wants:?}");
+    subject.learn(&call("rifle"));
+    subject.learn(&call("p8_item"));
+    let filled = subject.card("", false);
+    assert_eq!(filled.columns, versus.columns);
+    assert_eq!(row(&filled, "DPS").to_values[1], "185");
+    assert!(subject.wants().iter().all(|want| want.0 != "item"));
+
+    // Ships: the price of the one that is sold, and it is the only one to go by.
+    let mut ships = self::subject(&["comparison_ships"], "").unwrap();
+    ships.learn(&call("ship_shops"));
+    let ships = ships.card("", false);
+    let price = row(&ships, "Buy for, aUEC");
+    assert_eq!(price.values, ["", "2,010,960"]);
+    assert_eq!((price.tone, price.best), (Tone::Price, None));
+    assert_eq!(row(&ships, "Crew").best, None);
+    assert_eq!(row(&ships, "Hull").best, Some(1));
+    assert!(
+        ships.footer.contains("prices from UEX players"),
+        "{ships:?}"
+    );
+}
+
+#[test]
+fn what_was_asked_of_a_thing_decides_its_card() {
+    // The answer names what it is made of: the recipe, and where each of it is mined.
+    let made = "Corundum for the frame, copper wiring and dolivine lenses.";
+    let recipe = subject(&["rifle", "copper_mined"], made).unwrap();
+    let crafted = recipe.card(made, false);
+    assert_eq!(
+        (crafted.kind, crafted.name.as_str()),
+        (CardKind::Recipe, "Model-K2 Rifle")
+    );
+    let wiring = row(&crafted, "Wiring");
+    assert_eq!(wiring.value, "Copper");
+    assert_eq!(
+        wiring.detail,
+        "Quality 501 to 1,000. Ship mined on Ignis, Hurston, Pyro I"
+    );
+    assert_eq!(row(&crafted, "Lenses").value, "Dolivine");
+    assert_eq!(row(&crafted, "Fire rate").to, "627");
+    let wants = recipe.wants();
+    let ores: Vec<&str> = wants
+        .iter()
+        .filter_map(|want| want.1["ore"].as_str())
+        .collect();
+    assert_eq!(ores, ["Corundum", "Dolivine"], "copper is known");
+    assert!(wants.iter().all(|want| want.0 == "where_mined"));
+    // Its numbers, when the answer is about those.
+    assert_eq!(card(&["rifle"], "154.").kind, CardKind::Weapon);
+
+    // Only where it is looted was looked up: the boxes, best odds first.
+    let loot = card(&["rifle_loot"], "");
+    assert_eq!(loot.kind, CardKind::Loot);
+    let boxes = &loot.rows[0];
+    assert_eq!(
+        (boxes.label.as_str(), boxes.value.as_str()),
+        ("Medium weapon boxes", "about 3.6%")
+    );
+    assert!(boxes.detail.starts_with("ASD Delving, Kaboos"), "{boxes:?}");
+    assert!(has(&loot, "Weapon rack") && loot.figures.is_empty());
+    assert_eq!(card(&["rifle", "rifle_loot"], "").kind, CardKind::Weapon);
+}
+
+#[test]
+fn a_terminal_has_what_it_pays_and_asks() {
+    let subject = subject(&["terminal_prices"], "").unwrap();
+    let card = subject.card("", false);
+    assert_eq!(
+        (card.kind, card.name.as_str()),
+        (CardKind::Terminal, "Admin, ARC-L1")
+    );
+    assert_eq!(card.columns, ["You get", "You pay"]);
+    assert_eq!(card.aside, "ArcCorp, Stanton");
+    assert_eq!(row(&card, "Dolivine").values, ["150,000", ""]);
+    assert_eq!(row(&card, "Waste").values, ["", "229"]);
+    assert_eq!(
+        card.rows.len(),
+        12,
+        "what it sells is kept when the rest does not fit"
+    );
+    assert_eq!(card.rows.last().unwrap().group, "prices");
+    assert!(
+        card.notes.contains(&"3 more traded here.".to_owned()),
+        "{:?}",
+        card.notes
+    );
+    assert!(card.prices.is_some());
+    // The rest of what it trades is asked for.
+    let wants = subject.wants();
+    assert_eq!(wants[0].0, "uex_commodity_prices");
+    assert_eq!(
+        wants[0].1,
+        json!({"terminal": "Admin - ARC-L1", "limit": 50})
+    );
+    // A commodity's prices are still a commodity's card.
+    assert_eq!(
+        self::card(&["commodity_prices"], "").kind,
+        CardKind::Commodity
+    );
+}
+
+#[test]
+fn reputation_has_the_ranks_and_the_estimate_the_answer_read_off_the_screen() {
+    let said = "Your Mercenary Guild rep is about 1,650, only just past the 1,550 that \
+                Contractor starts at. The screen shows no number, so I estimated it.";
+    let card = card(&["reputation"], said);
+    assert_eq!(
+        (card.kind, card.name.as_str()),
+        (CardKind::Reputation, "Mercenary Guild")
+    );
+    let figure = |at: usize| {
+        (
+            card.figures[at].value.as_str(),
+            card.figures[at].label.as_str(),
+        )
+    };
+    assert_eq!(figure(0), ("1,650", "your rep, est."));
+    assert_eq!(figure(1), ("950", "to Sr. Contractor"));
+    assert!(card.figures[0].estimated);
+    assert!(card.notes[0].contains("read off the screen"));
+    let rank = row(&card, "Contractor");
+    assert_eq!((rank.value.as_str(), rank.tone), ("1,550", Tone::Better));
+    assert_eq!(row(&card, "Sr. Contractor").tone, Tone::Plain);
+    assert_eq!(row(&card, "Per contract").value, "50 to 400");
+    assert_eq!(row(&card, "Contracts to go").value, "3 to 19");
+    assert!(card.rows.iter().all(|row| !row.label.contains('_')));
+
+    // Without a rank in the answer it is the ladder, and no number is taken from it.
+    let ladder = self::card(&["reputation"], "It takes 2,000.");
+    assert!(ladder.figures.is_empty() && ladder.notes.is_empty());
+    assert_eq!(ladder.rows[0].label, "Applicant");
+    // A rank and no number of the player's: what the next one takes.
+    let next = self::card(&["reputation"], "You are a Sr. Contractor.");
+    assert_eq!(next.figures.len(), 1);
+    assert_eq!(next.figures[0].label, "for Veteran Contractor");
+    assert_eq!(row(&next, "Sr. Contractor").tone, Tone::Better);
 }
 
 #[test]

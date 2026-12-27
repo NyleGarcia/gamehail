@@ -58,6 +58,11 @@ table { width: 100%; border-collapse: collapse; }
 td, th { padding: .08rem 0 .08rem .7rem; text-align: right; font-weight: 400; vertical-align: top; }
 td:first-child, th:first-child { padding-left: 0; text-align: left; color: var(--quiet); }
 th { vertical-align: bottom; color: var(--text); font-weight: 600; font-size: .9rem; }
+/* The best of a line stands out, and the others stand back. */
+.best { font-weight: 700; } td.rest { color: var(--quiet); }
+tr.next td { border-top: 1px solid var(--line); }
+tr.next td, tr:has(+ tr.next) td { padding-top: .6rem; }
+tr:has(+ tr.next) td { padding-top: .08rem; padding-bottom: .6rem; }
 .foot { color: var(--quiet); font-size: .8rem; }
 /* theme=off: only the text, with an edge that holds on any background. */
 .plain { --quiet: #eef3fb; font-weight: 600; -webkit-text-stroke: .2em #05080f; paint-order: stroke fill; }
@@ -105,7 +110,8 @@ th { vertical-align: bottom; color: var(--text); font-weight: 600; font-size: .9
     box.style.setProperty("--tier", `var(--${tier})`);
     box.style.setProperty("--name", tier === "accent" ? "var(--text)" : `var(--${tier})`);
     const columns = list(card.columns).map(text);
-    box.classList.toggle("wide", columns.length > 2);
+    const crafted = list(card.rows).some((row) => list(row && row.to_values).some(text));
+    box.classList.toggle("wide", columns.length > 2 || crafted);
     parts.push(make("h1", "", text(card.name)));
     const subtitle = text(card.subtitle), aside = text(card.aside);
     const rarity = tier === "accent" ? "" : tier[0].toUpperCase() + tier.slice(1);
@@ -138,9 +144,20 @@ th { vertical-align: bottom; color: var(--text); font-weight: 600; font-size: .9
       parts.push(make("hr"));
       const table = make("table", "", make("tr", "", make("th"),
         ...columns.map((name) => make("th", "", name))));
-      for (const row of list(card.rows))
-        table.append(make("tr", "", make("td", "", text(row.label)),
-          ...columns.map((_, i) => make("td", "", text(list(row.values)[i]) || "–"))));
+      let group = null;
+      for (const row of list(card.rows)) {
+        const next = group !== null && row.group !== group;
+        group = row.group;
+        const led = Number.isInteger(row.best);
+        const cell = (i) => {
+          const to = text(list(row.to_values)[i]);
+          const stands = led ? (row.best === i ? " best" : " rest") : "";
+          return make("td", (tone(row.tone) + stands).trim(), text(list(row.values)[i]) || "–",
+            to && make("span", "better" + (row.best_to === i ? " best" : ""), " → " + to));
+        };
+        table.append(make("tr", next ? "next" : "", make("td", "", text(row.label)),
+          ...columns.map((_, i) => cell(i))));
+      }
       parts.push(table);
     } else {
       let group = null;

@@ -42,6 +42,13 @@ Where the server has them: contract (what a mission needs and gives, its rank an
 reputation (ranks of a faction), reward_pools (which missions give a blueprint, and the
 odds), scan_signature (a mining scanner number), travel (quantum time between places),
 planet (what a body has), refine, law, cargo.
+What one terminal buys and sells: uex_commodity_prices with `terminal` instead of a commodity.
+Asked how much reputation the pilot has, with the reputation screen in view: reputation for
+the faction, then name the rank they hold and give one number as your estimate, read from
+how full that rank's bar is.
+Two or three things against each other: compare. When crafted or max craft numbers are
+asked for too, item on each of them instead, since only item has `crafted`; name each one
+in the answer.
 "Max craft" stats are item's `crafted` stats at q1000; say "estimated" when that row has
 estimated true. For armour, damageTaken is the share let through, so lower is better.
 Skip ~mission(...) tokens in titles, or say "a target".

@@ -145,7 +145,9 @@ class _Pen:
         elif layout.lineCount() > 1:
             # Lines of about one length, not a last one of a single word: the narrowest
             # width that takes no more lines.
-            low, high, count = width / 2, width, layout.lineCount()
+            # Never narrower than its longest word, which would be broken in two.
+            word = max(self.advance(base, word) for word in text.split())
+            low, high, count = max(width / 2, min(word, width)), width, layout.lineCount()
             while high - low > 2:
                 middle = (low + high) / 2
                 if self._broken(text, parts, base, middle, align).lineCount() > count:
@@ -329,38 +331,70 @@ def _rows(pen: _Pen, rows: list[dict], figures: bool) -> None:
         pen.y += max(left, right) + 0.12 * pen.size
 
 
+def _index(value) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _at(values, index: int) -> str:
+    return _text(values[index]) if isinstance(values, list) and index < len(values) else ""
+
+
+def _wide(card: dict) -> bool:
+    """Three things side by side, or two with what crafting makes of them."""
+    crafted = any(_at(row.get("to_values"), i) for row in _dicts(card.get("rows"))
+                  for i in range(len(row.get("to_values") or [])))
+    return len(card.get("columns") or []) > 2 or crafted
+
+
 def _table(pen: _Pen, columns: list[str], rows: list[dict]) -> None:
-    plain, head = pen.font(), pen.font(0.9, DEMI)
-    cells = [[_text(value) or "–" for value in (row.get("values") or [])[:len(columns)]]
-             for row in rows]
-    cells = [line + ["–"] * (len(columns) - len(line)) for line in cells]
+    plain, bold, head = pen.font(), pen.font(1.0, BOLD), pen.font(0.9, DEMI)
+
+    def cell(row: dict, index: int) -> list[tuple]:
+        """A value, and what crafting makes of it. The best of a line stands out, and the
+        others stand back."""
+        best, colour = _index(row.get("best")), TONES.get(_text(row.get("tone")), theme.TEXT)
+        if best is not None and best != index:
+            colour = theme.QUIET
+        parts = [(_at(row.get("values"), index) or "–", bold if best == index else plain, colour)]
+        if to := _at(row.get("to_values"), index):
+            crafted = bold if _index(row.get("best_to")) == index else plain
+            parts.append((" → " + to, crafted, theme.GREEN))
+        return parts
+
+    cells = [[cell(row, index) for index in range(len(columns))] for row in rows]
     labels = min(max(pen.advance(plain, _text(row.get("label"))) for row in rows),
                  int(LABEL_SHARE * pen.inner))
     gap = CELL_GAP * pen.size
     room = pen.inner - labels - gap * len(columns)
-    wants = [max(pen.advance(head, name), *(pen.advance(plain, line[i]) for line in cells))
+    wants = [max(pen.advance(head, name),
+                 *(sum(pen.advance(font, text) for text, font, _ in line[i]) for line in cells))
              for i, name in enumerate(columns)]
     widths = _share(room, wants)
     # Room to spare goes to each column in proportion, as in an HTML table.
     stretch = max(1.0, pen.inner / (labels + sum(widths) + gap * len(widths)))
     widths = [stretch * (width + gap) - gap for width in widths]
 
-    def line(texts: list[str], font: QtGui.QFont, label: str) -> None:
+    def line(texts: list[list[tuple]], heading: bool, label: str) -> None:
         x = pen.left + pen.inner - sum(widths) - gap * (len(widths) - 1)
         first, heights = len(pen.picture.texts), []
-        for text, width in zip(texts, widths):
-            heights.append(pen.put([(text, font, theme.TEXT)], x, pen.y, width, align=RIGHT))
+        for parts, width in zip(texts, widths):
+            heights.append(pen.put(parts, x, pen.y, width, align=RIGHT))
             x += width + gap
         tall = max(heights)
-        if font is head:  # one of a single line stands level with the end of a longer one
+        if heading:  # one of a single line stands level with the end of a longer one
             for (_layout, at), height in zip(pen.picture.texts[first:], heights):
                 at.setY(at.y() + tall - height)
         pen.y += max(tall, pen.put([(label, plain, theme.QUIET)], pen.left, pen.y, labels))
         pen.y += 0.16 * pen.size
 
-    line([name or " " for name in columns], head, "")
+    line([[(name or " ", head, theme.TEXT)] for name in columns], True, "")
+    group = None
     for row, values in zip(rows, cells):
-        line(values, plain, _text(row.get("label")))
+        now = _text(row.get("group"))
+        if group is not None and now != group:
+            pen.rule()
+        group = now
+        line(values, False, _text(row.get("label")))
 
 
 def _share(room: float, wants: list[int]) -> list[float]:
@@ -476,7 +510,7 @@ class InfoCard(QtWidgets.QWidget):
     def _stand_alone(self, card: dict, size: int) -> None:
         screen = self.screen() or QtGui.QGuiApplication.primaryScreen()
         tall = min(OWN_HEIGHT * size, screen.availableGeometry().height())
-        wide = len(card.get("columns") or []) > 2
+        wide = _wide(card)
         if not self._lay_out(card, size, (WIDE if wide else WIDTH) * size, tall):
             self.hide()
             return
@@ -547,7 +581,7 @@ class InfoCard(QtWidgets.QWidget):
         if self._own:
             self._stand_alone(card, size)
             return
-        wide = len(card.get("columns") or []) > 2
+        wide = _wide(card)
         width = min((WIDE if wide else WIDTH) * size, self.box.width())
         if QtGui.QGuiApplication.platformName().startswith("wayland"):
             self._ask_for_place(card, size, width, again)

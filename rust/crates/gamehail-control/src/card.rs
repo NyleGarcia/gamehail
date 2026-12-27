@@ -30,6 +30,14 @@ pub enum CardKind {
     Scan,
     /// Several things side by side: [`Card::columns`] is not empty.
     Comparison,
+    /// What a thing is crafted from, slot by slot.
+    Recipe,
+    /// The boxes and places a thing is looted from.
+    Loot,
+    /// What one trade terminal pays and asks; [`Card::columns`] is not empty.
+    Terminal,
+    /// A faction's ranks, and where the player stands when the answer says.
+    Reputation,
     /// Anything else with a name.
     #[default]
     #[serde(other)]
@@ -85,6 +93,14 @@ pub struct Row {
     pub tone: Tone,
     /// In a comparison, one value per column, `""` where one has none, and `value` is empty.
     pub values: Vec<String>,
+    /// In a comparison, what crafting makes of each of `values`, as `to`; `""` for nothing,
+    /// and empty when crafting changes none of them.
+    pub to_values: Vec<String>,
+    /// In a comparison, the column whose one of `values` is the best; `None` when none is,
+    /// or when there is no telling which way is better.
+    pub best: Option<usize>,
+    /// The same once each is crafted from the best materials.
+    pub best_to: Option<usize>,
 }
 
 /// Where the card's prices are from.

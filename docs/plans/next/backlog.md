@@ -1,7 +1,7 @@
 ---
 title: Next
 tags: [plans]
-updated: 2026-09-05
+updated: 2026-12-26
 ---
 
 # Next
@@ -26,6 +26,11 @@ updated: 2026-09-05
 
 Builds on the info cards ([cards](../../cards.md)): in the game and as OBS sources.
 
+- Done 2026-12-26: comparisons with crafted values, best of each line and prices; recipe,
+  loot, terminal and reputation cards
+- Still open from the same round: shop stock at a place (`where_to_buy` with `place`),
+  which missions drop a blueprint (`reward_pools`), travel time (`travel`), crimes (`law`),
+  top N of a kind by a stat (needs a filter on the server)
 - Signature sheet: every ore's scanner number for 1 to 4 rocks, pinnable
 - Ore card: add break difficulty (resistance, instability, optimal window) from the
   `mining` dataset's `mineableElements`

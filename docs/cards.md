@@ -1,7 +1,7 @@
 ---
 title: Info cards and OBS pages
 tags: [ui, obs, protocol]
-updated: 2026-12-25
+updated: 2026-12-26
 ---
 
 # Info cards and OBS pages
@@ -138,9 +138,11 @@ The types are in `rust/crates/gamehail-control/src/card.rs`.
   "columns": [],
   "rows": [
     {"group": "stats", "label": "Fire rate", "value": "560", "to": "627 rpm",
-     "estimated": false, "detail": "", "tone": "plain", "values": []},
+     "estimated": false, "detail": "", "tone": "plain", "values": [], "to_values": [],
+     "best": null, "best_to": null},
     {"group": "prices", "label": "Buy for", "value": "5,409 aUEC", "to": "",
-     "estimated": false, "detail": "Cubby Area 18, Stanton", "tone": "price", "values": []}],
+     "estimated": false, "detail": "Cubby Area 18, Stanton", "tone": "price", "values": [],
+     "to_values": [], "best": null, "best_to": null}],
   "notes": [], "build": "5.0.205",
   "prices": {"source": "UEX players", "updated": "2026-12-19", "stale": false},
   "footer": "Game data 5.0.205, prices from UEX players, 19 Dec", "partial": false
@@ -149,16 +151,59 @@ The types are in `rust/crates/gamehail-control/src/card.rs`.
 
 | key | |
 |---|---|
-| `kind` | `weapon`, `ship_weapon`, `armor`, `ship`, `component`, `ore`, `plant`, `commodity`, `mission`, `trade_route`, `scan`, `comparison`, `item` |
+| `kind` | `weapon`, `ship_weapon`, `armor`, `ship`, `component`, `ore`, `plant`, `commodity`, `mission`, `trade_route`, `scan`, `comparison`, `recipe`, `loot`, `terminal`, `reputation`, `item` |
 | `tier` | `common`, `uncommon`, `rare`, `epic`, `legendary` or `""`: the colour of the name. Also write it out: on the right of the subtitle, or below it when `aside` is there |
 | `nearest_to` | the name asked for, when the data only had something close. Must be shown: "Nearest match for “…”" |
 | `figures` | at most two headline numbers, side by side with the label after the number. One with a `detail` has a line to itself: label left, number right, detail under it |
 | `rows` | at most 12. Draw a line where `group` (`stats`, `sources`, `prices`) changes. `to` is what crafting from the best materials makes of `value`: "560 → 627 rpm". `detail` is small print under the value |
-| `columns` | not empty in a comparison: the names, at most three. Each row then has one of `values` per column, `""` for none |
+| `columns` | not empty in a comparison: the names, at most three. Also for a `terminal`: "You get" and "You pay". Each row then has one of `values` per column, `""` for none |
+| `to_values` | in a comparison, what crafting makes of each of `values`, drawn as `to` is: "176 → 212". `""` for a column it does not change, empty when it changes none. The card is then as wide as one of three columns |
+| `best`, `best_to` | in a comparison, the column whose value is the best, and the one whose crafted value is; `null` when two share it or neither way is better (crew, mass). Draw the best bold and the other values of that line quiet; `tone` still gives the colour |
 | `tone` | `better` green, `price` amber, `old` red: a price too old to rely on. The words say it too |
 | `estimated` | the number rests on a rule the game data does not confirm; `to` begins with `~`, a figure's label says "est.", and a note explains |
 | `prices` | `null` without prices; `updated` is the day of the oldest one shown |
 | `footer` | `build` and `prices` as a sentence |
+
+## Comparisons
+
+"Compare the Gladius and the Cutlass Black", "Skarnov or CQ7, stock and max crafted": a card
+with a column for each, at most three.
+
+- It comes from a `compare` lookup, or from two or more `item` lookups of one sort (two
+  rifles, two ships, two shields) that the answer each names. A thing looked up and not
+  named in the answer is not compared.
+- The numbers are `compare`'s. `item` on each adds what crafting from the best materials
+  makes of them, and where `compare` was not asked, the numbers too; `where_to_buy` on each
+  adds the cheapest price that is not old, as "Buy for, aUEC"; an old one, when there is no
+  other, has a `*` and a note. What the answer did not look
+  up the card does, as below.
+- The best of each line is bold. More is better, except for spool-up time, damage taken,
+  the coldest temperature and the price; crew and mass have no best.
+
+## What the card is about
+
+One thing can have several cards. Which one is up depends on what was looked up and on what
+the answer names, never on a number in it (but see reputation).
+
+| card | when | has |
+|---|---|---|
+| the thing itself (`weapon`, `ship`, ...) | otherwise | its numbers, where it is had, what it costs |
+| `recipe` | the answer names a material of its blueprint | each slot with its material, what that changes, the quality it comes in and where it is mined; what the best materials make of its numbers; who gives the blueprint |
+| `loot` | `where_found` was looked up and `item` was not | the boxes and racks it is in, best odds first, with the places that have them. Places with the same box at the same odds are one line |
+| `terminal` | `uex_commodity_prices` with a terminal | what it pays ("You get") and asks ("You pay") per SCU, highest first; a `*` and a note on an old price |
+| `reputation` | `reputation` | the ranks with the reputation each starts at, the one the answer names in green as "Your rank", what a contract gives |
+
+A recipe looks up where its materials are mined, and a terminal the rest of what it trades,
+as below.
+
+### The reputation estimate
+
+The game data has the ranks, not the player's standing. Asked with the reputation screen in
+view, the model reads the bar and says a number. When the answer names a rank and has exactly
+one number between where that rank starts and where the next one does, the card shows it as
+"your rep, est.", with what is missing to the next rank and how many contracts that is. It is
+the one value on any card that is the model's: `estimated` is true, and a note says it was
+read off the screen.
 
 ## Where it comes from
 

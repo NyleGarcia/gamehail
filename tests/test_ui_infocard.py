@@ -51,6 +51,15 @@ ORE = {**RIFLE, "id": "ore", "name": "Quantainium", "tier": "legendary", "aside"
        "figures": [figure("170,000", "Sells for", detail="aUEC at TDD", tone="price")]}
 VERSUS = {**RIFLE, "id": "a b", "name": "A vs B", "tier": "", "figures": [],
           "columns": ["A", "B"], "rows": [row("DPS", "", values=["1", ""])]}
+CRAFTED = {**VERSUS, "id": "p8 k2", "name": "P8-AR Rifle vs Model-K2 Rifle",
+           "columns": ["P8-AR Rifle", "Model-K2 Rifle"],
+           "rows": [row("DPS", "", values=["176", "154"], to_values=["202", "185"], best=0,
+                        best_to=0),
+                    row("Damage per shot", "", values=["45", "16.5"], to_values=["", "~17.7"],
+                        best=0, best_to=None),
+                    row("Mass, kg", "", values=["2.4", "3.2"], to_values=[], best=None),
+                    row("Buy for, aUEC", "", "prices", values=["", "5,409*"], tone="price",
+                        best=None)]}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -287,6 +296,27 @@ def test_everything_on_the_card_is_on_the_picture():
     assert compose(VERSUS).words()[2:7] == ["Size 2", "A", "B", "1", "–"]
 
 
+def test_things_compared_show_what_crafting_makes_of_each_and_which_is_best():
+    picture = compose(CRAFTED, width=infocard.WIDE * 15)
+    words = picture.words()
+    for text in ("176 → 202", "154 → 185", "45", "16.5 → ~17.7", "2.4", "–", "5,409*"):
+        assert text in words
+
+    def runs(text):
+        layout = next(layout for layout, _ in picture.texts if layout.text() == text)
+        return [(run.format.font().bold(), run.format.foreground().color().name())
+                for run in layout.formats()]
+
+    # The best stands out and the other stands back; what is crafted is green.
+    assert runs("176 → 202") == [(True, theme.TEXT), (True, theme.GREEN)]
+    assert runs("154 → 185") == [(False, theme.QUIET), (False, theme.GREEN)]
+    assert runs("2.4") == [(False, theme.TEXT)]
+    assert runs("5,409*") == [(False, theme.AMBER)]
+    # Two with crafting take the room of three.
+    assert infocard._wide(CRAFTED) and not infocard._wide(VERSUS)
+    assert infocard._wide({**VERSUS, "columns": ["A", "B", "C"]})
+
+
 def test_a_long_card_loses_lines_evenly_and_says_so():
     whole = compose(RIFLE)
     last = whole
@@ -306,7 +336,7 @@ def test_a_long_card_loses_lines_evenly_and_says_so():
 
 
 @pytest.mark.parametrize("size", [11, 15, 26, 40])
-@pytest.mark.parametrize("card", [RIFLE, ORE, VERSUS, {
+@pytest.mark.parametrize("card", [RIFLE, ORE, VERSUS, CRAFTED, {
     **RIFLE, "name": "Extraordinarily " * 9, "aside": "Manufacturer of things " * 4,
     "figures": [figure("1,234,567,890", "a long label for it"),
                 figure("9,876,543,210", "another one", tone="better")],
