@@ -1076,6 +1076,70 @@ fn a_commodity_has_what_its_price_has_been_where_the_server_says() {
 }
 
 #[test]
+fn an_ores_rock_signature_alone_is_a_card_with_what_its_clusters_read() {
+    let said = "Quantainium rocks scan at 3170.";
+    let card = card(&["ore_signatures"], said);
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.subtitle.as_str()),
+        (
+            CardKind::Scan,
+            "Quantainium (Raw)",
+            "Rock signature, ship mining"
+        )
+    );
+    assert_eq!(card.tier.to_lowercase(), "legendary");
+    assert_eq!(
+        (
+            card.figures[0].value.as_str(),
+            card.figures[0].detail.as_str()
+        ),
+        ("3,170", "one rock")
+    );
+    assert_eq!(
+        values(&card),
+        [
+            ("2 rocks", "6,340", ""),
+            ("3 rocks", "9,510", ""),
+            ("4 rocks", "12,680", ""),
+            ("5 rocks", "15,850", ""),
+            ("6 rocks", "19,020", ""),
+            ("Can hold", "Quantainium, Beryl", ""),
+        ]
+    );
+    assert!(subject_of(&["ore_signatures"], said).wants().is_empty());
+
+    // Several rocks, or the whole table: a line each, with its clusters beside it.
+    let mut table = call("ore_signatures");
+    let mut data: Value = serde_json::from_str(&table.result).unwrap();
+    let gold = json!({"signature": 3585, "kind": "ship", "names": ["Gold (Ore)"]});
+    data["signatures"].as_array_mut().unwrap().push(gold);
+    (table.args, table.result) = (json!({}), data.to_string());
+    let all = Subject::find(&[table], "", true, None).expect("a subject");
+    let all = all.card("", false);
+    assert_eq!(all.name, "Rock signatures");
+    assert_eq!(
+        values(&all),
+        [
+            (
+                "Quantainium (Raw)",
+                "3,170",
+                "Clusters: 6,340, 9,510, 12,680"
+            ),
+            ("Gold (Ore)", "3,585", "Clusters: 7,170, 10,755, 14,340"),
+        ]
+    );
+
+    // With the ore looked up too it is a line of the ore's card, as before.
+    let ore = self::card(&["ore_mined", "ore_prices", "ore_signatures"], "");
+    assert_eq!(ore.kind, CardKind::Ore);
+    let scanner = row(&ore, "Scanner");
+    assert_eq!(
+        (scanner.value.as_str(), scanner.detail.as_str()),
+        ("3,170 for each rock", "Clusters: 6,340, 9,510, 12,680")
+    );
+}
+
+#[test]
 fn the_ship_asked_about_stays_for_the_next_route_and_a_route_for_the_next_ship() {
     let find = |names: &[&str], before: Option<&Subject>| {
         let calls: Vec<ToolCall> = names.iter().map(|name| call(name)).collect();

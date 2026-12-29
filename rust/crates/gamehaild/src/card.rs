@@ -57,6 +57,8 @@ pub enum Fact {
     Signatures,
     /// `scan_signature` with a number.
     Scan,
+    /// `scan_signature` without one, asked for on its own: the table as a card.
+    Rocks,
     Routes,
     /// `contract`: what it needs and gives.
     Contract,
@@ -333,6 +335,16 @@ fn lookup(call: &ToolCall) -> Option<Lookup> {
             // It has no name of its own for the ore, only for the rocks.
             (found.certain, found.lists) = (false, false);
             findings.push(found);
+            // Asked for on its own, the table is a card: each rock and its clusters.
+            if !dicts(&data["signatures"]).is_empty() {
+                let asked = text(&args["ore"]);
+                let (key, name) = match asked.as_str() {
+                    "" => ("rocks".to_owned(), "Rock signatures".to_owned()),
+                    ore => (format!("rocks {}", fold(ore)), ore.to_owned()),
+                };
+                let table = data["signatures"].clone();
+                findings.push(named(Class::Scan, key, name, Fact::Rocks, table));
+            }
         }
         "uex_trade_routes" => {
             // With what was to be spent: a run is no larger than that buys.
@@ -1049,6 +1061,15 @@ impl Subject {
         let all: Vec<&Finding> = all
             .into_iter()
             .filter(|f| !routed || !(f.fact == Fact::Hold || (held && f.fact == Fact::Trip)))
+            .collect();
+        // The table of rock signatures is a card only when nothing else was looked up: with
+        // an ore it is a line of the ore's card.
+        let alone = all
+            .iter()
+            .all(|f| matches!(f.fact, Fact::Rocks | Fact::Signatures));
+        let all: Vec<&Finding> = all
+            .into_iter()
+            .filter(|f| alone || f.fact != Fact::Rocks)
             .collect();
         // Nor are the prices of what is run, looked up with it: they are the run's range.
         let run: Vec<String> = all
@@ -1895,6 +1916,9 @@ fn capital(word: &str) -> String {
 
 // -- the cards -------------------------------------------------------------------------
 
+/// The most rocks of a cluster a rock's card spells out.
+const CLUSTER: u32 = 6;
+
 /// Where one price is had.
 #[derive(Default)]
 struct Offer {
@@ -2657,14 +2681,24 @@ impl Draft {
                 n == wanted || n == format!("{wanted} raw") || n == format!("{wanted} ore")
             })
         });
-        let readings = rocks.filter_map(|rock| number(&rock["signature"])).map(num);
-        let readings = names(readings, 3);
+        let each: Vec<f64> = rocks
+            .filter_map(|rock| number(&rock["signature"]))
+            .collect();
+        let readings = names(each.iter().copied().map(num), 3);
         if !readings.is_empty() {
+            // One rock's number, and what clusters of it read.
+            let clusters = match each[..] {
+                [one] => {
+                    let sums: Vec<String> = (2..=4).map(|n| num(one * f64::from(n))).collect();
+                    format!("Clusters: {}", sums.join(", "))
+                }
+                _ => String::new(),
+            };
             self.row(
                 SOURCES,
                 "Scanner",
                 format!("{readings} for each rock"),
-                String::new(),
+                clusters,
             );
         }
     }
@@ -3286,7 +3320,62 @@ impl Draft {
         }
     }
 
+    /// The signatures of rocks, each with what a cluster of them reads.
+    fn rocks(&mut self, s: &Subject) {
+        let rocks = dicts(s.fact(Fact::Rocks));
+        let rock = |m: &Value| names(m["names"].as_array().into_iter().flatten().map(text), 2);
+        let cluster = |each: f64, count: u32| num(each * f64::from(count));
+        if let [only] = rocks[..]
+            && let Some(each) = number(&only["signature"])
+        {
+            self.card.name = clean(&rock(only));
+            self.card.tier = tier(&text(&only["tier"]));
+            let how = match text(&only["kind"]) {
+                kind if kind.is_empty() => String::new(),
+                kind => format!("{kind} mining"),
+            };
+            self.describe(&["rock signature".to_owned(), how], String::new());
+            self.card.figures.push(Figure {
+                value: num(each),
+                label: "Signature".to_owned(),
+                detail: "one rock".to_owned(),
+                ..Figure::default()
+            });
+            for count in 2..=CLUSTER {
+                self.row(
+                    STATS,
+                    &format!("{count} rocks"),
+                    cluster(each, count),
+                    String::new(),
+                );
+            }
+            let holds = only["holds"].as_array().into_iter().flatten().map(text);
+            self.row(SOURCES, "Can hold", clean(&names(holds, 4)), String::new());
+            return;
+        }
+        self.describe(&["rock signatures".to_owned()], "One rock".to_owned());
+        const SHOWN: usize = 12;
+        for found in rocks.iter().take(SHOWN) {
+            let Some(each) = number(&found["signature"]) else {
+                continue;
+            };
+            let more: Vec<String> = (2..=4).map(|count| cluster(each, count)).collect();
+            let detail = format!("Clusters: {}", more.join(", "));
+            self.row(STATS, &clean(&rock(found)), num(each), detail);
+        }
+        if rocks.len() > SHOWN {
+            let note = format!("{} more rocks.", rocks.len() - SHOWN);
+            self.card.notes.push(note);
+        }
+        self.card
+            .notes
+            .push("A cluster reads the sum: 2, 3 and 4 rocks beside each.".to_owned());
+    }
+
     fn scan(&mut self, s: &Subject) {
+        if s.facts.contains_key(&Fact::Rocks) {
+            return self.rocks(s);
+        }
         let scan = s.fact(Fact::Scan);
         let matches = dicts(&scan["matches"]);
         let rock = |m: &Value| names(m["names"].as_array().into_iter().flatten().map(text), 2);

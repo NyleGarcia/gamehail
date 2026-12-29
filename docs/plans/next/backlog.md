@@ -31,7 +31,9 @@ Builds on the info cards ([cards](../../cards.md)): in the game and as OBS sourc
 - Still open from the same round: shop stock at a place (`where_to_buy` with `place`),
   which missions drop a blueprint (`reward_pools`), travel time (`travel`), crimes (`law`),
   top N of a kind by a stat (needs a filter on the server)
-- Signature sheet: every ore's scanner number for 1 to 4 rocks, pinnable
+- Done 2026-12-28: a rock's signature asked for by ore is a card of its own, with what 2 to
+  6 rocks read; several rocks or the whole table are a line each with 2 to 4
+- Signature sheet: still open is pinning it
 - Ore card: add break difficulty (resistance, instability, optimal window) from the
   `mining` dataset's `mineableElements`
 - Refining methods, ranked by yield, cost and speed (`refine`)
