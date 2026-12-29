@@ -46,6 +46,12 @@ What one terminal buys and sells: uex_commodity_prices with `terminal` instead o
 What the shops at a place sell: where_to_buy with `place` and no `item`.
 How long a quantum trip takes: travel with the pilot's `ship` (or a `drive`); to compare
 drives, one travel call per drive.
+What a ship holds: cargo with `ship`. Which ships hold so much: cargo with `min_scu`.
+A trade run with the pilot's ship: cargo with that `ship`, then uex_trade_routes. One load is
+the smallest of the hold, scu_origin and scu_destination; the profit is that load times
+price_destination minus price_origin. Say the profit of one load and both ends, as "up to":
+the last price reported is seldom the one paid. When a route has load.profitMean, say that
+one instead, as "about".
 A crime's fine, CrimeStat or whether it is a felony: law with `crime`.
 What terminals a place has, or where to refine: uex_terminals with the place as `query` (and
 a `type` such as refinery).

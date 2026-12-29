@@ -28,6 +28,12 @@ pub enum CardKind {
     /// A contract that takes things for things, as Wikelo's: what to bring, and what it gives.
     Trade,
     TradeRoute,
+    /// A trade route run with one ship: what a load of its hold makes.
+    TradeRun,
+    /// What a ship holds: its SCU, grid by grid.
+    Cargo,
+    /// The ships that hold at least so much cargo, largest first.
+    CargoShips,
     /// The number a mining scanner shows.
     Scan,
     /// Several things side by side: [`Card::columns`] is not empty.

@@ -1,0 +1,94 @@
+{
+ "tool": "uex_commodity_prices",
+ "args": {
+  "commodity": "Carbon",
+  "limit": 50
+ },
+ "result": {
+  "for": "Carbon",
+  "prices": {
+   "total": 5,
+   "rows": [
+    {
+     "commodity_name": "Carbon",
+     "terminal_name": "Admin - Terra Gateway (Stanton)",
+     "star_system_name": "Stanton",
+     "scu_buy": 0,
+     "scu_sell_stock": 999,
+     "scu_sell": 6993,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798384614,
+     "price_sell": 430,
+     "price_sell_min": 330,
+     "price_sell_avg": 372,
+     "price_sell_max": 430
+    },
+    {
+     "commodity_name": "Carbon",
+     "terminal_name": "Admin - Port Tressler",
+     "star_system_name": "Stanton",
+     "scu_buy": 0,
+     "scu_sell_stock": 1096,
+     "scu_sell": 0,
+     "status_buy": 0,
+     "status_sell": 1,
+     "date_modified": 1798384614,
+     "planet_name": "MicroTech",
+     "price_sell": 380,
+     "price_sell_min": 350,
+     "price_sell_avg": 366,
+     "price_sell_max": 380
+    },
+    {
+     "commodity_name": "Carbon",
+     "terminal_name": "Admin - Checkmate",
+     "star_system_name": "Pyro",
+     "scu_buy": 24000,
+     "scu_sell_stock": 0,
+     "scu_sell": 0,
+     "status_buy": 7,
+     "status_sell": 0,
+     "date_modified": 1798384614,
+     "price_buy": 235,
+     "price_buy_min": 235,
+     "price_buy_avg": 235,
+     "price_buy_max": 235
+    },
+    {
+     "commodity_name": "Carbon",
+     "terminal_name": "Admin - Baijini Point",
+     "star_system_name": "Stanton",
+     "scu_buy": 24000,
+     "scu_sell_stock": 0,
+     "scu_sell": 0,
+     "status_buy": 7,
+     "status_sell": 0,
+     "date_modified": 1798384614,
+     "planet_name": "ArcCorp",
+     "price_buy": 283,
+     "price_buy_min": 270,
+     "price_buy_avg": 281,
+     "price_buy_max": 290
+    },
+    {
+     "commodity_name": "Carbon",
+     "terminal_name": "Admin - Everus Harbor",
+     "star_system_name": "Stanton",
+     "scu_buy": 17876,
+     "scu_sell_stock": 0,
+     "scu_sell": 0,
+     "status_buy": 5,
+     "status_sell": 0,
+     "date_modified": 1798384614,
+     "planet_name": "Hurston",
+     "price_buy": 269,
+     "price_buy_min": 250,
+     "price_buy_avg": 272,
+     "price_buy_max": 300
+    }
+   ]
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

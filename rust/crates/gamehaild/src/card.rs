@@ -83,6 +83,10 @@ pub enum Fact {
     /// `site` with one match: the site in full, with `source`, `game` and `lootNote` beside it.
     /// One of several matches is [`Fact::Listed`], of the same shape.
     Site,
+    /// `cargo` with a ship: its hold and grids. Of a trade route, the ship of the run.
+    Hold,
+    /// `cargo` without a ship: the ships that hold at least so much.
+    Haulers,
 }
 
 /// Things of different classes are never the same, whatever they are called.
@@ -109,6 +113,8 @@ enum Class {
     Terminals,
     /// A surface site of the Lab's map: a compound, an outpost, a cave.
     Site,
+    /// The ships that hold at least so much cargo.
+    Haulers,
 }
 
 /// What of a thing its card is about.
@@ -124,6 +130,8 @@ enum Focus {
     /// The contracts that give its blueprint: those were looked up, and the thing itself was
     /// not.
     Blueprint,
+    /// What a ship holds: its hold was looked up, and nothing else of it was.
+    Cargo,
 }
 
 /// What a card is about, with everything known of it.
@@ -327,11 +335,59 @@ fn lookup(call: &ToolCall) -> Option<Lookup> {
             findings.push(found);
         }
         "uex_trade_routes" => {
-            let routes = data["routes"].clone();
+            // With what was to be spent: a run is no larger than that buys.
+            let mut routes = data["routes"].clone();
             let names = rows(&routes);
             let name = names.first().map(|r| text(&r["commodity_name"]))?;
             let key = format!("route {}", fold(&text(&args["commodity"])));
+            if routes.is_object() && args["investment"].is_number() {
+                routes["investment"] = args["investment"].clone();
+            }
             findings.push(named(Class::Route, key, name, Fact::Routes, routes));
+            // Sized to a ship by the server: that ship's hold.
+            let hold = &data["hold"];
+            if number(&hold["cargoScu"]).is_some() {
+                let ship = text(&hold["ship"]);
+                findings.push(named(
+                    Class::Thing,
+                    String::new(),
+                    ship,
+                    Fact::Hold,
+                    hold.clone(),
+                ));
+            }
+        }
+        // The ships that hold so much, or one ship's hold. A ship without one has no number.
+        "cargo" if data["ships"].is_object() => {
+            let least = number(&data["minScu"]).unwrap_or(1.0);
+            let name = if least > 1.0 {
+                format!("Ships with {} SCU or more", num(least))
+            } else {
+                "Ships by cargo".to_owned()
+            };
+            let key = format!("haulers {}", num(least));
+            if !rows(&data["ships"]).is_empty() {
+                findings.push(named(
+                    Class::Haulers,
+                    key,
+                    name,
+                    Fact::Haulers,
+                    data.clone(),
+                ));
+            }
+        }
+        "cargo" if data["ship"].is_string() => {
+            let found = named(
+                Class::Thing,
+                String::new(),
+                text(&data["ship"]),
+                Fact::Hold,
+                data.clone(),
+            );
+            findings.push(Finding {
+                nearest_to: text(&data["inexact"]["asked"]),
+                ..found
+            });
         }
         "contract" | "mission" => {
             let contracts = &data["contracts"];
@@ -986,6 +1042,38 @@ impl Subject {
             .into_iter()
             .filter(|f| !bodies.iter().any(|body| terminals_of(body, f)))
             .collect();
+        // A hold looked up with a route is the ship of the run, and the trip its way: no card
+        // beside it.
+        let routed = all.iter().any(|f| f.class == Class::Route);
+        let held = all.iter().any(|f| f.fact == Fact::Hold);
+        let all: Vec<&Finding> = all
+            .into_iter()
+            .filter(|f| !routed || !(f.fact == Fact::Hold || (held && f.fact == Fact::Trip)))
+            .collect();
+        // Nor are the prices of what is run, looked up with it: they are the run's range.
+        let run: Vec<String> = all
+            .iter()
+            .filter(|f| held && f.class == Class::Route)
+            .map(|f| fold(&f.name))
+            .collect();
+        let all: Vec<&Finding> = all
+            .into_iter()
+            .filter(|f| !(f.fact == Fact::Prices && run.contains(&fold(&f.name))))
+            .collect();
+        // A hold alone, with a route's card up: that route, for this ship.
+        let rerun = before
+            .filter(|b| b.class == Class::Route && !all.is_empty())
+            .filter(|_| all.iter().all(|f| f.fact == Fact::Hold))
+            .map(|b| Finding {
+                class: Class::Route,
+                key: b.key.clone(),
+                name: b.name.clone(),
+                nearest_to: String::new(),
+                fact: Fact::Routes,
+                value: b.fact(Fact::Routes).clone(),
+                certain: true,
+                lists: true,
+            });
         // A `compare` lookup is the comparison; the things looked up one by one fill it in.
         let compared = all.iter().rev().find(|f| f.fact == Fact::Compared);
         let (made, real) = match (versus(&all, answer), compared) {
@@ -993,6 +1081,7 @@ impl Subject {
             (made, _) => (made, None),
         };
         let chosen = match (&made, real, recipe_of(&all, answer)) {
+            _ if rerun.is_some() => rerun.as_ref()?,
             (_, Some(real), _) => real,
             (Some(made), _, _) => made,
             (None, None, Some(crafted)) => crafted,
@@ -1017,6 +1106,14 @@ impl Subject {
         });
         let mut subject = known.cloned().unwrap_or(fresh);
         subject.nearest_to.clone_from(&chosen.nearest_to);
+        // The ship whose hold was last asked about is the one the next route is run with.
+        let hold = before.map(|before| before.fact(Fact::Hold));
+        if let Some(hold) = hold.filter(|hold| subject.class == Class::Route && !hold.is_null()) {
+            subject
+                .facts
+                .entry(Fact::Hold)
+                .or_insert_with(|| hold.clone());
+        }
         if let Some(made) = &made {
             subject.compare(&dicts(&made.value["items"]));
         }
@@ -1065,12 +1162,18 @@ impl Subject {
             && !grows
             && !asked(Fact::Shops)
             && !asked(Fact::Vehicle);
+        let only_hold = found
+            .iter()
+            .filter(|f| self.is(f))
+            .all(|f| f.fact == Fact::Hold);
         self.focus = if lists_materials(self.fact(Fact::Item), answer) {
             Focus::Recipe
         } else if has(Fact::Pools) && only_pools {
             Focus::Blueprint
         } else if looted {
             Focus::Loot
+        } else if has(Fact::Hold) && only_hold {
+            Focus::Cargo
         } else {
             Focus::Whole
         };
@@ -1133,7 +1236,12 @@ impl Subject {
         for finding in &lookup.findings {
             // Of several with one name (a contract's variants) the first.
             let about = self.is(finding)
-                || (self.class == Class::Body && terminals_of(&self.name, finding));
+                || (self.class == Class::Body && terminals_of(&self.name, finding))
+                || (self.class == Class::Route && matches!(finding.fact, Fact::Hold | Fact::Trip))
+                || (self.class == Class::Route
+                    && finding.fact == Fact::Prices
+                    && finding.class == Class::Thing
+                    && fold(&finding.name) == fold(&self.name));
             if !about || taken.contains(&finding.fact) {
                 continue;
             }
@@ -1227,6 +1335,11 @@ impl Subject {
                 }
             }
             // `contract` finds a contract by its title, not by the missions it is offered as.
+            // What a run's two terminals have paid and asked before, and when that was said.
+            (Class::Route, CardKind::TradeRun) => {
+                let args = json!({"commodity": name, "limit": TERMINAL_PAGE});
+                want(&[Fact::Prices], "uex_commodity_prices", args);
+            }
             (Class::Mission, _) => {
                 let known = [Fact::Contract, Fact::Mission];
                 want(&known, "contract", json!({"query": name}));
@@ -1274,7 +1387,7 @@ impl Subject {
                 let query = if id.is_empty() { name } else { &id };
                 want(&[Fact::Site], "site", json!({"query": query}));
             }
-            (Class::Thing, _) if self.focus == Focus::Loot => {}
+            (Class::Thing, _) if matches!(self.focus, Focus::Loot | Focus::Cargo) => {}
             (Class::Thing, CardKind::Ore | CardKind::Commodity) => {
                 want(&[Fact::Mined], "where_mined", json!({"ore": name}));
                 want(
@@ -1311,13 +1424,23 @@ impl Subject {
     fn short_name(&self) -> String {
         match self.name.split_once(' ') {
             // The seller's list has the name without the maker, and `item` the one with it.
-            Some((_, rest)) if self.identity()["kind"] == "ship" => rest.to_owned(),
+            Some((_, rest)) if self.identity()["kind"] == "ship" || self.holds() => rest.to_owned(),
             _ => self.name.clone(),
         }
     }
 
     fn fact(&self, fact: Fact) -> &Value {
         self.facts.get(&fact).unwrap_or(&Value::Null)
+    }
+
+    /// Whether its hold is known: only a ship has one.
+    fn holds(&self) -> bool {
+        self.class == Class::Thing && self.facts.contains_key(&Fact::Hold)
+    }
+
+    /// The SCU the ship of a run holds, when it holds any.
+    fn capacity(&self) -> Option<f64> {
+        number(&self.fact(Fact::Hold)["cargoScu"]).filter(|scu| *scu > 0.0)
     }
 
     /// Its entry of identity: what `item` or `search` says.
@@ -1330,7 +1453,9 @@ impl Subject {
 
     fn kind(&self) -> CardKind {
         match self.class {
+            Class::Route if self.capacity().is_some() => return CardKind::TradeRun,
             Class::Route => return CardKind::TradeRoute,
+            Class::Haulers => return CardKind::CargoShips,
             Class::Scan => return CardKind::Scan,
             // A contract that takes things in return is a trade.
             Class::Mission if !dicts(&self.fact(Fact::Contract)["needs"]["handIns"]).is_empty() => {
@@ -1351,6 +1476,7 @@ impl Subject {
             Focus::Recipe => return CardKind::Recipe,
             Focus::Loot => return CardKind::Loot,
             Focus::Blueprint => return CardKind::Blueprint,
+            Focus::Cargo => return CardKind::Cargo,
             Focus::Whole => {}
         }
         let has = |fact| self.facts.contains_key(&fact);
@@ -1359,7 +1485,7 @@ impl Subject {
         let harvested = !dicts(&self.fact(Fact::Found)["harvested"]).is_empty();
         if has(Fact::Mined) {
             CardKind::Ore
-        } else if has(Fact::Vehicle) || item["kind"] == "ship" {
+        } else if has(Fact::Vehicle) || has(Fact::Hold) || item["kind"] == "ship" {
             CardKind::Ship
         } else if kind == "WeaponPersonal" {
             CardKind::Weapon
@@ -1392,7 +1518,7 @@ impl Subject {
             ..Card::default()
         };
         card.id = match &fold(&self.name)[..] {
-            _ if kind == CardKind::Ship => fold(&self.short_name()),
+            _ if matches!(kind, CardKind::Ship | CardKind::Cargo) => fold(&self.short_name()),
             name if self.class == Class::Thing => name.to_owned(),
             _ => self.key.clone(),
         };
@@ -1413,7 +1539,9 @@ impl Subject {
             CardKind::Plant => draft.plant(self),
             CardKind::Mission => draft.mission(self),
             CardKind::Trade => draft.trade(self),
-            CardKind::TradeRoute => draft.route(self),
+            CardKind::TradeRoute | CardKind::TradeRun => draft.route(self),
+            CardKind::Cargo => draft.hold(self),
+            CardKind::CargoShips => draft.haulers(self),
             CardKind::Scan => draft.scan(self),
             CardKind::Comparison => draft.comparison(self),
             CardKind::Recipe => draft.recipe(self),
@@ -2833,55 +2961,137 @@ impl Draft {
         self.card.rows.extend(after);
     }
 
+    /// A trade route: the one the answer names both ends of, else the best. With a ship's
+    /// hold known it is a run: what one load of that ship makes, the best being the one that
+    /// makes the most of it.
     fn route(&mut self, s: &Subject) {
-        let routes = rows(s.fact(Fact::Routes));
-        // Both ends as spoken, else the best, which is first.
+        let data = s.fact(Fact::Routes);
+        let routes = rows(data);
+        let (hold, capacity) = (s.fact(Fact::Hold), s.capacity());
+        let budget = number(&data["investment"]).filter(|money| *money > 0.0);
+        let known = |value: &Value| number(value).filter(|n| *n > 0.0);
+        // The commodity's own row at a terminal says more than the route does: what it really
+        // has and takes, and what its price has been.
+        let listed = rows(s.fact(Fact::Prices));
+        let at = |name: &Value| {
+            let row = listed.iter().find(|row| row["terminal_name"] == *name);
+            row.copied().unwrap_or(&Value::Null)
+        };
+        let prices =
+            |route: &Value| number(&route["price_origin"]).zip(number(&route["price_destination"]));
+        // One load, and what keeps it that small: no more than fits, than the origin has,
+        // than the destination takes, than the money buys. The hold first, when it is full.
+        let load = |route: &Value| -> Option<(f64, &'static str)> {
+            let (buy, _) = prices(route)?;
+            let bought = budget
+                .filter(|_| buy > 0.0)
+                .map(|money| (money / buy).floor());
+            let limits = [
+                (capacity, "hold"),
+                (
+                    known(&at(&route["origin_terminal_name"])["scu_buy"])
+                        .or(known(&route["scu_origin"])),
+                    "stock",
+                ),
+                (
+                    known(&at(&route["destination_terminal_name"])["scu_sell"])
+                        .or(known(&route["scu_destination"])),
+                    "demand",
+                ),
+                (bought, "money"),
+            ];
+            let mut least = (capacity?, "hold");
+            for (limit, what) in limits {
+                if let Some(limit) = limit.filter(|limit| *limit < least.0) {
+                    least = (limit, what);
+                }
+            }
+            Some(least)
+        };
+        let made = |route: &Value| {
+            let ((buy, sell), (load, _)) = prices(route).zip(load(route))?;
+            Some(load * (sell - buy))
+        };
+        // Both ends as spoken, else the best, which is first: for a run, the best load.
         let answer = format!(" {} ", self.answer);
         let said = |name: &Value| {
-            let name = fold(
-                terminal(&text(name))
-                    .rsplit(", ")
-                    .next()
-                    .unwrap_or_default(),
-            );
+            // "Terra Gateway (Stanton)" is spoken of as Terra Gateway.
+            let name = terminal(&text(name));
+            let name = name.rsplit(", ").next().unwrap_or_default();
+            let name = fold(name.split(" (").next().unwrap_or_default());
             !name.is_empty() && answer.contains(&format!(" {name} "))
         };
         let ends = |route: &&&Value| {
             said(&route["origin_terminal_name"]) && said(&route["destination_terminal_name"])
         };
-        let Some(route) = routes.iter().find(ends).or(routes.first()) else {
+        let mut best: Option<(&Value, f64)> = None;
+        for route in &routes {
+            if let Some(profit) = made(route)
+                && best.is_none_or(|(_, most)| profit > most)
+            {
+                best = Some((route, profit));
+            }
+        }
+        let best = best.map(|(route, _)| route);
+        let Some(route) = routes
+            .iter()
+            .find(ends)
+            .copied()
+            .or(best)
+            .or(routes.first().copied())
+        else {
             return;
         };
+        let run = load(route).zip(made(route));
         self.card.name = clean(&text(&route["commodity_name"]));
-        self.describe(&["trade route".to_owned()], String::new());
-        if let Some(profit) = number(&route["profit"]) {
-            let load = number(&route["scu_origin"]).zip(number(&route["scu_destination"]));
-            let load = load.map(|(from, to)| format!(" for {} SCU", num(from.min(to))));
+        let (origin, destination) = (
+            terminal(&text(&route["origin_terminal_name"])),
+            terminal(&text(&route["destination_terminal_name"])),
+        );
+        if let Some(((load, _), profit)) = run {
+            self.describe(&["trade run".to_owned()], text(&hold["ship"]));
             self.card.figures.push(Figure {
                 value: num(profit),
                 label: "Profit".to_owned(),
-                detail: format!("aUEC{}", load.unwrap_or_default()),
+                detail: format!("aUEC a run, {} SCU", num(load)),
                 tone: Tone::Price,
                 estimated: false,
             });
+        } else {
+            self.describe(&["trade route".to_owned()], String::new());
+            if let Some(profit) = number(&route["profit"]) {
+                let load = number(&route["scu_origin"]).zip(number(&route["scu_destination"]));
+                let load = load.map(|(from, to)| format!(" for {} SCU", num(from.min(to))));
+                self.card.figures.push(Figure {
+                    value: num(profit),
+                    label: "Profit".to_owned(),
+                    detail: format!("aUEC{}", load.unwrap_or_default()),
+                    tone: Tone::Price,
+                    estimated: false,
+                });
+            }
         }
-        for (label, price, at) in [
-            ("Buy for", "price_origin", "origin_terminal_name"),
-            (
-                "Sells for",
-                "price_destination",
-                "destination_terminal_name",
-            ),
+        for (label, price, place) in [
+            ("Buy for", "price_origin", &origin),
+            ("Sells for", "price_destination", &destination),
         ] {
             if let Some(price) = number(&route[price]) {
-                let place = terminal(&text(&route[at]));
-                self.row(PRICES, label, format!("{} aUEC per SCU", num(price)), place);
+                self.row(
+                    PRICES,
+                    label,
+                    format!("{} aUEC per SCU", num(price)),
+                    place.clone(),
+                );
                 if let Some(row) = self.card.rows.last_mut() {
                     row.tone = Tone::Price;
                 }
             }
         }
-        if let Some(cost) = number(&route["investment"]) {
+        let cost = match (run, prices(route)) {
+            (Some(((load, _), _)), Some((buy, _))) => Some(load * buy),
+            _ => number(&route["investment"]),
+        };
+        if let Some(cost) = cost {
             self.row(
                 PRICES,
                 "Money needed",
@@ -2889,7 +3099,173 @@ impl Draft {
                 String::new(),
             );
         }
+        if let Some(((load, limit), _)) = run {
+            let (from, to) = (
+                at(&route["origin_terminal_name"]),
+                at(&route["destination_terminal_name"]),
+            );
+            // What the same load makes at the prices these two terminals have had: their
+            // mean, and the dearest buy with the cheapest sale.
+            let now = prices(route).map(|(buy, sell)| load * (sell - buy));
+            for (label, buy, sell) in [
+                ("Mean profit", "price_buy_avg", "price_sell_avg"),
+                ("Lowest profit", "price_buy_max", "price_sell_min"),
+            ] {
+                let Some((buy, sell)) = known(&from[buy]).zip(known(&to[sell])) else {
+                    continue;
+                };
+                let profit = load * (sell - buy);
+                if now.is_some_and(|now| num(now) != num(profit)) {
+                    let detail = format!("Buy {}, sell {} per SCU", num(buy), num(sell));
+                    self.row(PRICES, label, format!("{} aUEC", num(profit)), detail);
+                    if let Some(row) = self.card.rows.last_mut() {
+                        row.tone = Tone::Price;
+                    }
+                }
+            }
+            let full = capacity.unwrap_or(load);
+            let (value, detail) = match limit {
+                "stock" => (
+                    format!("{} of {} SCU", num(load), num(full)),
+                    format!("All {origin} has"),
+                ),
+                "demand" => (
+                    format!("{} of {} SCU", num(load), num(full)),
+                    format!("All {destination} takes"),
+                ),
+                "money" => (
+                    format!("{} of {} SCU", num(load), num(full)),
+                    format!("What {} aUEC buys", num(budget.unwrap_or_default())),
+                ),
+                _ => (format!("{} SCU", num(load)), "A full hold".to_owned()),
+            };
+            self.row(STATS, "Load", value, clean(&detail));
+            // How old the two prices are: an old one is no promise.
+            for row in [from, to] {
+                let updated = date_of(&row["date_modified"]);
+                if !updated.is_empty() {
+                    self.stale |= is_old(&updated);
+                    self.days.push(updated);
+                }
+            }
+            let ranged = self.card.rows.iter().any(|row| row.label == "Mean profit");
+            if ranged {
+                self.card.notes.push(
+                    "Profit is at the last prices reported; prices move with stock, so expect nearer the mean."
+                        .to_owned(),
+                );
+            }
+            // The trip looked up with it: the last drive it was timed for.
+            let trip = s.fact(Fact::Trip);
+            if let Some(seconds) = number(&trip["quantum"]["seconds"]) {
+                let (from, to) = (text(&trip["from"]["name"]), text(&trip["to"]["name"]));
+                self.row(
+                    STATS,
+                    "Quantum time, est.",
+                    duration(seconds),
+                    clean(&format!("{from} to {to}")),
+                );
+                self.card.notes.push(
+                    "Quantum time is an estimate: top speed and spool, no routing around planets."
+                        .to_owned(),
+                );
+            }
+            self.card.notes.push(
+                "One load: what the hold fits, the origin has and the destination takes."
+                    .to_owned(),
+            );
+        }
         self.card.prices.get_or_insert_default();
+    }
+
+    /// A ship's hold: its SCU, and a line for each of its grids.
+    fn hold(&mut self, s: &Subject) {
+        let hold = s.fact(Fact::Hold);
+        let grids = dicts(&hold["grids"]);
+        let count = |grid: &Value| number(&grid["count"]).unwrap_or(1.0);
+        let all: f64 = grids.iter().map(|grid| count(grid)).sum();
+        let counted = |count: f64| {
+            let what = if count == 1.0 { "grid" } else { "grids" };
+            format!("{} {what}", num(count))
+        };
+        let aside = if grids.is_empty() {
+            String::new()
+        } else {
+            counted(all)
+        };
+        self.describe(&["cargo hold".to_owned()], aside);
+        self.card.figures.push(Figure {
+            value: format!("{} SCU", num(number(&hold["cargoScu"]).unwrap_or(0.0))),
+            label: "cargo".to_owned(),
+            ..Figure::default()
+        });
+        if grids.is_empty() {
+            self.row(STATS, "Grids", "None".to_owned(), String::new());
+        }
+        for grid in grids.iter().take(ROWS_MAX) {
+            let label = grid_name(&text(&grid["grid"]));
+            // What one of it holds, where the server says: "8 × 384 SCU".
+            let value = match (count(grid), number(&grid["scu"])) {
+                (1.0, Some(scu)) => format!("{} SCU", num(scu)),
+                (count, Some(scu)) => format!("{} × {} SCU", num(count), num(scu)),
+                (count, None) => counted(count),
+            };
+            // The largest box its shape takes, which the server works out.
+            let boxes = number(&grid["largestBoxScu"])
+                .map_or_else(String::new, |scu| format!("Boxes up to {} SCU", num(scu)));
+            self.row(STATS, &label, value, boxes);
+        }
+        // A full load put aboard by the terminal: the server's reading of the game's rules.
+        let full = &hold["fullLoad"];
+        if let Some(seconds) = number(&full["loadSeconds"]) {
+            let count = number(&full["boxCount"]).map(|count| {
+                let what = if count == 1.0 { "box" } else { "boxes" };
+                format!("{} {what}", num(count))
+            });
+            let fee = number(&full["auec"]).map(|fee| format!("{} aUEC", num(fee)));
+            let detail: Vec<String> = [count, fee].into_iter().flatten().collect();
+            self.row(
+                SOURCES,
+                "Auto-load, est.",
+                duration(seconds),
+                detail.join(", "),
+            );
+            self.card.notes.push(
+                "Auto-load is for a full hold in the largest boxes, by the game's rules: not checked in game."
+                    .to_owned(),
+            );
+        }
+        if grids.len() > ROWS_MAX {
+            let more = grids.len() - ROWS_MAX;
+            let what = if more == 1 { "kind" } else { "kinds" };
+            self.card.notes.push(format!("{more} more {what} of grid."));
+        }
+    }
+
+    /// The ships that hold at least so much, largest first, a line each.
+    fn haulers(&mut self, s: &Subject) {
+        let data = s.fact(Fact::Haulers);
+        let ships = rows(&data["ships"]);
+        let count = total(&data["ships"]).max(ships.len() as u64);
+        self.describe(&["cargo ships".to_owned()], "Largest first".to_owned());
+        self.card.figures.push(Figure {
+            value: num(count as f64),
+            label: if count == 1 { "ship" } else { "ships" }.to_owned(),
+            ..Figure::default()
+        });
+        let mut shown = 0;
+        for ship in ships.iter().take(ROWS_MAX) {
+            if let Some(scu) = number(&ship["cargoScu"]) {
+                let name = clean(&text(&ship["ship"]));
+                self.row(STATS, &name, format!("{} SCU", num(scu)), String::new());
+                shown += 1;
+            }
+        }
+        let more = usize::try_from(count).unwrap_or(0).saturating_sub(shown);
+        if more > 0 {
+            let what = if more == 1 { "ship" } else { "ships" };
+            self.card.notes.push(format!("{more} more {what}."));
+        }
     }
 
     fn scan(&mut self, s: &Subject) {
@@ -4423,6 +4799,16 @@ fn found_as(entry: &Value, group: &str) -> Option<usize> {
             3
         }
     })
+}
+
+/// `DRAK_Caterpillar_CargoGrid_Module_Walkway` as `Module Walkway`; a grid with no name of
+/// its own is the `Hold`.
+fn grid_name(grid: &str) -> String {
+    let own = grid.split_once("CargoGrid").map_or(grid, |(_, own)| own);
+    match tidy(own.trim_matches('_')) {
+        name if name.is_empty() => "Hold".to_owned(),
+        name => name,
+    }
 }
 
 /// A spawn group in plain words: `GroundVehicle_Mineables` as `vehicle mining`.

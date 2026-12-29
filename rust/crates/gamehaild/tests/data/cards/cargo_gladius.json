@@ -1,0 +1,105 @@
+{
+ "tool": "cargo",
+ "args": {
+  "ship": "Gladius"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "ship": "Aegis Gladius",
+  "cargoScu": null,
+  "grids": [],
+  "loading": {
+   "cargoDeckLoadingTimePerSCU": 0.024,
+   "autoLoadingBaseLoadingTime": 120,
+   "autoLoadingBaseUnloadingTime": 120,
+   "autoLoadingBoxLoadingTime": [
+    {
+     "scu": 0.125,
+     "value": 0
+    },
+    {
+     "scu": 0.25,
+     "value": 0
+    },
+    {
+     "scu": 0.5,
+     "value": 0
+    },
+    {
+     "scu": 1,
+     "value": 2
+    },
+    {
+     "scu": 2,
+     "value": 3
+    },
+    {
+     "scu": 4,
+     "value": 5
+    },
+    {
+     "scu": 8,
+     "value": 8
+    },
+    {
+     "scu": 16,
+     "value": 12
+    },
+    {
+     "scu": 24,
+     "value": 15
+    },
+    {
+     "scu": 32,
+     "value": 18
+    }
+   ],
+   "autoLoadingBoxUnloadingTime": [
+    {
+     "scu": 0.125,
+     "value": 0
+    },
+    {
+     "scu": 0.25,
+     "value": 0
+    },
+    {
+     "scu": 0.5,
+     "value": 0
+    },
+    {
+     "scu": 1,
+     "value": 2
+    },
+    {
+     "scu": 2,
+     "value": 3
+    },
+    {
+     "scu": 4,
+     "value": 5
+    },
+    {
+     "scu": 8,
+     "value": 8
+    },
+    {
+     "scu": 16,
+     "value": 12
+    },
+    {
+     "scu": 24,
+     "value": 15
+    },
+    {
+     "scu": 32,
+     "value": 18
+    }
+   ],
+   "revokeTimeDelay": 60,
+   "forfeitTimeBuffer": 300,
+   "uiTimeRemainingForTimeOutWarning": 120
+  }
+ }
+}

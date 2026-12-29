@@ -1,7 +1,7 @@
 ---
 title: Next
 tags: [plans]
-updated: 2026-12-26
+updated: 2026-12-28
 ---
 
 # Next
@@ -36,7 +36,12 @@ Builds on the info cards ([cards](../../cards.md)): in the game and as OBS sourc
   `mining` dataset's `mineableElements`
 - Refining methods, ranked by yield, cost and speed (`refine`)
 - What to mine here: a body's ores ranked by price (`planet`, `uex_commodity_prices`)
-- Trade run by cargo size, travel, shopping list for a craft
+- Done 2026-12-28: a ship's hold (`cargo`), the ships that hold so much, a trade run sized to
+  a ship's hold
+- Trade run: its trip looked up by the card itself (`travel` between the route's two
+  terminals), and what it makes an hour; shopping list for a craft
+- Hauling contracts: the game data has neither the cargo nor the pay (`payout` is
+  "calculated"), so their card says no more than any contract's
 - Rock value from a screenshot: needs real scan screenshots first
 - Scan questions sometimes call `scan_signature` without the number, which returns the
   whole table instead of the match; make the prompt pass it

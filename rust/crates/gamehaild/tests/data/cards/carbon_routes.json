@@ -1,0 +1,63 @@
+{
+ "tool": "uex_trade_routes",
+ "args": {
+  "commodity": "Carbon"
+ },
+ "result": {
+  "routes": {
+   "total": 60,
+   "rows": [
+    {
+     "commodity_name": "Carbon",
+     "origin_terminal_name": "Admin - Checkmate",
+     "destination_terminal_name": "Admin - Terra Gateway (Stanton)",
+     "price_origin": 235,
+     "price_destination": 430,
+     "scu_origin": 24000,
+     "scu_destination": 24000,
+     "investment": 5640000,
+     "profit": 4680000,
+     "distance": 101
+    },
+    {
+     "commodity_name": "Carbon",
+     "origin_terminal_name": "Admin - Baijini Point",
+     "destination_terminal_name": "Admin - Terra Gateway (Stanton)",
+     "price_origin": 283,
+     "price_destination": 430,
+     "scu_origin": 24000,
+     "scu_destination": 24000,
+     "investment": 6792000,
+     "profit": 3528000,
+     "distance": 37
+    },
+    {
+     "commodity_name": "Carbon",
+     "origin_terminal_name": "Admin - Everus Harbor",
+     "destination_terminal_name": "Admin - Terra Gateway (Stanton)",
+     "price_origin": 269,
+     "price_destination": 430,
+     "scu_origin": 17876,
+     "scu_destination": 17876,
+     "investment": 4808644,
+     "profit": 2878036,
+     "distance": 39
+    },
+    {
+     "commodity_name": "Carbon",
+     "origin_terminal_name": "Admin - Everus Harbor",
+     "destination_terminal_name": "Admin - Port Tressler",
+     "price_origin": 269,
+     "price_destination": 380,
+     "scu_origin": 17876,
+     "scu_destination": 17876,
+     "investment": 4808644,
+     "profit": 1984236,
+     "distance": 38
+    }
+   ],
+   "nextCursor": "4"
+  },
+  "source": "UEX Corp (uexcorp.space), player-reported"
+ }
+}

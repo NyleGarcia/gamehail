@@ -1,0 +1,171 @@
+{
+ "tool": "cargo",
+ "args": {
+  "min_scu": 500,
+  "limit": 15
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "ships": {
+   "total": 17,
+   "rows": [
+    {
+     "ship": "MISC Hull C",
+     "cargoScu": 4608
+    },
+    {
+     "ship": "Drake Ironclad",
+     "cargoScu": 2200
+    },
+    {
+     "ship": "Drake Ironclad Wikelo Work Special",
+     "cargoScu": 2200
+    },
+    {
+     "ship": "Drake Ironclad Assault",
+     "cargoScu": 1440
+    },
+    {
+     "ship": "Drake Ironclad Assault Wikelo War Special",
+     "cargoScu": 1440
+    },
+    {
+     "ship": "Aegis Idris-P",
+     "cargoScu": 1374
+    },
+    {
+     "ship": "Aegis Idris-P Wikelo War Special",
+     "cargoScu": 1374
+    },
+    {
+     "ship": "Aegis Idris-M",
+     "cargoScu": 1326
+    },
+    {
+     "ship": "Crusader C2 Hercules Starlifter",
+     "cargoScu": 696
+    },
+    {
+     "ship": "Gatac Railen",
+     "cargoScu": 640
+    },
+    {
+     "ship": "Drake Caterpillar",
+     "cargoScu": 576
+    },
+    {
+     "ship": "Drake Caterpillar Pirate",
+     "cargoScu": 576
+    },
+    {
+     "ship": "KRF Inmate Transport",
+     "cargoScu": 576
+    },
+    {
+     "ship": "RSI Polaris",
+     "cargoScu": 576
+    },
+    {
+     "ship": "RSI Polaris Wikelo Special",
+     "cargoScu": 576
+    }
+   ],
+   "nextCursor": "15"
+  },
+  "minScu": 500,
+  "loading": {
+   "cargoDeckLoadingTimePerSCU": 0.024,
+   "autoLoadingBaseLoadingTime": 120,
+   "autoLoadingBaseUnloadingTime": 120,
+   "autoLoadingBoxLoadingTime": [
+    {
+     "scu": 0.125,
+     "value": 0
+    },
+    {
+     "scu": 0.25,
+     "value": 0
+    },
+    {
+     "scu": 0.5,
+     "value": 0
+    },
+    {
+     "scu": 1,
+     "value": 2
+    },
+    {
+     "scu": 2,
+     "value": 3
+    },
+    {
+     "scu": 4,
+     "value": 5
+    },
+    {
+     "scu": 8,
+     "value": 8
+    },
+    {
+     "scu": 16,
+     "value": 12
+    },
+    {
+     "scu": 24,
+     "value": 15
+    },
+    {
+     "scu": 32,
+     "value": 18
+    }
+   ],
+   "autoLoadingBoxUnloadingTime": [
+    {
+     "scu": 0.125,
+     "value": 0
+    },
+    {
+     "scu": 0.25,
+     "value": 0
+    },
+    {
+     "scu": 0.5,
+     "value": 0
+    },
+    {
+     "scu": 1,
+     "value": 2
+    },
+    {
+     "scu": 2,
+     "value": 3
+    },
+    {
+     "scu": 4,
+     "value": 5
+    },
+    {
+     "scu": 8,
+     "value": 8
+    },
+    {
+     "scu": 16,
+     "value": 12
+    },
+    {
+     "scu": 24,
+     "value": 15
+    },
+    {
+     "scu": 32,
+     "value": 18
+    }
+   ],
+   "revokeTimeDelay": 60,
+   "forfeitTimeBuffer": 300,
+   "uiTimeRemainingForTimeOutWarning": 120
+  },
+  "note": "loading: the game's cargo timing rules (box sizes in SCU, times without a stated unit, seconds by their size)"
+ }
+}

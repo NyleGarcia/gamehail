@@ -1,0 +1,136 @@
+{
+ "tool": "cargo",
+ "args": {
+  "ship": "Caterpillar"
+ },
+ "result": {
+  "channel": "LIVE",
+  "build": "5.0.205.51942",
+  "ship": "Drake Caterpillar",
+  "cargoScu": 576,
+  "grids": [
+   {
+    "grid": "DRAK_Caterpillar_CargoGrid_Nose",
+    "size": 1
+   },
+   {
+    "grid": "DRAK_Caterpillar_CargoGrid_Nose_Access",
+    "size": 1
+   },
+   {
+    "grid": "DRAK_Caterpillar_CargoGrid_Module",
+    "size": 1,
+    "count": 4
+   },
+   {
+    "grid": "DRAK_Caterpillar_CargoGrid_Module_Walkway",
+    "size": 1,
+    "count": 4
+   },
+   {
+    "grid": "DRAK_Caterpillar_CargoGrid_Module_Ladder",
+    "size": 1,
+    "count": 4
+   }
+  ],
+  "loading": {
+   "cargoDeckLoadingTimePerSCU": 0.024,
+   "autoLoadingBaseLoadingTime": 120,
+   "autoLoadingBaseUnloadingTime": 120,
+   "autoLoadingBoxLoadingTime": [
+    {
+     "scu": 0.125,
+     "value": 0
+    },
+    {
+     "scu": 0.25,
+     "value": 0
+    },
+    {
+     "scu": 0.5,
+     "value": 0
+    },
+    {
+     "scu": 1,
+     "value": 2
+    },
+    {
+     "scu": 2,
+     "value": 3
+    },
+    {
+     "scu": 4,
+     "value": 5
+    },
+    {
+     "scu": 8,
+     "value": 8
+    },
+    {
+     "scu": 16,
+     "value": 12
+    },
+    {
+     "scu": 24,
+     "value": 15
+    },
+    {
+     "scu": 32,
+     "value": 18
+    }
+   ],
+   "autoLoadingBoxUnloadingTime": [
+    {
+     "scu": 0.125,
+     "value": 0
+    },
+    {
+     "scu": 0.25,
+     "value": 0
+    },
+    {
+     "scu": 0.5,
+     "value": 0
+    },
+    {
+     "scu": 1,
+     "value": 2
+    },
+    {
+     "scu": 2,
+     "value": 3
+    },
+    {
+     "scu": 4,
+     "value": 5
+    },
+    {
+     "scu": 8,
+     "value": 8
+    },
+    {
+     "scu": 16,
+     "value": 12
+    },
+    {
+     "scu": 24,
+     "value": 15
+    },
+    {
+     "scu": 32,
+     "value": 18
+    }
+   ],
+   "revokeTimeDelay": 60,
+   "forfeitTimeBuffer": 300,
+   "uiTimeRemainingForTimeOutWarning": 120
+  },
+  "alsoMatches": [
+   {
+    "key": "DRAK_Caterpillar_Pirate",
+    "name": "Drake Caterpillar Pirate",
+    "kind": "ship"
+   }
+  ]
+ }
+}

@@ -69,7 +69,7 @@ fn card(names: &[&str], answer: &str) -> Card {
 }
 
 /// Every kind of card, for `GAMEHAIL_CARDS_OUT` and to see that each says something.
-const SHOWCASE: [(&str, &[&str], &str); 40] = [
+const SHOWCASE: [(&str, &[&str], &str); 44] = [
     (
         "rifle",
         &["rifle", "rifle_loot", "p8_shops"],
@@ -142,6 +142,14 @@ const SHOWCASE: [(&str, &[&str], &str); 40] = [
         "Its command building can have ship components, like the Polar cooler.",
     ),
     ("site-noloot", &["site_noloot"], ""),
+    ("cargo", &["cargo_caterpillar"], ""),
+    ("cargo-ships", &["cargo_ships"], ""),
+    ("trade-run", &["cargo_caterpillar", "trade_routes"], ""),
+    (
+        "trade-run-trip",
+        &["cargo_hull_c", "trade_routes", "travel_ship"],
+        "",
+    ),
 ];
 
 #[test]
@@ -798,6 +806,290 @@ fn a_trip_has_its_time_and_distance_and_each_drive_side_by_side() {
     for calls in [&["travel"][..], &["travel_systems"]] {
         assert!(subject(calls, "").is_none(), "{calls:?}");
     }
+}
+
+#[test]
+fn a_hold_has_its_scu_and_a_line_for_each_grid() {
+    let card = card(&["cargo_caterpillar"], "");
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (CardKind::Cargo, "Drake Caterpillar", "caterpillar")
+    );
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Cargo hold", "14 grids")
+    );
+    assert_eq!(figures(&card), [("576 SCU", "cargo")]);
+    assert_eq!(
+        values(&card),
+        [
+            ("Nose", "1 grid", ""),
+            ("Nose Access", "1 grid", ""),
+            ("Module", "4 grids", ""),
+            ("Module Walkway", "4 grids", ""),
+            ("Module Ladder", "4 grids", ""),
+        ]
+    );
+    assert!(card.prices.is_none() && card.notes.is_empty());
+    // Nothing more is looked up for it: the hold is all that was asked.
+    assert!(subject_of(&["cargo_caterpillar"], "").wants().is_empty());
+
+    // A grid with no name of its own is the hold.
+    let hull = self::card(&["cargo_hull_c"], "");
+    assert_eq!(
+        values(&hull),
+        [("Hold", "8 grids", ""), ("Outer", "8 grids", "")]
+    );
+    assert_eq!(figures(&hull), [("4,608 SCU", "cargo")]);
+
+    // A server that knows each grid says what one holds and the largest box it takes, and
+    // what putting a full load aboard takes.
+    let mut known = call("cargo_hull_c");
+    known.result = known
+        .result
+        .replace(
+            r#""size":1,"count":8}"#,
+            r#""size":1,"count":8,"cells":[8,8,6],"scu":288,"largestBoxScu":32}"#,
+        )
+        .replace(
+            r#""loading":"#,
+            r#""fullLoad":{"boxes":{"32":144},"boxCount":144,"loadSeconds":2712,"unloadSeconds":2712,"auec":9000},"loading":"#,
+        );
+    let known = Subject::find(&[known], "", true, None).expect("a subject");
+    let known = known.card("", false);
+    assert_eq!(
+        values(&known),
+        [
+            ("Hold", "8 × 288 SCU", "Boxes up to 32 SCU"),
+            ("Outer", "8 × 288 SCU", "Boxes up to 32 SCU"),
+            ("Auto-load, est.", "45 min 12 s", "144 boxes, 9,000 aUEC"),
+        ]
+    );
+    assert_eq!(known.notes.len(), 1);
+
+    // A ship without one says so.
+    let none = self::card(&["cargo_gladius"], "");
+    assert_eq!(none.kind, CardKind::Cargo);
+    assert_eq!(figures(&none), [("0 SCU", "cargo")]);
+    assert_eq!(values(&none), [("Grids", "None", "")]);
+    assert_eq!(none.aside, "");
+
+    // Looked up as a ship too, it is the ship's card, which has its cargo.
+    let mut cargo = call("cargo_c2");
+    cargo.result = cargo
+        .result
+        .replace("Crusader C2 Hercules Starlifter", "Drake Cutlass Black");
+    let both = Subject::find(&[call("ship"), cargo], "", true, None).expect("a subject");
+    let ship = both.card("", false);
+    assert_eq!(
+        (ship.kind, row(&ship, "Cargo").value.as_str()),
+        (CardKind::Ship, "46 SCU")
+    );
+}
+
+#[test]
+fn the_ships_that_hold_so_much_are_a_line_each_largest_first() {
+    let card = card(&["cargo_ships"], "");
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (
+            CardKind::CargoShips,
+            "Ships with 500 SCU or more",
+            "haulers 500"
+        )
+    );
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Cargo ships", "Largest first")
+    );
+    assert_eq!(figures(&card), [("17", "ships")]);
+    assert_eq!(card.rows.len(), 12);
+    assert_eq!(
+        values(&card)[..2],
+        [
+            ("MISC Hull C", "4,608 SCU", ""),
+            ("Drake Ironclad", "2,200 SCU", "")
+        ]
+    );
+    assert_eq!(card.notes, ["5 more ships."]);
+    assert!(subject_of(&["cargo_ships"], "").wants().is_empty());
+}
+
+#[test]
+fn a_route_with_a_ship_is_a_run_of_one_load() {
+    // The best is the one that makes the most of this hold, which is not the first.
+    let card = card(&["cargo_caterpillar", "trade_routes"], "");
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.id.as_str()),
+        (CardKind::TradeRun, "Laranite", "route laranite")
+    );
+    assert_eq!(
+        (card.subtitle.as_str(), card.aside.as_str()),
+        ("Trade run", "Drake Caterpillar")
+    );
+    assert_eq!(card.figures.len(), 1);
+    let profit = &card.figures[0];
+    assert_eq!(
+        (
+            profit.value.as_str(),
+            profit.label.as_str(),
+            profit.detail.as_str(),
+            profit.tone
+        ),
+        ("979,200", "Profit", "aUEC a run, 576 SCU", Tone::Price)
+    );
+    assert_eq!(
+        values(&card),
+        [
+            ("Buy for", "7,400 aUEC per SCU", "ArcCorp Mining Area 045"),
+            ("Sells for", "9,100 aUEC per SCU", "TDD, New Babbage"),
+            ("Money needed", "4,262,400 aUEC", ""),
+            ("Load", "576 SCU", "A full hold"),
+        ]
+    );
+    assert_eq!(
+        card.notes,
+        ["One load: what the hold fits, the origin has and the destination takes."]
+    );
+    assert!(card.prices.is_some());
+
+    // A hold larger than what there is: the load is all the origin has.
+    let hull = self::card(&["trade_routes", "cargo_hull_c"], "");
+    assert_eq!(hull.kind, CardKind::TradeRun);
+    assert_eq!(hull.figures[0].value, "1,636,950");
+    let load = row(&hull, "Load");
+    assert_eq!(
+        (load.value.as_str(), load.detail.as_str()),
+        ("1,050 of 4,608 SCU", "All HDMS-Lathan has")
+    );
+    assert_eq!(row(&hull, "Money needed").value, "7,918,050 aUEC");
+
+    // The ends the answer names are the run, whatever is best.
+    let named = self::card(
+        &["cargo_caterpillar", "trade_routes"],
+        "Buy at HDMS-Lathan and sell at Area 18.",
+    );
+    assert_eq!(row(&named, "Sells for").detail, "TDD, Area 18");
+    assert_eq!(named.figures[0].value, "782,784");
+
+    // The trip looked up with them is a line of it, and no card of its own.
+    let timed = self::card(&["cargo_hull_c", "trade_routes", "travel_ship"], "");
+    assert_eq!(timed.kind, CardKind::TradeRun);
+    let time = row(&timed, "Quantum time, est.");
+    assert_eq!(
+        (time.value.as_str(), time.detail.as_str()),
+        ("4 min 58 s", "Area18 to Port Tressler")
+    );
+    assert_eq!(timed.notes.len(), 2);
+
+    // A ship without a hold makes no run of it; a route alone stays what it was.
+    let none = self::card(&["cargo_gladius", "trade_routes"], "");
+    assert_eq!(none.kind, CardKind::TradeRoute);
+    let alone = self::card(&["trade_routes"], "");
+    assert_eq!(
+        (alone.kind, alone.aside.as_str()),
+        (CardKind::TradeRoute, "")
+    );
+    assert!(!has(&alone, "Load"));
+}
+
+#[test]
+fn a_run_has_what_its_prices_have_been_and_not_only_the_last_one() {
+    let said = "Buy at Everus Harbor and sell at Terra Gateway.";
+    // The card asks for the commodity's prices itself.
+    let bare = subject_of(&["cargo_hull_c", "carbon_routes"], said);
+    assert_eq!(
+        bare.wants(),
+        [(
+            "uex_commodity_prices",
+            json!({"commodity": "Carbon", "limit": 50})
+        )]
+    );
+    let names = ["cargo_hull_c", "carbon_routes", "carbon_prices_ranged"];
+    assert!(subject_of(&names, said).wants().is_empty());
+    let card = card(&names, said);
+    assert_eq!(
+        (card.kind, card.name.as_str()),
+        (CardKind::TradeRun, "Carbon")
+    );
+    assert_eq!(card.figures[0].value, "741,888");
+    assert_eq!(
+        values(&card),
+        [
+            ("Buy for", "269 aUEC per SCU", "Admin, Everus Harbor"),
+            (
+                "Sells for",
+                "430 aUEC per SCU",
+                "Admin, Terra Gateway (Stanton)"
+            ),
+            ("Money needed", "1,239,552 aUEC", ""),
+            ("Mean profit", "460,800 aUEC", "Buy 272, sell 372 per SCU"),
+            ("Lowest profit", "138,240 aUEC", "Buy 300, sell 330 per SCU"),
+            ("Load", "4,608 SCU", "A full hold"),
+        ]
+    );
+    assert!(
+        card.notes
+            .iter()
+            .any(|note| note.contains("nearer the mean"))
+    );
+    let prices = card.prices.expect("prices");
+    assert!(!prices.updated.is_empty() && !prices.stale);
+
+    // What the destination takes is its own row's, not the route's: 6,993 SCU here.
+    let mut big = call("cargo_hull_c");
+    big.result = big.result.replace("4608", "9000");
+    let calls = [big, call("carbon_routes"), call("carbon_prices_ranged")];
+    let run = Subject::find(&calls, said, true, None).expect("a subject");
+    let load = run.card(said, false);
+    let load = row(&load, "Load");
+    assert_eq!(
+        (load.value.as_str(), load.detail.as_str()),
+        (
+            "6,993 of 9,000 SCU",
+            "All Admin, Terra Gateway (Stanton) takes"
+        )
+    );
+
+    // A server that gives the last price only: no range, and nothing made up.
+    let plain = self::card(&["cargo_hull_c", "carbon_routes", "carbon_prices"], said);
+    assert!(!has(&plain, "Mean profit") && !has(&plain, "Lowest profit"));
+    assert_eq!(plain.figures[0].value, "741,888");
+}
+
+#[test]
+fn the_ship_asked_about_stays_for_the_next_route_and_a_route_for_the_next_ship() {
+    let find = |names: &[&str], before: Option<&Subject>| {
+        let calls: Vec<ToolCall> = names.iter().map(|name| call(name)).collect();
+        Subject::find(&calls, "", true, before).expect("a subject")
+    };
+    // A hold, then a route: run with that ship.
+    let hold = find(&["cargo_caterpillar"], None);
+    let run = find(&["trade_routes"], Some(&hold));
+    let card = run.card("", false);
+    assert_eq!(
+        (card.kind, card.aside.as_str()),
+        (CardKind::TradeRun, "Drake Caterpillar")
+    );
+    // A route, then a hold: that route, with this ship. Then another ship: with that one.
+    let route = find(&["trade_routes"], None);
+    assert_eq!(route.card("", false).kind, CardKind::TradeRoute);
+    let run = find(&["cargo_c2"], Some(&route));
+    let card = run.card("", false);
+    assert_eq!(
+        (card.kind, card.name.as_str(), card.aside.as_str()),
+        (
+            CardKind::TradeRun,
+            "Laranite",
+            "Crusader C2 Hercules Starlifter"
+        )
+    );
+    assert_eq!(card.figures[0].detail, "aUEC a run, 696 SCU");
+    let next = find(&["cargo_caterpillar"], Some(&run));
+    assert_eq!(next.card("", false).aside, "Drake Caterpillar");
+    // With anything else looked up beside the hold, the turn is about what it is about.
+    let ship = find(&["cargo_hull_c", "rifle"], Some(&route));
+    assert_ne!(ship.card("", false).kind, CardKind::TradeRun);
 }
 
 #[test]
