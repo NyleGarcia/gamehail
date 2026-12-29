@@ -41,7 +41,7 @@ ct2rs-sys = { version = "0.12", default-features = false, features = ["dnnl", "o
 tokenizers = { version = "0.23", default-features = false, features = ["onig"] }
 # Text-to-speech: ONNX Runtime 1.31 (int8 Kokoro is 6x slower on 1.30 and older).
 ort = "=2.0.0-rc.15"
-zip = { version = "8", default-features = false }
+zip = { version = "9", default-features = false }
 # Grapheme-to-phoneme. Statically links espeak-ng: GPL-3.0-or-later (spec, "Licence").
 espeak-rs = "0.2"
 
