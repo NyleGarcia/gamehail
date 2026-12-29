@@ -38,6 +38,11 @@ Builds on the info cards ([cards](../../cards.md)): in the game and as OBS sourc
 - What to mine here: a body's ores ranked by price (`planet`, `uex_commodity_prices`)
 - Done 2026-12-28: a ship's hold (`cargo`), the ships that hold so much, a trade run sized to
   a ship's hold
+- Done 2026-12-28: a run's profit at the mean and the worst prices beside the last one
+  reported, and a commodity's mean price with its range ("Sells for, mean", "330 to 430")
+- starorg-codex: release the `uex_commodity_prices` change that passes `_min`, `_avg` and
+  `_max` on; until then both cards have the last price only
+- A window for trading was built and dropped (2026-12-28): cards are the place for this
 - Trade run: its trip looked up by the card itself (`travel` between the route's two
   terminals), and what it makes an hour; shopping list for a craft
 - Hauling contracts: the game data has neither the cargo nor the pay (`payout` is

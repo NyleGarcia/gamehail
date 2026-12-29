@@ -21,6 +21,7 @@
 //! | where to loot        | where_found             | blueprint, resource, trade map, FPS kit     |
 //! | where to buy         | where_to_buy            | trade map, resource, blueprint, FPS kit     |
 //! | a commodity's price  | uex_commodity_prices    | resource, trade map                         |
+//! | a trade route        | uex_trade_routes        | its commodity: resource, trade map          |
 //! | a mission            | mission                 | that mission, else the mission search       |
 
 use std::{
@@ -324,6 +325,16 @@ fn entity(call: &ToolCall) -> Option<Entity> {
         }
         "uex_commodity_prices" => {
             let name = text(&args["commodity"]);
+            (!name.is_empty()).then(|| Entity::new(Question::Price, name.clone(), name))
+        }
+        // A commodity's routes, or the best one from a terminal: that commodity's page,
+        // where all its terminals are, which no card has room for.
+        "uex_trade_routes" => {
+            let asked = text(&args["commodity"]);
+            let first = rows(&data["routes"])
+                .first()
+                .map(|row| text(&row["commodity_name"]));
+            let name = first.filter(|name| !name.is_empty()).unwrap_or(asked);
             (!name.is_empty()).then(|| Entity::new(Question::Price, name.clone(), name))
         }
         "mission" => mission(&data, &text(&args["query"])),

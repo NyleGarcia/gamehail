@@ -1058,6 +1058,24 @@ fn a_run_has_what_its_prices_have_been_and_not_only_the_last_one() {
 }
 
 #[test]
+fn a_commodity_has_what_its_price_has_been_where_the_server_says() {
+    let card = card(&["carbon_prices_ranged"], "");
+    assert_eq!(card.kind, CardKind::Commodity);
+    assert_eq!(
+        values(&card),
+        [
+            // The best sale is the headline; its mean and range follow.
+            ("Sells for, mean", "372 aUEC per SCU", "330 to 430"),
+            ("Buy for", "235 aUEC per SCU", "Admin, Checkmate"),
+        ]
+    );
+    // Checkmate's 235 never moved, so there is no range to give; a server with the last
+    // price only gives none anywhere.
+    let plain = self::card(&["carbon_prices"], "");
+    assert!(!has(&plain, "Sells for, mean") && has(&plain, "Buy for"));
+}
+
+#[test]
 fn the_ship_asked_about_stays_for_the_next_route_and_a_route_for_the_next_ship() {
     let find = |names: &[&str], before: Option<&Subject>| {
         let calls: Vec<ToolCall> = names.iter().map(|name| call(name)).collect();

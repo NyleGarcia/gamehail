@@ -653,3 +653,40 @@ fn a_browser_that_is_not_ours_leaves_the_service() {
     assert_eq!(started(&["firefox"], true, "firefox"), plain);
     assert_eq!(started(&["systemd-run"], true, "firefox"), plain);
 }
+
+#[test]
+fn a_trade_route_opens_its_commoditys_page() {
+    let routes = |rows: Value| json!({"routes": {"total": 1, "rows": rows}});
+    let row =
+        json!([{"commodity_name": "Carbon", "origin_terminal_name": "Admin - Everus Harbor"}]);
+    // Asked by commodity, and from a terminal: the route that leads says which.
+    let by_name = answer(
+        "uex_trade_routes",
+        json!({"commodity": "carbon"}),
+        &routes(row.clone()),
+    );
+    let from = answer(
+        "uex_trade_routes",
+        json!({"from": "Everus Harbor"}),
+        &routes(row),
+    );
+    for call in [by_name, from] {
+        let entity = find_entity(&[call]).expect("a commodity");
+        assert_eq!(
+            (entity.key.as_str(), entity.name.as_str()),
+            ("Carbon", "Carbon")
+        );
+    }
+    // A run is the ship's hold and then the routes: the routes decide.
+    let hold = answer(
+        "cargo",
+        json!({"ship": "Hull C"}),
+        &json!({"ship": "MISC Hull C"}),
+    );
+    let none = answer(
+        "uex_trade_routes",
+        json!({"from": "Nowhere"}),
+        &routes(json!([])),
+    );
+    assert!(find_entity(&[hold, none]).is_none());
+}

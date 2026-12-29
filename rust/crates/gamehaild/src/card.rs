@@ -1896,8 +1896,11 @@ fn capital(word: &str) -> String {
 // -- the cards -------------------------------------------------------------------------
 
 /// Where one price is had.
+#[derive(Default)]
 struct Offer {
     price: f64,
+    /// The least, the mean and the most it has been there, where the server says.
+    range: Option<(f64, f64, f64)>,
     place: String,
     /// `2026-12-19`.
     updated: String,
@@ -1913,6 +1916,7 @@ fn shop_offer(shop: &Value) -> Option<Offer> {
         place: place(&text(&shop["terminal"]), &text(&shop["location"])),
         stale: shop["stale"].as_bool().unwrap_or_else(|| is_old(&updated)),
         updated,
+        ..Offer::default()
     })
 }
 
@@ -2076,6 +2080,15 @@ impl Draft {
                 format!("{} {unit}", num(offer.price)),
                 detail,
             );
+            if let Some(row) = self.card.rows.last_mut() {
+                row.tone = tone;
+            }
+        }
+        // What it has been there: the last price is one report, and seldom a whole hold's.
+        if let Some((least, mean, most)) = offer.range.filter(|(least, _, most)| least < most) {
+            let value = format!("{} {unit}", num(mean));
+            let detail = format!("{} to {}", num(least), num(most));
+            self.row(PRICES, &format!("{label}, mean"), value, detail);
             if let Some(row) = self.card.rows.last_mut() {
                 row.tone = tone;
             }
@@ -2256,8 +2269,13 @@ impl Draft {
         let offers = |field: &str| -> Vec<Offer> {
             let offer = |row: &&Value| {
                 let updated = date_of(&row["date_modified"]);
+                let had = |end: &str| number(&row[format!("{field}_{end}")]).filter(|n| *n > 0.0);
                 Some(Offer {
                     price: number(&row[field]).filter(|price| *price > 0.0)?,
+                    range: had("min")
+                        .zip(had("avg"))
+                        .zip(had("max"))
+                        .map(|((a, b), c)| (a, b, c)),
                     place: terminal(&text(&row["terminal_name"])),
                     stale: is_old(&updated),
                     updated,
@@ -4004,6 +4022,7 @@ impl Draft {
                     place: at.clone(),
                     stale: item["stale"].as_bool().unwrap_or_else(|| is_old(&updated)),
                     updated,
+                    ..Offer::default()
                 };
                 Some((clean(&text(&item["name"])), offer))
             });
